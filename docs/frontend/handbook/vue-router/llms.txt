@@ -1,0 +1,66 @@
+# Vue Router
+
+> The official Router for Vue.js
+
+- Type Safe routes
+- File based routing
+- Data Loaders for efficient data fetching
+
+## Table of Contents
+
+- [`defineBasicLoader()`](/data-loaders/basic.md)
+- [`defineColadaLoader()`](/data-loaders/colada.md)
+- [Active links](/guide/essentials/active-links.md)
+- [Cancelling a data loader](/data-loaders/load-cancellation.md)
+- [Configuration](/file-based-routing/configuration.md)
+- [Custom Param Parsers](/experimental/param-parsers.md)
+- [Data Fetching](/guide/advanced/data-fetching.md)
+- [Data Loaders](/data-loaders/rfc.md)
+- [Data Loaders](/data-loaders.md)
+- [Defining Data Loaders](/data-loaders/defining-loaders.md)
+- [Different History modes](/guide/essentials/history-mode.md)
+- [Displaying a different route](/guide/advanced/router-view-route.md)
+- [Dynamic Route Matching with Params](/guide/essentials/dynamic-matching.md)
+- [Dynamic Routing](/guide/advanced/dynamic-routing.md)
+- [Error handling](/data-loaders/error-handling.md)
+- [Errors](/errors.md): Build-time diagnostics reported by the file-based routing plugin.
+- [ESLint](/file-based-routing/eslint.md)
+- [Experimental Router](/experimental/router-resolver.md)
+- [Extending RouterLink](/guide/advanced/extending-router-link.md)
+- [Extending Routes](/file-based-routing/extending-routes.md)
+- [File Conventions](/file-based-routing/file-based-routing.md)
+- [Getting Started](/file-based-routing.md)
+- [Getting Started](/guide.md)
+- [Hot Module Replacement](/file-based-routing/hmr.md)
+- [Installation](/installation.md)
+- [Introduction](/introduction.md)
+- [Lazy Loading Routes](/guide/advanced/lazy-loading.md)
+- [Loaders Organization](/data-loaders/organization.md)
+- [Migrating from Vue 2](/guide/migration.md)
+- [Migrating to Vue Router 5](/guide/migration/v4-to-v5.md)
+- [Named Routes](/guide/essentials/named-routes.md)
+- [Named Views](/guide/essentials/named-views.md)
+- [Navigation aware](/data-loaders/navigation-aware.md)
+- [Navigation Guards](/guide/advanced/navigation-guards.md)
+- [Nested loaders](/data-loaders/nested-loaders.md)
+- [Nested Routes](/guide/essentials/nested-routes.md)
+- [Nuxt](/data-loaders/nuxt.md)
+- [Passing Props to Route Components](/guide/essentials/passing-props.md)
+- [Prefetching with a query cache](/data-loaders/prefetching.md)
+- [Programmatic Navigation](/guide/essentials/navigation.md)
+- [Redirect and Alias](/guide/essentials/redirect-and-alias.md)
+- [Reloading data](/data-loaders/reloading-data.md)
+- [Route Meta Fields](/guide/advanced/meta.md)
+- [RouterView slot](/guide/advanced/router-view-slot.md)
+- [Routes' Matching Syntax](/guide/essentials/route-matching-syntax.md)
+- [Scroll Behavior](/guide/advanced/scroll-behavior.md)
+- [Scroll Restoration](/experimental/scroll-restoration.md)
+- [Server side rendering](/data-loaders/ssr.md)
+- [Transitions](/guide/advanced/transitions.md)
+- [Typed Routes&#x20;](/guide/advanced/typed-routes.md)
+- [URL Encoding](/experimental/encoding.md)
+- [Vapor Mode](/experimental/vapor.md)
+- [Vue Router and the Composition API](/guide/advanced/composition-api.md)
+- [VUE_ROUTER_B0032: Conflicting files for the same route](/errors/vue_router_b0032.md): More than one page file resolves to the same route and view, so some files are never used.
+- [VUE_ROUTER_B0033: Deprecated @default view suffix](/errors/vue_router_b0033.md): A page file explicitly targets the default view with @default.
+- [Waiting for the result of a Navigation](/guide/advanced/navigation-failures.md)

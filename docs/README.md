@@ -14,6 +14,8 @@
 | 查历史决策、已完成的迁移与实施记录 | [`history/`](history/) |
 | 只是想把它跑起来 | [../README.md](../README.md) |
 | 本机编译节奏 / 改代码的约定 | [../AGENTS.md](../AGENTS.md)、[../CONTRIBUTING.md](../CONTRIBUTING.md) |
+| 写新前端（Vue 3）代码、查官方推荐写法 | [`frontend/handbook/`](frontend/handbook/README.md) |
+|看重构方向、删了什么、现在做到哪一步 | [`plan/rewrite.md`](plan/rewrite.md) |
 
 ## architecture/ —— 长期有效
 
@@ -68,6 +70,26 @@
 | [MemoryExtensionApi.md](state/MemoryExtensionApi.md) | 记忆类扩展 API（`api.chat`）的落地状态：楼层语义、按需历史、文本检索 |
 | [LoggingObservability.md](state/LoggingObservability.md) | tracing 日志、用户可见 backend error、DevObservabilityHub、LLM API log |
 | [LinuxRepository.md](state/LinuxRepository.md) | Linux 分发：APT / RPM / Nix 的支持范围与安装入口 |
+
+## frontend/ —— 新前端工作手册
+
+Vue 官方为 LLM 发布的文档导出，按页拆开入库，外加项目硬约定。**写 `web/` 下任何代码前必读。**
+
+| 文档 | 内容 |
+| --- | --- |
+| [frontend/handbook/README.md](frontend/handbook/README.md) | 「任务 → 要读哪几页」索引；哪些页与本项目无关不要读 |
+| [frontend/handbook/CONVENTIONS.md](frontend/handbook/CONVENTIONS.md) | 项目硬约定：只用 `<script setup>`、`ref` 为主、Pinia Setup Store、目录边界、性能清单、反模式速查 |
+| `frontend/handbook/{vue,pinia,vue-router,vite,tanstack-virtual,unocss,vitest}/` | 官方文档原文；各目录 `CATALOG.md` 是页清单 |
+
+刷新：`node scripts/frontend-handbook/fetch.mjs [source]`。
+
+## plan/ —— 进行中的计划
+
+与 `history/` 相反：这里放**正在执行**的计划与已锁定的决定。
+
+| 文档 | 内容 |
+| --- | --- |
+| [plan/rewrite.md](plan/rewrite.md) | 后端瘦身、服务端 Prompt 组装 / 正则渲染管线、Vue 3 新前端：已锁定的决定、删除地图、分阶段执行 |
 
 ## history/ —— 历史归档
 
