@@ -7,7 +7,15 @@ on:
     # run for pull requests and `main`, to keep the Actions minute bill down;
     # Termux packages for on-device testing come from termux-dev.yml.
     branches: [main, dev]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "LICENSE"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "LICENSE"
 
 permissions:
   contents: read
