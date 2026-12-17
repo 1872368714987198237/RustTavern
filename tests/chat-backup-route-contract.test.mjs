@@ -279,7 +279,7 @@ test('host startup scopes chat staging for portable and custom data roots', asyn
             new URL('../crates/tt-adapter-storage-core/src/repositories/file_chat_repository/mod.rs', import.meta.url),
             'utf8',
         ),
-        readFile(new URL('../crates/rusttavern/src/server/fs_resources.rs', import.meta.url), 'utf8'),
+        readFile(new URL('../crates/rusttavern/src/server/paths.rs', import.meta.url), 'utf8'),
     ]);
 
     // Chat commit staging lives inside the data root (`.staging/chat-commits`),

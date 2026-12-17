@@ -266,27 +266,30 @@ web/src/
 | 阶段 | 内容 | 完成标志 |
 | --- | --- | --- |
 | 0 **✅ 已完成（12-17）** | 修 `ci.yml`：前端 job 先 `web:build` 再 `check:frontend`；push 到 `dev` 也触发 CI（只跑前端检查 + clippy/test，三平台 debug build 留给 PR / main）；新增 `termux-dev.yml`（手动或 commit message 带 `[termux]` → Android release 构建 + `pack-termux.mjs` 打包 → 上传 `rusttavern-termux-arm64.tar.gz`）；处理 clippy 失败；手册与计划入库 | Actions 全绿，能从 Actions 下载 Termux 包并在你手机上启动。**结果**：dev 上 CI 全绿；Termux release 包 7.5 分钟出包；Rust 测试 1595/1605 通过，10 个历史失败已 `#[ignore]` 并在源码里注明原因（5 个随删除消失，5 个待排查） |
-| 1 **进行中** | 后端瘦身 G1 → G8，在本地一次写完（每删一组跑一次本地静态校验），完成后统一推送（进度见 §8.1）；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
+| 1 **代码完成，待编译** | 后端瘦身 G1 → G8 已在本地写完并通过静态校验，统一推送后按 Actions 报错修正（见 §8.1）；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
 | 2 | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 协议；`ts-rs` 导出 | 用新 API + 一个最小页面跑通"选角色 → 聊天 → 流式显示" |
 | 3 | Vue 3 新前端逐屏实现；功能对齐后删旧 `src/` 与 `/legacy` | 你在手机上日常使用新 UI |
 
 ---
 
-## 8.1 Phase 1 进度（12-17，本地提交、尚未推送构建）
+## 8.1 Phase 1 进度（12-17）
 
-**已完成**：G1 Agent、G2 同步 + iOS policy、G3 扩展系统（含第三方资源路由、chat store 命令）、G4 归档、G5 SD / TTS / 翻译 / provider metadata / 图片文件夹 / assets、G6 多用户、G8 更新检查 + plugin compat。Rust 179.5K → 96.6K 行，crate 14 → 11，注册命令 317 → 约 160。每个组完成后 `scripts/local-rust-check.mjs` 均为 hard=0。背景列表从被删的图片元数据存储迁到了 `BackgroundRepository::get_background_list_entries`；`validate_server_path` 迁到了 `crates/rusttavern/src/server/paths.rs`。
+**代码全部在本地写完，静态校验通过，待 Actions 首次编译。** G1–G8 全部完成：Agent、同步 + iOS policy、扩展系统、归档、SD / TTS / 翻译 / provider metadata / 图片文件夹、多用户、更新检查 + Tauri 遗留层，以及 G7"只留 Custom 四格式"。
 
-**待做 G7（只留 Custom 四格式）**，顺序：
+| | 之前 | 现在 |
+| --- | --- | --- |
+| Rust 行数 | 179,509 | 81,245 |
+| crate | 14 | 11 |
+| 注册命令 | 317 | 161 |
+| 前端契约测试文件 | 148 | 123 |
 
-1. `tt-domain/src/models/chat_completion_source.rs`：枚举收缩为 `Custom`，`parse` 只认 `"custom"`；删 `bedrock_model.rs`；`claude_model.rs` 只留 `supports_one_hour_prompt_cache`。
-2. `tt-application/.../chat_completion_service/payload/`：删 `aws_bedrock*`、`chutes`、`cohere`、`deepseek`、`makersuite`、`minimax`、`moonshot`、`nanogpt`、`openai`、`openrouter`、`vertexai`、`workers_ai`、`zai`；保留 `claude/`、`openai_responses`、`gemini_interactions`、`custom`、`content_parts`、`tool_calls`、`tool_choice`、`prompt_post_processing`、`openai_reasoning`、`shared`。动手前先查依赖方向：`openai_responses.rs` / `gemini_interactions.rs` 若 `use super::makersuite::…` / `super::openai::…`，共享助手要先搬进保留模块。
-3. `config.rs`（72 处 source 引用）、`mod.rs`、`exchange.rs`、`prompt_caching_plan.rs`、`custom_api_format.rs`、`model_capabilities.rs`：按 source 的 match 收缩为 Custom + `custom_api_format` 四分支。
-4. `tt-ports/src/repositories/chat_completion_repository.rs`：删各 source 专用方法。
-5. adapter `tt-adapter-provider-http`：删 `aws_bedrock*`、`cohere`、`makersuite`、`openai`、`vertexai*`、`workers_ai*`；`mod.rs`（48 处）、`normalizers.rs` 收缩；去掉 `yup-oauth2`、`tokio-tungstenite`（先确认没有别处用）。
-6. host `infrastructure/logging/llm_api_logs/readable/*`：按 source 的日志格式化（约 13 处）收缩。
-7. 验收：`grep -rn "ChatCompletionSource::" crates` 只剩 `Custom`；`local-rust-check` hard=0；`dangling.mjs` 无真悬空名。
+保留代码上的必要迁移：背景列表迁到 `BackgroundRepository::get_background_list_entries`；`validate_server_path` 迁到 `crates/rusttavern/src/server/paths.rs`；`get_extensions` 改为只列出随前端打包的内置扩展（旧 UI 启动时需要）；`get_group_chat_summary` 保留（旧 UI 的 `/api/chats/group/info` 在用）；模型列表按 `ChatCompletionApiConfig::model_list_transport`（由 `custom_api_format` 决定）分派；可读日志的流解析改按 endpoint path 选方言。
 
-**G7 之后的收尾**：`tests/` 里引用已删后端功能的契约测试；`docs/api`、`docs/state`、`docs/architecture/agent` 等文档移入 history 或删除；README；旧 UI 启动路径上对已删命令的调用（`sync_automation_get_config` 等）；首次 CI 构建后回写 `Cargo.lock`；最后一次推送带 `[termux]`。
+已删除功能的文档移到 `docs/history/removed-features/`。
+
+**旧 UI（过渡期）已知会报错的入口**：Agent System 扩展、同步设置面板、扩展安装 / 更新、图片文件夹、SD / TTS / 翻译面板——对应的命令已不存在；其余（角色、聊天、生成、世界书、预设、正则、连接）照常。
+
+**本地校验的盲区**（首次编译最可能出错的地方）：类型不匹配、trait 方法所需的 import、测试代码里引用已删项。处理方式：读 Actions 日志 → 修 → 再推。
 
 ## 9. 待确认
 

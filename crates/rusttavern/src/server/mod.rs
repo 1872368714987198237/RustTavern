@@ -211,6 +211,7 @@ async fn run_server(
         user_media: web_resources.user_media_service.clone(),
         runtime_paths: runtime_paths_service,
         templates: web_resources.bundled_templates.clone(),
+        resources: web_resources.resources.clone(),
         streams: streams.clone(),
         data_root: canonical_data_root.clone(),
     };

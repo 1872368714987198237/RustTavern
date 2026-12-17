@@ -2,14 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 use crate::dto::chat_completion_dto::{
     ChatCompletionGenerateRequestDto, ChatCompletionStatusRequestDto,
 };
 use crate::errors::ApplicationError;
-use crate::services::hashing::hex_lower;
 use tt_domain::errors::DomainError;
 use tt_domain::models::settings::{PromptCacheTtl, RustTavernSettings};
 use tt_ports::repositories::chat_completion_repository::{
@@ -17,7 +15,7 @@ use tt_ports::repositories::chat_completion_repository::{
     ChatCompletionNormalizationReport, ChatCompletionRepository, ChatCompletionSource,
     ChatCompletionStreamSender,
 };
-use tt_ports::repositories::prompt_cache_repository::{PromptCacheKey, PromptCacheRepository};
+use tt_ports::repositories::prompt_cache_repository::PromptCacheRepository;
 use tt_ports::repositories::secret_repository::SecretRepository;
 use tt_ports::repositories::settings_repository::SettingsRepository;
 
@@ -32,9 +30,7 @@ mod prompt_caching;
 mod prompt_caching_plan;
 
 use self::additional_parameters::AdditionalParameters;
-use self::exchange::{
-    ChatCompletionExchange, ChatCompletionProviderFormat, NormalizedChatCompletionResponse,
-};
+use self::exchange::ChatCompletionProviderFormat;
 
 const AGENT_STRUCTURAL_BODY_OVERRIDE_KEYS: &[&str] = &[
     "messages",

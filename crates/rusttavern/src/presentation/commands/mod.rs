@@ -10,6 +10,7 @@ pub mod chat_payload_commit_commands;
 mod chunk_body;
 pub mod content_commands;
 pub mod dev_logging_commands;
+pub mod extension_commands;
 pub mod file_commands;
 pub mod group_chat_commands;
 pub mod group_commands;

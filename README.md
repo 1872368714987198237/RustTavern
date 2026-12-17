@@ -10,6 +10,9 @@
 
 </div>
 
+> [!IMPORTANT]
+> `dev` 分支正在重构（后端瘦身、服务端 Prompt 组装、Vue 3 新前端），下面的特性列表描述的是 `main`。进行中的决定与进度见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)。
+
 **RustTavern** 把 [SillyTavern](https://github.com/SillyTavern/SillyTavern) 变成一个本地 HTTP 服务器：
 **前端完整保留上游体验**（已同步 1.18.0），**后端从 Node.js 重写为 Rust**。下载一个包解压，`./start.sh start`
 启动，然后用任意设备的浏览器访问 WebUI —— 不需要 Node.js 运行时，不需要命令行技巧。角色卡、聊天记录、

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::app::backend_errors::BackendErrorHub;
 use crate::app::dev_observability::DevObservabilityHub;
 use crate::app::BackendReadiness;
+use crate::infrastructure::assets::ResourceRoots;
 use crate::server::stream::StreamRegistry;
 use tt_application::services::bundled_template_service::BundledTemplateService;
 use tt_application::services::host_resource_service::HostResourceService;
@@ -24,6 +25,8 @@ pub struct HostHandles {
     pub user_media: Arc<UserMediaService>,
     pub runtime_paths: Arc<RuntimePathsService>,
     pub templates: Arc<BundledTemplateService>,
+    /// Packaged resources root (`default/` and the frontend `src/`).
+    pub resources: Arc<ResourceRoots>,
     pub streams: Arc<StreamRegistry>,
     /// Canonical data root; used to validate server-side file access
     /// (`GET /__tt/file`, uploads staged on disk).

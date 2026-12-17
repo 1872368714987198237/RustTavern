@@ -95,6 +95,9 @@ pub fn build_registry() -> CommandRegistry {
     register!(registry, super::content_commands::initialize_default_content, state:);
     register!(registry, super::content_commands::is_default_content_initialized, state:);
     // data_archive_commands
+    // extension_commands
+    register!(registry, super::extension_commands::get_extensions, state:);
+
     // dev_logging_commands
     register!(registry, super::dev_logging_commands::devlog_append_frontend_logs, entries);
     register!(registry, super::dev_logging_commands::devlog_set_backend_log_stream_enabled, state: enabled);
@@ -113,6 +116,7 @@ pub fn build_registry() -> CommandRegistry {
     register!(registry, super::file_commands::verify_user_files, state: urls);
     // group_chat_api_commands
     // group_chat_commands
+    register!(registry, super::group_chat_commands::get_group_chat_summary, state: chat_id, include_metadata);
     register!(registry, super::group_chat_commands::list_group_chat_summaries, state: chat_ids, include_metadata);
     register!(registry, super::group_chat_commands::list_recent_group_chat_summaries, state: chat_ids, include_metadata, max_entries, pinned);
     register!(registry, super::group_chat_commands::search_group_chats, state: query, chat_ids);

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncRead};
+use tokio::io::AsyncReadExt;
 
 use tt_domain::errors::DomainError;
 use tt_domain::models::background::BackgroundListEntry;
@@ -115,21 +115,21 @@ fn is_background_image(filename: &str) -> bool {
 fn header_describes_animation(bytes: &[u8]) -> bool {
     let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G']);
     let is_gif = bytes.starts_with(b"GIF8");
-    let is_webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    let is_webp = bytes.starts_with(b"RIFF") && bytes.get(8..12).is_some_and(|signature| signature == b"WEBP".as_slice());
     if is_png {
         // acTL (animation control) must precede the first IDAT.
-        return match bytes.windows(4).position(|window| window == b"acTL") {
-            Some(position) => bytes.windows(4).position(|window| window == b"IDAT").map_or(true, |idat| position < idat),
+        return match bytes.windows(4).position(|window| window == b"acTL".as_slice()) {
+            Some(position) => bytes.windows(4).position(|window| window == b"IDAT".as_slice()).map_or(true, |idat| position < idat),
             None => false,
         };
     }
     if is_gif {
         // Animated GIFs carry the Netscape looping extension.
-        return bytes.windows(11).any(|window| window == b"NETSCAPE2.0");
+        return bytes.windows(11).any(|window| window == b"NETSCAPE2.0".as_slice());
     }
     if is_webp {
         // VP8X flags: bit 1 is the animation flag.
-        return bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
+        return bytes.get(12..16).is_some_and(|signature| signature == b"VP8X".as_slice()) && bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
     }
     false
 }

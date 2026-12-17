@@ -11,6 +11,27 @@ use tt_application::dto::chat_dto::{
 use tt_application::errors::ApplicationError;
 use tt_ports::repositories::chat_types::{ChatPayloadChunk, ChatPayloadCursor, ChatPayloadTail};
 
+/// Header-level summary of one group chat (file name, preview, message
+/// count, optional metadata) without loading the whole payload. The legacy
+/// frontend asks for it through `/api/chats/group/info`.
+pub async fn get_group_chat_summary(
+    chat_id: String,
+    include_metadata: Option<bool>,
+    state: Arc<AppState>,
+) -> Result<ChatSearchResultDto, CommandError> {
+    log_command(format!("get_group_chat_summary {}", chat_id));
+
+    state
+        .services
+        .group_chat_service
+        .get_group_chat_summary(&chat_id, include_metadata.unwrap_or(false))
+        .await
+        .map_err(map_command_error(format!(
+            "Failed to get group chat summary {}",
+            chat_id
+        )))
+}
+
 pub async fn list_group_chat_summaries(
     chat_ids: Option<Vec<String>>,
     include_metadata: Option<bool>,

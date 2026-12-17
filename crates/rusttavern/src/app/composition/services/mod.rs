@@ -24,7 +24,7 @@ use tt_application::services::user_directory_service::UserDirectoryService;
 use tt_application::services::world_info_service::WorldInfoService;
 use tt_domain::errors::DomainError;
 
-use super::{adapters, repositories};
+use super::repositories;
 
 /// Composition root for the application services: the one place that knows
 /// every concrete service and the repository each is built on.
@@ -110,15 +110,6 @@ pub(super) async fn build(
         repositories.user_directory_repository.clone(),
     ));
 
-    let _data_change_reconciler = adapters::data_change_reconciler(
-        character_service.clone(),
-        chat_service.clone(),
-        group_chat_service.clone(),
-        group_service.clone(),
-        secret_service.clone(),
-        settings_service.clone(),
-        chat_history_coordinator.clone(),
-    );
 
     Ok(AppServices {
         character_service,

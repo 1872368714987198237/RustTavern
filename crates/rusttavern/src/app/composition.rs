@@ -1,4 +1,3 @@
-mod adapters;
 mod repositories;
 mod services;
 
