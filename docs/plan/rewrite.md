@@ -62,6 +62,13 @@
 | 日期 | 变更 |
 | --- | --- |
 | 12-17 | 原第 5 节第 13 项含 "native_regex"，因 §1.1 的正则决定**撤回不删**：保留为 Rust 正则引擎（`native_regex_service.rs` + `regress`），去掉给前端用的 `apply_native_regex_batch` 命令 |
+| 12-17 | **订正 §3.5 第 4 点 / §3.3**：ST 有**预设**作用域，新模型改为四级（全局 / 角色 / 预设 / 单个聊天）。起因：盘点发现你的规则 97% 在预设里（§11.5） |
+| 12-17 | **订正 §3.7**：显示规则的 `stage` 是 `text` 不是 `html`（对照 `engine.js`） |
+| 12-17 | 代码块**不做高亮**；Markdown → HTML 只用 comrak + ammonia |
+| 12-17 | HTML 代码块（状态栏）由新前端**原生渲染**。运行时方案待确认（§9、§11.6） |
+| 12-17 | 正则规则**留在 ST 原位**，新模型是读取时的视图（§3.8） |
+| 12-17 | Phase 2 的验证用**脚本**（Node + curl），不做调试页；渲染结果导出成 HTML 文件供你用浏览器看 |
+| 12-17 | token 计数：**不引入大词表**（Gemma 太占内存，OpenAI 词表对玩 RP 的人没用）；API 回报的 usage 为准；发送前的预算靠估算 + 按连接校准（§11.7，待确认一句） |
 
 ---
 
@@ -115,7 +122,7 @@ stage: text                   # 仅 display：text = Markdown 之前，html = �
 roles: [user, assistant]      # 对哪些消息生效
 sources: [chat]               # 仅 prompt：还可选 world_info、persona、character_card
 depth: { from: 0, to: null }  # 从最新一条往前数；null = 全部
-scope: global                 # global | character:<id> | chat:<id>
+scope: global                 # global | character:<id> | preset:<id> | chat:<id>（读取时的视图，见 §3.8）
 stream: true                  # 流式输出期间实时应用；false = 输出结束才应用
 macros: true                  # find/replace 里的 {{user}} {{char}} 先展开
 trim: []                      # 替换后去掉首尾指定字符串（兼容 ST）
@@ -131,7 +138,7 @@ trim: []                      # 替换后去掉首尾指定字符串（兼容 ST
   └─ payload：原文 → [prompt 规则] → 宏 / 变量展开 → 进入 Prompt 组装
 ```
 
-前端只负责把后端给的 HTML 放进页面。**Markdown → HTML 也在 Rust 里做**（comrak + syntect 代码高亮 + ammonia 净化），否则浏览器里每个 token 还是要跑一遍 Markdown，照样卡。
+前端只负责把后端给的 HTML 放进页面。**Markdown → HTML 也在 Rust 里做**（comrak + ammonia 净化；**不做代码高亮**，12-17 确认；HTML 代码块的渲染约定见 §11.6），否则浏览器里每个 token 还是要跑一遍 Markdown，照样卡。
 
 ### 3.5 和 ST 不一样的 7 点
 
@@ -140,7 +147,7 @@ trim: []                      # 替换后去掉首尾指定字符串（兼容 ST
 | 1 | **存档永远保留原文**，规则只是"视图"，随时可关可改 | 默认模式直接改写存档 |
 | 2 | 目标只有两个：显示、payload | placement 数组 + 两个开关 + 深度范围 |
 | 3 | flags 显式可选（`i` `m` `s`），支持命名分组 `(?<name>)` 与 `${name}` | 没有标志开关 |
-| 4 | 作用域三级：全局 / 角色 / 单个聊天 | 只有全局 / 角色 |
+| 4 | 作用域四级：全局 / 角色 / **预设** / 单个聊天 | 全局 / 角色 / 预设（12-17 订正：原文误写为"只有全局 / 角色"；你的规则 97% 在预设里，见 §11.5） |
 | 5 | **可调试**：任意消息能看"哪些规则命中、各替换几处、前后对比"；编辑器带实时试跑 | 无 |
 | 6 | 规则可设"输出结束后再生效"（折叠思维链之类不再闪烁） | 无 |
 | 7 | 规则预编译缓存；渲染结果按（内容 hash + 规则集版本）缓存；流式按节流间隔重算 | 每次渲染全量重跑 |
@@ -153,13 +160,22 @@ trim: []                      # 替换后去掉首尾指定字符串（兼容 ST
 
 ### 3.7 兼容与迁移
 
-- ST 的 regex JSON、角色卡里的 `data.extensions.regex_scripts` 可直接导入，字段自动映射：
-  - `markdownOnly` → `targets: [display], stage: html`
+- ST 的 regex JSON、角色卡里的 `data.extensions.regex_scripts`、预设里的 `extensions.regex_scripts` 按原位置读取，字段映射成上面的视图（语义以 `src/scripts/extensions/regex/engine.js` 为准，实现时逐行对照）：
+  - `markdownOnly` → `targets: [display]`，`stage: text`（12-17 订正：ST 的显示规则跑在 Markdown **之前**的原文上，`engine.js` 的 `isMarkdown` 只表示"用于显示"；状态栏流程——规则产出 ```html 代码块再渲染——依赖这个顺序）
   - `promptOnly` → `targets: [prompt]`
-  - 两者都勾 → `targets: [display, prompt], stage: html`（你现在 5 条都是这种）
-  - 都不勾 → `targets: [display, prompt], stage: text`（ST 还会改存档；我们不改）
-  - `placement` [1,2] → `roles: [user, assistant]`；`minDepth/maxDepth` → `depth`
+  - 两者都勾 → `targets: [display, prompt]`（你现在 5 条都是这种）
+  - 都不勾 → ST 里是"改写存档"路径；我们映射成 `targets: [display, prompt]`，不改存档
+  - `placement`（数字 / `"1,2"` 这样的逗号串 / 数组）：`0` 显示（已弃用）、`1` 用户输入、`2` AI 输出、`3` slash 命令、`5` 世界书、`6` 思维链 → `roles` / `sources`
+  - `minDepth/maxDepth` → `depth`（从最新一条往前数，`0` 是最后一条；ST 的判定：`depth < minDepth` 或 `depth > maxDepth` 时跳过）
+  - `runOnEdit`、`disabled`、`substituteRegex`（`0` 原样 / `1` 宏原样展开 / `2` 宏展开后再转义）、`trimStrings`（每项先展开宏，再从匹配内容里全部删掉）原样对应
+  - 作用域开关：`character_allowed_regex`（角色卡文件名允许名单）、`preset_allowed_regex[api]`（预设名允许名单）
 - 你的 5 条规则（4 条同义替换 + 1 条删词）在新模型下行为不变。规则的具体内容不写进任何文档。
+
+### 3.8 存放位置（12-17 确认）
+
+规则**留在 ST 的三处原位**：`settings.json` 的 `extension_settings.regex`（全局）、角色卡的 `data.extensions.regex_scripts`、预设文件的 `extensions.regex_scripts`。这样你现有的规则不用迁移，旧 UI 与 ST 都还能读同一份数据。§3.3 的新模型是**读取时的视图**，不是新的存储格式。
+
+新模型独有的字段（`stage`、`stream` 等）写进每条规则对象里一个带命名空间的子对象（例如 `x_tauritavern: { … }`），ST 和旧 UI 会忽略它。
 
 ---
 
@@ -295,7 +311,11 @@ web/src/
 
 12-17 的三项（正则方案、Slash 首批范围、作者注释与总结不做）已全部确认并记入 §1。
 
-**当前待确认：Phase 2 的 4 个技术选择，见 §11.3**（token 预算词表、代码高亮、正则规则存放位置、验证方式）。用户确认前不开工。
+Phase 2 原先的 4 个技术选择已在 12-17 答复（见 §11.3）。盘点规则时**新发现 3 件事**需要你定（都给了建议，回"按建议"即可）：
+
+1. **状态栏脚本怎么跑**（§11.6）：你 9 个预设里的状态栏脚本靠酒馆助手的运行方式（直接读写页面、调用发消息等函数）。选"原生运行时，旧状态栏不改就能用"还是"只渲染不执行脚本"。
+2. **BS BioTracker 怎么办**（§11.5）：它是在用的第三方扩展，自带模型调用和手机风格面板，会随扩展系统一起没了。选"现在放弃、以后做原生等价物"还是"切换新界面前先做完等价物"。
+3. **没有 API 回报时用什么估算 token**（§11.7）：选"不引入词表，用现有 Claude 分词器做近似 + 按连接校准"还是"内嵌 OpenAI 词表做近似"。
 
 ---
 
@@ -303,14 +323,14 @@ web/src/
 
 ### 10.1 现在的状态
 
-- 分支 `dev`（以 `git log --oneline -5` 为准），已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。下一个要开始的是 Phase 2，设计草案在 §11，**等用户确认**。
+- 分支 `dev`（以 `git log --oneline -5` 为准），已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。下一个要开始的是 Phase 2，设计草案在 §11。**§9 里还有 3 件事等用户答复**（状态栏运行方式、BioTracker 去留、token 估算用不用词表）；答复后从 §11.2 的 A 步开工。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
 - **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
 
 ### 10.2 开工前按顺序读
 
 1. `AGENTS.md`（规则）
-2. 本文件 §0（协作规则）、§1（已锁定决定）、§3（正则设计）、§4（Prompt 组装范围）、§5（目标架构）、§10、§11
+2. 本文件 §0（协作规则）、§1（已锁定决定）、§3（正则设计，含 §3.8 存放位置）、§4（Prompt 组装范围）、§5（目标架构）、§9（待确认）、§10、§11（Phase 2 设计，含 §11.5–11.7 的盘点与待定项）
 3. 要动哪块，再读 `docs/architecture/BackendStructure.md` 和对应代码；前端才读 `docs/frontend/handbook/`
 
 ### 10.3 工具与它们的盲区
@@ -359,8 +379,8 @@ web/src/
 | 步 | 内容 | 落点 |
 | --- | --- | --- |
 | A | REST 门面骨架：`/api/v1/{characters,chats,worldinfo,presets,personas,connections,settings}` + `GET /api/v1/stream/{id}`（SSE）；类型用 `ts-rs` 导出到 `web/src/generated/`（Phase 3 用） | `crates/rusttavern/src/server/api/`（新），复用现有 service |
-| B | 正则引擎：规则模型、编译缓存、`targets`/`stage`/`roles`/`depth`/`scope`/`stream` 语义、ST 规则导入、`POST /api/v1/regex/test` | `tt-application`（服务）+ 现有 `native_regex_service`（regress） |
-| C | 渲染管线：原文 → display 规则 → Markdown → 净化 → HTML；结果缓存；流式节流 | `tt-application` + 新 adapter crate（Markdown 库见 11.3） |
+| B | 正则引擎：规则视图（§3.3）、三级来源（全局 / 角色 / 预设，§3.8）与允许名单、`targets`/`roles`/`depth`/`trim`/`runOnEdit`/`substituteRegex` 语义（对照 `engine.js`）、编译缓存、调试接口（哪条命中、改了几处、前后对比）、`POST /api/v1/regex/test` | `tt-application`（服务）+ 现有 `native_regex_service`（regress） |
+| C | 渲染管线：原文 → display 规则（text 阶段）→ Markdown（comrak）→ 净化（ammonia）→ HTML；HTML 代码块原样保留并打标记（§11.6）；结果缓存；流式节流 | `tt-application` + 新 adapter crate |
 | D | 宏与变量：常用宏全量、聊天 / 全局 / 消息级变量 | `tt-domain`（纯规则）+ `tt-application` |
 | E | 世界书激活：关键词、次关键词、常量、选择性、概率、扫描深度、递归、预算、分组、顺序 | `tt-application`，规范 = `src/scripts/world-info.js` |
 | F | Prompt 组装：Prompt Manager 顺序与注入深度、instruct / context 模板、token 预算、缓存友好的稳定前缀 | `tt-application`，规范 = `src/scripts/PromptManager.js`、`openai.js`、`instruct-mode.js`、`templates.js` |
@@ -380,13 +400,76 @@ A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游
 | `src/scripts/PromptManager.js` | 2,500 |
 | `src/scripts/instruct-mode.js`、`templates.js`、`reasoning.js`（1,720）、`tool-calling.js`（1,265）、`personas.js`（2,890）、`group-chats.js`（2,608） | — |
 
-### 11.3 需要你确认的技术选择（我的建议在前）
+### 11.3 四个技术选择（12-17 已答复）
 
-1. **OpenAI 兼容模型的 token 预算**：仓库现在只有 Claude 的 tokenizer。建议内嵌 tiktoken 词表（`tiktoken-rs`，cl100k / o200k；二进制增大几 MB，预算准确）。备选是按字符近似（轻，误差约 10%，可能截断不准）。
-2. **代码块高亮**：建议 Phase 2 先不做服务端高亮（Markdown 渲染成 `<pre><code class="language-x">`，高亮留给 Phase 3 前端决定）。备选 `syntect`，要用纯 Rust 正则配置（`fancy-regex`）避免 C 库交叉编译到 Android 出问题。
-3. **正则规则存哪里**：建议保持在 ST 的位置（`settings.json` 的 `extension_settings.regex`），你现有的 5 条规则不用迁移，和 ST 通用。
-4. **验证方式**：建议后端自带一个极简调试页（`/debug`，纯 HTML + 少量 JS，不进新前端代码库），用来在 Phase 3 之前验证接口和渲染效果。备选只用脚本 / curl。
+1. **token 预算**：不内嵌大词表。API 回报了 token 数就用 API 的；没回报时用估算。估算用什么见 §11.7（还差一句确认）。
+2. **代码块**：不高亮。代码块在你的用法里是两件事——排版好的文本，方便复制（写人设用）；以及装着 HTML/CSS/JS 的状态栏，要能在界面里**渲染出来**。后端原样输出代码块并带上语言标记，渲染见 §11.6。
+3. **正则规则存哪里**：保持 ST 的三处原位（§3.8）。
+4. **验证方式**：走脚本。Termux 上没有浏览器自动化，调试页对我没用。渲染结果导出成 HTML 快照文件，你想看就用手机浏览器打开。
 
 ### 11.4 过渡期约定
 
 `/__tt/invoke` 与旧 UI 保持可用，直到 Phase 3 的新前端功能对齐后再删（§1.1）。新接口只增不改旧路径。
+
+### 11.5 盘点结果：你的规则长什么样（只记形状与数量，不记内容）
+
+来源：在用安装的 `settings.json` 与 `OpenAI Settings/`，只读取、只数个数。
+
+| 事实 | 数量 |
+| --- | --- |
+| 全局规则 | 5 条（全部启用；4 条同义替换 + 1 条删词） |
+| **预设里的规则** | **188 条，分布在 14 / 15 个预设**（每个预设 8–30 条；启用 156 条） |
+| 角色卡里的规则 | 0 / 24 张卡 |
+| 允许名单 | `preset_allowed_regex.openai` 13 个预设、`character_allowed_regex` 24 张卡 → 预设规则**现在是生效的** |
+| 作用对象 | `placement`：AI 输出 147 条、用户输入 11 条、两者 30 条（存成 `"1,2"` 这样的逗号串）；思维链 / slash / 世界书 0 条 |
+| 目标 | 仅显示 82、仅 payload 60、两者 44 |
+| 深度窗口（`minDepth` / `maxDepth`） | 101 条 |
+| `trimStrings` | 9 条 |
+| `substituteRegex` | 0 条 |
+| 前瞻 / 后顾 / 反向引用 | 45 条启用规则 → 必须用 `regress`（`regex` crate 会弄坏它们） |
+| 替换结果含 HTML / `<script>` / 代码围栏 | 87 / 24 / 22 条 |
+| 脚本里调用宿主（酒馆助手的用法） | 见 §11.6：`window.parent.document…` 14 条、`window.parent.triggerSlash` 4 条、`localStorage` 8 条、其余各 1 条 |
+| 另存的规则集 | `regex_presets` 1 套 |
+
+对 Phase 2 的直接要求：**预设级规则、逗号串 placement、深度窗口、trim、三种目标**都必须和 ST 行为一致，否则你 14 个预设的表现会变。这是 Phase 2 里最不能"大概差不多"的一块。
+
+已安装的第三方扩展（新构建里都加载不了，因为扩展系统的后端已删）：
+
+| 扩展 | 版本 | 状态 |
+| --- | --- | --- |
+| 酒馆助手（JS-Slash-Runner） | 4.9.3 | 状态栏靠它的运行方式（§11.6） |
+| BS BioTracker | 0.14.8 | **在用**：`enabled=true`，自带模型 / API / 系统提示（1,565 字符）/ token 预算 4096，有手机风格面板；6,561 行，用 `setExtensionPrompt` 注入提示词 |
+| ST-Prompt-Template（提示词模板） | 1.17.8.1 | 装了但没有任何设置数据 → 没用过，放弃无损失 |
+
+**待你定——BioTracker**：建议现在放弃，记为 Phase 4 之后的候选（"状态追踪：独立模型调用 + 状态面板"），等新前端立住后再设计。你在旧安装里可以一直用到自己决定切换为止。另一个选择是"切换新界面之前先做完原生等价物"，那会把 Phase 2–3 的时间线明显拉长。
+
+### 11.6 HTML 代码块（状态栏）的渲染约定
+
+现状：
+
+- 旧前端的内核里有原生实现 `src/scripts/html-code-preview.js`（618 行）：代码块内容像完整 HTML（含 `<html`、`<!doctype` 或 `<script>`）时，放进 `sandbox="allow-scripts allow-forms allow-modals"` 的 iframe 里渲染，可展开 / 还原，默认替换到最后一条消息上。
+- 但你 9 个预设里的状态栏脚本不止要渲染——它们按酒馆助手的用法**直接和宿主交互**：`window.parent.document.querySelector`（14 条，读写页面元素）、`window.parent.triggerSlash`（4 条，执行命令 / 发消息）、`localStorage`（8 条，存自己的状态）、`eventOn` / `eventEmit` / `getVariables` / `updateVariablesWith` / `createChatMessages` / `toastr`（各 1 条）。在隔离的沙箱 iframe 里这些调用都会失败。
+
+后端在 Phase 2 要做的（两种选择都用得上）：代码块原样输出、保留语言标记（```html`）、内容里含标签时打上 `data-render="html"`，源码始终可复制。判定规则：围栏语言是 `html`（不分大小写）→ 可渲染；没有语言标记 → 沿用旧前端的判定（含 `<html` / doctype / `<script>`）；其它语言 → 只显示代码。
+
+**待你定——运行方式**：
+
+1. **原生运行时（建议）**：新前端用与应用同源的 iframe 渲染 HTML 代码块，并注入一个小的原生运行时，把上面这些名字按原名提供出来（命令执行、变量读写、事件、建消息、提示条、页面元素访问）。旧状态栏**以不改就能用为目标**——我没法读你的规则内容去逐条核对，只能按名字统计来做，最后由你用真实预设验收。安全性：API 密钥在后端而不在浏览器里，同源脚本偷不到密钥；它能以你的身份发消息，这一点和现在用酒馆助手相同。提供一个"允许状态栏脚本"开关，默认开。
+2. **只渲染、不执行脚本**：更简单更安全；代价是那 9 个预设里的状态栏降级（按钮和联动失效，或只显示源码）。
+
+### 11.7 token 计数（12-17 你的决定 + 一句待确认）
+
+已定：
+
+- 不引入大词表。现有 Claude 分词器保留（体积小）；不引入 Gemma 分词器（加载后内存占用大）；不引入 OpenAI 词表。
+- **API 回报了 token 数，就以 API 的为准**，按消息记下来（每条消息的 prompt / completion 用量、上下文占用）。四种格式在流式里是否都回报、怎么开启，实现时逐一验证。
+
+需要你知道的一点：API 的 usage 是**这次请求实际花了多少**，是事后数字。发送前决定"这条消息能带多少历史"只能靠估算。所以：
+
+- **估算**用于发送前的预算；
+- **API 的数字**用于记账、显示，以及**校准估算**：同一连接上一次请求的"API 回报的 prompt tokens ÷ 我们的估算"得到一个系数，下次估算乘上它。连续对话时两次请求的 prompt 几乎相同，这个系数很稳。
+
+**待你定——没回报时用什么估算**：
+
+- **X（建议）**：不引入任何词表。Claude 模型用 Claude 分词器；其它模型也用 Claude 分词器做近似，再乘校准系数。体积不变。预期：校准前首轮误差可能到 ±15–20%，之后收到几个百分点以内。
+- **Y**：内嵌 OpenAI 词表（`tiktoken-rs`，二进制增大几 MB）给非 Claude 模型做近似，同样乘校准系数。首轮更准一点，但你说的没错——玩 RP 的人很少用 OpenAI 模型，这份词表只是给别家模型当近似用。
