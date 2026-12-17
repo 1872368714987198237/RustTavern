@@ -80,8 +80,10 @@ jobs:
 
       # build.rs generates the default-content manifest from default/, so the
       # workspace needs no extra inputs beyond the checkout.
+      # --keep-going: lint every crate even when an earlier one fails, so one
+      # run reports the whole list instead of one crate per push.
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
       # Not run on the 2-core/8GB development machine (see AGENTS.md build
       # cadence); CI is where the Rust test suite actually gets exercised.
