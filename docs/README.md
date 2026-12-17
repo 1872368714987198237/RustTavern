@@ -8,7 +8,8 @@
 | 你想做什么 | 去这里 |
 | --- | --- |
 | 了解整体架构、加一个新模块 | [`architecture/`](architecture/) |
-| 写扩展、调用宿主能力 | [`api/`](api/) |
+| 写扩展、调用宿主能力（过渡期旧前端） | [`api/`](api/) |
+| 新前端调后端：`/api/v1` 的路由、错误、流格式 | [`api/v1.md`](api/v1.md) |
 | 确认某个跨模块契约的细节 | [`contracts/`](contracts/) |
 | 看某模块**当前**实现到什么程度 | [`state/`](state/) |
 | 查历史决策、已完成的迁移与实施记录 | [`history/`](history/) |
@@ -32,7 +33,9 @@
 
 ## api/ —— 面向扩展作者
 
-`window.__RUSTTAVERN__.api.*` 平台 ABI 的参考。这些是**对扩展的承诺**，改动即破坏兼容。
+[api/v1.md](api/v1.md) 是新前端使用的 REST 门面 `/api/v1` 的参考（路由表由契约测试保证一致）。
+
+其余是 `window.__RUSTTAVERN__.api.*` 平台 ABI 的参考。这些是**对扩展的承诺**，改动即破坏兼容。
 
 [api/README.md](api/README.md) 是入口，以下是各分区：`chat`、`chatSurface`、`layout`、`dev`、`worldInfo`（均为过渡期旧前端的宿主 ABI；新前端改用 REST，见 `plan/rewrite.md`）。
 

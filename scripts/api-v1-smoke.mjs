@@ -170,6 +170,22 @@ async function main() {
         }
     }
 
+    const personas = await request('/api/v1/personas');
+    const personaList = Array.isArray(personas.json) ? personas.json : [];
+    report(
+        'GET /personas lists the user identities',
+        personas.status === 200 && personaList.every((p) => typeof p.avatar === 'string' && typeof p.name === 'string'),
+        `${personaList.length} personas`,
+    );
+
+    const groups = await request('/api/v1/groups');
+    const groupList = Array.isArray(groups.json) ? groups.json : [];
+    report('GET /groups lists group chats', groups.status === 200 && groupList.every((g) => typeof g.id === 'string'), `${groupList.length} groups`);
+    if (groupList.length > 0) {
+        const group = await request(`/api/v1/groups/${encode(groupList[0].id)}`);
+        report('GET /groups/{id} returns a group', group.status === 200 && group.json?.id === groupList[0].id);
+    }
+
     const settings = await request('/api/v1/settings');
     const silly = settings.json?.sillytavern;
     report(

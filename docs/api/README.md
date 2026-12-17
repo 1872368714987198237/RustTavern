@@ -1,5 +1,7 @@
 # RustTavern Extension APIs
 
+> 新前端不走这套 ABI，走 REST 门面 [`/api/v1`](v1.md)。本页及其分区只属于过渡期的旧前端。
+
 RustTavern 专属扩展 API 的统一入口是 `window.__RUSTTAVERN__.api`。
 
 这套 API 的目标不是把上游内部实现直接摊给扩展，而是把真正值得长期承诺的平台能力，整理成小而稳定的宿主 ABI。

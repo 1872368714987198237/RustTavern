@@ -15,6 +15,8 @@
 pub mod characters;
 pub mod chats;
 pub mod error;
+pub mod groups;
+pub mod personas;
 pub mod presets;
 pub mod settings;
 pub mod stream;
@@ -50,6 +52,9 @@ pub fn routes() -> Router<Arc<ServerState>> {
             "/api/v1/chats/{character}/{*file_name}",
             axum::routing::get(chats::get),
         )
+        .route("/api/v1/personas", axum::routing::get(personas::list))
+        .route("/api/v1/groups", axum::routing::get(groups::list))
+        .route("/api/v1/groups/{id}", axum::routing::get(groups::get))
         .route("/api/v1/worldinfo", axum::routing::get(worldinfo::list))
         .route(
             "/api/v1/worldinfo/{name}",
@@ -145,12 +150,15 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 11] = [
+    const DATA_ROUTES: [(&Method, &str); 14] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
         (&Method::GET, "/api/v1/chats"),
         (&Method::GET, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
+        (&Method::GET, "/api/v1/personas"),
+        (&Method::GET, "/api/v1/groups"),
+        (&Method::GET, "/api/v1/groups/39203f0c-1234"),
         (&Method::GET, "/api/v1/worldinfo"),
         (&Method::GET, "/api/v1/worldinfo/lore"),
         (&Method::GET, "/api/v1/presets/chat_completion"),
