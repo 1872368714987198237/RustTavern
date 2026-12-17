@@ -294,3 +294,97 @@ web/src/
 ## 9. 待确认
 
 无。12-17 的三项（正则方案、Slash 首批范围、作者注释与总结不做）已全部确认并记入 §1。
+
+---
+
+## 10. 给下一个会话的交接（compact 前写于 12-17）
+
+### 10.1 现在的状态
+
+- 分支 `dev`，最新提交 `b0b556e`，已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。
+- 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
+- **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
+
+### 10.2 开工前按顺序读
+
+1. `AGENTS.md`（规则）
+2. 本文件 §0（协作规则）、§1（已锁定决定）、§3（正则设计）、§4（Prompt 组装范围）、§5（目标架构）、§10、§11
+3. 要动哪块，再读 `docs/architecture/BackendStructure.md` 和对应代码；前端才读 `docs/frontend/handbook/`
+
+### 10.3 工具与它们的盲区
+
+| 用途 | 命令 |
+| --- | --- |
+| 改完 Rust 的本地门（没有 cargo） | `node scripts/local-rust-check.mjs`（必须 hard=0；启发式新增项要逐条看） |
+| 只看某类问题 | `--only path` / `--only dead-code` / `--only unused-import` / `--trace <文本>` |
+| 清掉因删除而断掉的 `use` | `--fix-uses --deleted <删掉的名字>` |
+| 批量删除 / 删指定项 / 删引用了某名字的测试 | `scripts/local-rust-tools/`（见其 README） |
+| 读 Actions 失败日志 | `node scripts/local-rust-tools/ci-errors.mjs <run-id> [job 过滤]` |
+| 本地跑不涉及 cargo 的检查 | `node scripts/check-logging-boundaries.mjs`、`node scripts/check-frontend-guardrails.mjs`、`node --test "tests/**/*.test.mjs"`（基线有 3 个因缺构建产物失败的环境性失败：browser startup ESM graph、chat-surface-bounded、chat-surface-virtual-adapter） |
+| 要构建时 | 推送 `dev`（自动 CI）；commit message 带 `[termux]` 或手动 `gh workflow run termux-dev.yml --ref dev` 出 Termux 包 |
+
+本地门看不见、只有编译器知道的（Phase 1 首次编译修了 7 轮，每轮约 5 分钟）：类型不匹配；trait 方法需要的 import；只在 `#[cfg(test)]` 里用到的 import 和项；被删 crate 带走的 cargo feature 统一（例如 tokio 的 `signal`）；`pub` 项位于私有模块时的死代码；结构体字段未被读取。**所以"本地写完一个阶段"之后，预留 3–8 轮 CI 修正**，不要当成失败。删"看起来没人用"的项之前，先确认它不是被保留下来的代码间接调用（Phase 1 里 `value_to_f64` 就删错过一次）。
+
+`cargo::unused_dependencies` 现在默认 warn：删完功能后跑一次 `node scripts/local-rust-tools/prune-deps.mjs`（它按名字全仓库搜，含测试，偏保守）。`Cargo.lock` 里的旧条目不用手改。
+
+### 10.4 沟通上的注意
+
+- 用户用中文，喜欢短、直接、一次说清；不要翻来覆去改口径（§0）。
+- **不要在回复或文档里写出用户正则规则的具体内容**——那些词会触发内容审查，把整条回复拦掉。提到时只说"你的 5 条规则"。
+- 进度汇报用数字说话（前后对比表），并说清"本地校验"和"真正编译"的区别。
+- 每个阶段开工前给 ≤ 2 页设计，用户回"确认"才动手。
+
+### 10.5 遗留清单
+
+- 5 个被 `#[ignore]` 的历史失败测试（存活代码）：`file_chat_repository::tests::non_c2_mutation_fails_closed_and_group_uses_the_same_guard`、`file_character_repository::tests::shallow_index_returns_stale_cache_when_refresh_partially_fails`、`file_character_repository::tests::shallow_index_signature_tracks_chat_stats_changes`、`miktik_tokenizer_repository::tests::cumulative_prefix_estimates_track_boundary_corpus`、`settings_service::tests::sillytavern_settings_aggregate_uses_cache_until_signature_changes`。Phase 2 期间排查，是测试过期就修测试，是缺陷就修代码。
+- 旧 UI（`src/`，仍在仓库里）里对应已删功能的入口会报错，属预期；`src/` 在 Phase 3 完成前不删。
+- 仓库根 `README.md` 的特性列表描述的是 `main`，顶部已加重构提示；Phase 3 结束时重写。
+
+---
+
+## 11. Phase 2 设计草案（**待你确认后才开工**）
+
+### 11.1 目标与完成标志
+
+后端提供新前端需要的全部能力：REST + SSE 门面、服务端 Prompt 组装、消息渲染管线（正则 → Markdown → 净化）、生成状态机、导出给前端的类型。完成标志：
+
+- 一个极简调试页（或脚本）能走通：列角色 → 打开聊天 → 发送 → 流式收到渲染好的消息 → swipe / 重新生成 / 继续 / 分支。
+- 同一份数据副本下，新接口组装出的 prompt 与旧 UI 的"提示词条目"面板逐条一致（抽 3 个角色、各 1 个长聊天）。
+- Actions 全绿，Termux 包能启动。
+
+### 11.2 建议的工作顺序
+
+| 步 | 内容 | 落点 |
+| --- | --- | --- |
+| A | REST 门面骨架：`/api/v1/{characters,chats,worldinfo,presets,personas,connections,settings}` + `GET /api/v1/stream/{id}`（SSE）；类型用 `ts-rs` 导出到 `web/src/generated/`（Phase 3 用） | `crates/rusttavern/src/server/api/`（新），复用现有 service |
+| B | 正则引擎：规则模型、编译缓存、`targets`/`stage`/`roles`/`depth`/`scope`/`stream` 语义、ST 规则导入、`POST /api/v1/regex/test` | `tt-application`（服务）+ 现有 `native_regex_service`（regress） |
+| C | 渲染管线：原文 → display 规则 → Markdown → 净化 → HTML；结果缓存；流式节流 | `tt-application` + 新 adapter crate（Markdown 库见 11.3） |
+| D | 宏与变量：常用宏全量、聊天 / 全局 / 消息级变量 | `tt-domain`（纯规则）+ `tt-application` |
+| E | 世界书激活：关键词、次关键词、常量、选择性、概率、扫描深度、递归、预算、分组、顺序 | `tt-application`，规范 = `src/scripts/world-info.js` |
+| F | Prompt 组装：Prompt Manager 顺序与注入深度、instruct / context 模板、token 预算、缓存友好的稳定前缀 | `tt-application`，规范 = `src/scripts/PromptManager.js`、`openai.js`、`instruct-mode.js`、`templates.js` |
+| G | 生成状态机与 SSE 协议：swipe / 重新生成 / 继续 / impersonate / 分支 / Function Calling 循环；事件 `delta` `html` `tool_call` `done` `error` | `tt-application` + host |
+| H | Slash 首批 17 个（§4） | `tt-application` |
+| I | 排查 5 个忽略测试；清理 | 各 crate |
+
+A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
+
+| 规范来源 | 行数 |
+| --- | --- |
+| `src/scripts/world-info.js` | 6,726 |
+| `src/script.js` | 14,759 |
+| `src/scripts/openai.js` | 9,310 |
+| `src/scripts/macros/`（18 文件） | 6,171 |
+| `src/scripts/variables.js` | 2,348 |
+| `src/scripts/PromptManager.js` | 2,500 |
+| `src/scripts/instruct-mode.js`、`templates.js`、`reasoning.js`（1,720）、`tool-calling.js`（1,265）、`personas.js`（2,890）、`group-chats.js`（2,608） | — |
+
+### 11.3 需要你确认的技术选择（我的建议在前）
+
+1. **OpenAI 兼容模型的 token 预算**：仓库现在只有 Claude 的 tokenizer。建议内嵌 tiktoken 词表（`tiktoken-rs`，cl100k / o200k；二进制增大几 MB，预算准确）。备选是按字符近似（轻，误差约 10%，可能截断不准）。
+2. **代码块高亮**：建议 Phase 2 先不做服务端高亮（Markdown 渲染成 `<pre><code class="language-x">`，高亮留给 Phase 3 前端决定）。备选 `syntect`，要用纯 Rust 正则配置（`fancy-regex`）避免 C 库交叉编译到 Android 出问题。
+3. **正则规则存哪里**：建议保持在 ST 的位置（`settings.json` 的 `extension_settings.regex`），你现有的 5 条规则不用迁移，和 ST 通用。
+4. **验证方式**：建议后端自带一个极简调试页（`/debug`，纯 HTML + 少量 JS，不进新前端代码库），用来在 Phase 3 之前验证接口和渲染效果。备选只用脚本 / curl。
+
+### 11.4 过渡期约定
+
+`/__tt/invoke` 与旧 UI 保持可用，直到 Phase 3 的新前端功能对齐后再删（§1.1）。新接口只增不改旧路径。
