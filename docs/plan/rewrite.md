@@ -22,6 +22,8 @@
 | LLM 接入只留 **Custom 四格式**：`openai_compat`、`openai_responses`、`claude_messages`、`gemini_interactions` | 12-17 |
 | Dev 可观测性（后端日志 tail、LLM API 请求/响应日志、前端日志汇聚） | 12-17 |
 | **正则（Regex）**：必须保留；**只在 Rust 里执行**，浏览器不做正则；保留"改显示内容"和"改 payload"两个能力，设计上允许创新（见 §3） | 12-17 |
+| 正则方案已确认：**存档永远不被规则改写**；**Markdown → HTML 也在 Rust**（comrak + syntect + ammonia） | 12-17 |
+| Slash 命令首批：`/hide` `/unhide` + 其它高频命令（清单见 §4），其余按真实需求扩展 | 12-17 |
 | Slash 命令 + 宏 + 变量 | 12-17 |
 | 消息分支 / 书签 | 12-17 |
 | 标签 + 标签文件夹 | 12-17 |
@@ -43,6 +45,7 @@
 | 多用户 | 12-17 |
 | 长尾 provider（OpenAI 官方 / Claude 官方 / MakerSuite / **VertexAI** / Bedrock×8 / Cohere / OpenRouter / nanoGPT / chutes / cometapi / aimlapi / zai / moonshot / minimax / Workers AI） | 12-17 |
 | GitHub 更新检查、Tauri 遗留 `plugin:*` 兼容 | 12-17 |
+| 作者注释（Author's Note）、总结 / 长期记忆（Summary）——前者没人用，后者用上下文或世界书就够 | 12-17 |
 
 ### 1.3 技术选型
 
@@ -78,7 +81,7 @@
 
 ---
 
-## 3. 正则系统设计（待你确认）
+## 3. 正则系统设计（已确认）
 
 ### 3.1 我理解你要的是
 
@@ -172,7 +175,19 @@ trim: []                      # 替换后去掉首尾指定字符串（兼容 ST
 | --- | --- | --- |
 | 宏 | 全量兼容常用宏（`{{user}}` `{{char}}` `{{persona}}` `{{description}}` `{{scenario}}` `{{persona}}` `{{getvar}}` `{{setvar}}` `{{getglobalvar}}` `{{setglobalvar}}` `{{roll}}` `{{random}}` `{{pick}}` `{{time}}` `{{date}}` `{{lastMessage}}` `{{idle_duration}}` `{{//}}` 注释 等） | 便宜，而且别人的卡会用到 |
 | 变量 | 聊天局部变量 / 全局变量 / 消息级变量，完整支持 | 中文角色卡生态大量使用 |
-| Slash 命令 | **核心子集**（输入框里的 `/新聊天` `/发送` `/变量` 等 + 卡内脚本会触发的 `/if` `/setvar` `/getvar` `/echo` `/trigger` `/abort`），其余按真实需求再加 | ST 全量 200+ 命令要搬 7000+ 行；你一条都没用到 |
+| Slash 命令 | **核心子集**，首批清单见下；其余按真实需求再加 | 你现有的卡一条 slash 都没用；全量 200+ 命令要搬 7000+ 行 |
+
+**Slash 首批（17 个）**，按用途：
+
+| 用途 | 命令 |
+| --- | --- |
+| 消息可见性（卡内最常用） | `/hide` `/unhide` `/pin` `/unpin` |
+| 消息编辑 | `/del` `/add` `/inject` |
+| 发消息 / 生成 | `/send` `/sendas` `/sys` `/impersonate` `/trigger` `/abort` |
+| 流程 | `/if` `/echo` |
+| 变量 | `/setvar` `/getvar` `/setglobalvar` `/getglobalvar` |
+
+语义：卡内嵌入的 slash 命令（出现在消息正文里）由**后端在消息落地时执行一次**，与 ST 的消息级命令白名单一致；输入框里手动输入的命令也由后端执行。执行的副作用（隐藏、置顶、删除、新增）落在消息数据上，显示层只读结果。
 
 ---
 
@@ -248,15 +263,13 @@ web/src/
 
 | 阶段 | 内容 | 完成标志 |
 | --- | --- | --- |
-| 0 | 修 `ci.yml` 顺序（先 `web:build` 再 `check:frontend`）、处理 clippy；新增 `termux-dev.yml`（push `dev/*` 或手动 → 只做前端构建 + `cargo ndk build` → 上传 tar.gz）；手册与计划入库 | Actions 全绿，能从 Actions 下载 Termux 包并在你手机上启动 |
+| 0 | 修 `ci.yml`：前端 job 先 `web:build` 再 `check:frontend`；push 到 `dev` 也触发 CI（只跑前端检查 + clippy/test，三平台 debug build 留给 PR / main）；新增 `termux-dev.yml`（手动或 commit message 带 `[termux]` → Android release 构建 + `pack-termux.mjs` 打包 → 上传 `rusttavern-termux-arm64.tar.gz`）；处理 clippy 失败；手册与计划入库 | Actions 全绿，能从 Actions 下载 Termux 包并在你手机上启动 |
 | 1 | 后端瘦身 G1 → G8，每删一组推一次 | Actions 全绿；Termux 包能加载角色、能聊天 |
 | 2 | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 协议；`ts-rs` 导出 | 用新 API + 一个最小页面跑通"选角色 → 聊天 → 流式显示" |
 | 3 | Vue 3 新前端逐屏实现；功能对齐后删旧 `src/` 与 `/legacy` | 你在手机上日常使用新 UI |
 
 ---
 
-## 9. 待确认（只剩 3 条）
+## 9. 待确认
 
-1. **正则方案（§3）**：整体是否按这个做？其中有两处和 ST 行为不同，请明确：① 存档永远不被规则改写；② Markdown 渲染也搬到 Rust。
-2. **Slash 命令范围（§4）**：按"核心子集、按需扩展"做，还是一开始就要 STscript 全量兼容？
-3. **作者注释、总结 / 长期记忆**：上一轮你没点名（只留了 1 4 5 6），按"不做"处理，对吗？
+无。12-17 的三项（正则方案、Slash 首批范围、作者注释与总结不做）已全部确认并记入 §1。

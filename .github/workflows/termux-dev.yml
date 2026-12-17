@@ -1,0 +1,102 @@
+name: Termux dev package
+
+# Android arm64 (Termux) package for on-device testing of the `dev` branch.
+#
+# The dev machine is a Termux phone that cannot compile; every build happens
+# here. The result is the same layout release.yml ships (`rusttavern` binary,
+# `src/`, `default/`, `config.yaml`, `start.sh`) in a release build, so what is
+# tested on the phone is what a release would behave like.
+#
+# Trigger:
+#   - manual (workflow_dispatch), or
+#   - a push to `dev` whose head commit message contains `[termux]`.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+
+# A newer push supersedes an in-progress build of the same branch; cancel it
+# instead of burning another twenty minutes.
+concurrency:
+  group: termux-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: termux package (android-arm64, release)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[termux]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Set up NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+          add-to-path: true
+
+      # setup-ndk puts only the NDK root on PATH; the clang wrappers live one
+      # level deeper, and the CC/CXX/AR values below are bare names.
+      - name: Add NDK clang wrappers to PATH
+        run: echo "${{ steps.setup-ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      # Pinned: 4.x renamed the platform flag from `-p` to `-P`/`--platform`
+      # and treats `-p` as cargo's `--package` passthrough.
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - run: pnpm install --frozen-lockfile
+
+      # The bundles are gitignored build artifacts; pack-termux.mjs refuses to
+      # package without them because the frontend cannot boot without them.
+      - name: Build frontend bundles
+        run: pnpm run web:build
+
+      # A native aarch64-linux-android binary (bionic libc). Release profile:
+      # the point is to test what a release behaves like on a phone.
+      - name: Build (android arm64-v8a, API 24+, release)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          CC_aarch64_linux_android: aarch64-linux-android24-clang
+          CXX_aarch64_linux_android: aarch64-linux-android24-clang++
+          AR_aarch64_linux_android: llvm-ar
+        run: cargo ndk -t arm64-v8a --platform 24 build --release -p rusttavern
+
+      - name: Package
+        run: node scripts/pack-termux.mjs
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: rusttavern-termux-arm64
+          path: release/rusttavern-termux-arm64.tar.gz
+          retention-days: 14
+          if-no-files-found: error

@@ -2,11 +2,21 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `dev` is the integration branch for the rewrite: every push gets the
+    # fast checks (frontend + clippy/tests). The three platform builds only
+    # run for pull requests and `main`, to keep the Actions minute bill down;
+    # Termux packages for on-device testing come from termux-dev.yml.
+    branches: [main, dev]
   pull_request:
 
 permissions:
   contents: read
+
+# Pushes in quick succession are normal while fixing a CI failure; a newer
+# push cancels the superseded run of the same branch instead of paying for it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,6 +41,11 @@ jobs:
 
       - name: pnpm install
         run: pnpm install --frozen-lockfile
+
+      # The frontend checks assert on the rspack bundles, which are gitignored
+      # build artifacts; a bare checkout does not carry them.
+      - name: Build frontend bundles
+        run: pnpm run web:build
 
       # The four architectural guards: host-kernel size/dependency boundaries,
       # preload hints, logging targets, and Rust crate dependency direction.
@@ -73,11 +88,15 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
 
+      # The release build is the slowest step and only proves what clippy and
+      # the tests already proved on `dev`; save it for PRs and `main`.
       - name: cargo build
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: cargo build --release -p rusttavern
 
   build-windows:
     name: build (windows-x64, debug artifact)
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -120,6 +139,7 @@ jobs:
 
   build-linux:
     name: build (linux-x64, debug artifact)
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +178,7 @@ jobs:
 
   build-termux:
     name: build (android-arm64, debug artifact)
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
