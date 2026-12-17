@@ -2,7 +2,6 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use serde_json::{Value, json};
 use tokio::fs;
@@ -25,11 +24,8 @@ use tt_application::dto::character_dto::{
 use tt_application::errors::ApplicationError;
 use tt_application::services::character_service::CharacterService;
 use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
-use tt_domain::errors::DomainError;
-use tt_domain::models::preset::{DefaultPreset, Preset, PresetType};
 use tt_ports::repositories::chat_repository::ChatRepository;
 use tt_ports::repositories::group_chat_repository::GroupChatRepository;
-use tt_ports::repositories::preset_repository::PresetRepository;
 use tt_ports::repositories::world_info_repository::WorldInfoRepository;
 
 mod architecture;
