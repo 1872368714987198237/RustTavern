@@ -4,7 +4,6 @@ pub mod background;
 pub mod character;
 pub mod chat;
 pub mod chat_completion_source;
-pub mod claude_model;
 pub mod filename;
 pub mod group;
 pub mod preset;
