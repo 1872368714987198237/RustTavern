@@ -4,12 +4,6 @@ const CLAUDE_DEFAULT_TEMPERATURE: f64 = 1.0;
 const CLAUDE_DEFAULT_TOP_P: f64 = 1.0;
 const CLAUDE_DEFAULT_TOP_K: f64 = 0.0;
 
-pub(super) fn value_to_i64(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
-}
-
 pub(super) fn value_to_f64(value: &Value) -> Option<f64> {
     value
         .as_f64()
@@ -17,20 +11,10 @@ pub(super) fn value_to_f64(value: &Value) -> Option<f64> {
         .or_else(|| value.as_u64().map(|number| number as f64))
 }
 
-pub(super) fn collect_non_default_sampling_params(
-    payload: &Map<String, Value>,
-) -> Vec<&'static str> {
-    let mut params = Vec::new();
-    if has_non_default_temperature(payload) {
-        params.push("temperature");
-    }
-    if has_non_default_top_p(payload) {
-        params.push("top_p");
-    }
-    if has_non_default_top_k(payload) {
-        params.push("top_k");
-    }
-    params
+pub(super) fn value_to_i64(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .or_else(|| value.as_u64().and_then(|number| i64::try_from(number).ok()))
 }
 
 pub(super) fn has_non_default_temperature(payload: &Map<String, Value>) -> bool {

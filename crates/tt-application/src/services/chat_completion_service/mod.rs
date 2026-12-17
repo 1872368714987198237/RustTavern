@@ -12,8 +12,7 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::settings::{PromptCacheTtl, RustTavernSettings};
 use tt_ports::repositories::chat_completion_repository::{
     CHAT_COMPLETION_PROVIDER_STATE_FIELD, ChatCompletionApiConfig, ChatCompletionCancelReceiver,
-    ChatCompletionNormalizationReport, ChatCompletionRepository, ChatCompletionSource,
-    ChatCompletionStreamSender,
+    ChatCompletionRepository, ChatCompletionSource, ChatCompletionStreamSender,
 };
 use tt_ports::repositories::prompt_cache_repository::PromptCacheRepository;
 use tt_ports::repositories::secret_repository::SecretRepository;
@@ -23,14 +22,12 @@ mod additional_parameters;
 mod config;
 mod custom_api_format;
 mod custom_parameters;
-pub(crate) mod exchange;
 mod model_capabilities;
 mod payload;
 mod prompt_caching;
 mod prompt_caching_plan;
 
 use self::additional_parameters::AdditionalParameters;
-use self::exchange::ChatCompletionProviderFormat;
 
 const AGENT_STRUCTURAL_BODY_OVERRIDE_KEYS: &[&str] = &[
     "messages",
@@ -40,13 +37,6 @@ const AGENT_STRUCTURAL_BODY_OVERRIDE_KEYS: &[&str] = &[
     "previous_response_id",
     CHAT_COMPLETION_PROVIDER_STATE_FIELD,
 ];
-
-struct ChatCompletionExecution {
-    source: ChatCompletionSource,
-    provider_format: ChatCompletionProviderFormat,
-    body: Value,
-    normalization_report: ChatCompletionNormalizationReport,
-}
 
 pub struct ChatCompletionService {
     chat_completion_repository: Arc<dyn ChatCompletionRepository>,
@@ -98,14 +88,13 @@ impl ChatCompletionService {
     async fn execute_generate(
         &self,
         dto: ChatCompletionGenerateRequestDto,
-    ) -> Result<ChatCompletionExecution, ApplicationError> {
+    ) -> Result<Value, ApplicationError> {
         let source = self.resolve_source(
             dto.get_string("chat_completion_source")
                 .unwrap_or(ChatCompletionSource::Custom.key()),
         )?;
         let additional_parameters = AdditionalParameters::from_payload(&dto.payload)?;
         Self::ensure_agent_body_overrides_allowed(&dto.payload, &additional_parameters)?;
-        let provider_format = ChatCompletionProviderFormat::from_payload(source, &dto.payload)?;
 
         let settings = self.load_tauritavern_settings().await?;
         let prompt_caching_hints =
@@ -138,12 +127,7 @@ impl ChatCompletionService {
             .await
             .map_err(ApplicationError::from)?;
 
-        Ok(ChatCompletionExecution {
-            source,
-            provider_format,
-            body: response.body,
-            normalization_report: response.normalization_report,
-        })
+        Ok(response.body)
     }
 
     pub async fn generate_with_cancel(
@@ -165,7 +149,7 @@ impl ChatCompletionService {
             }
         }?;
 
-        Ok(execution.body)
+        Ok(execution)
     }
 
     pub async fn generate_stream(

@@ -26,7 +26,6 @@ use tt_domain::models::character::Character;
 use tt_domain::models::filename::MAX_SANITIZED_FILENAME_BYTES;
 use tt_domain::models::world_info::{WORLD_INFO_EXTENSION, sanitize_world_info_name};
 use tt_ports::repositories::character_repository::{CharacterRepository, ImageCrop};
-use tt_ports::repositories::chat_repository::ChatRepository;
 use tt_ports::repositories::world_info_repository::WorldInfoRepository;
 
 use self::lorebook_codec::{character_book_to_world_info, world_info_to_character_book};
@@ -34,7 +33,6 @@ use self::lorebook_codec::{character_book_to_world_info, world_info_to_character
 /// Service for character management
 pub struct CharacterService {
     repository: Arc<dyn CharacterRepository>,
-    chat_repository: Arc<dyn ChatRepository>,
     world_info_repository: Arc<dyn WorldInfoRepository>,
     chat_history_coordinator: Arc<ChatHistoryCoordinator>,
 }
@@ -55,13 +53,11 @@ impl CharacterService {
     /// Create a new CharacterService
     pub fn new(
         repository: Arc<dyn CharacterRepository>,
-        chat_repository: Arc<dyn ChatRepository>,
         world_info_repository: Arc<dyn WorldInfoRepository>,
         chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     ) -> Self {
         Self {
             repository,
-            chat_repository,
             world_info_repository,
             chat_history_coordinator,
         }

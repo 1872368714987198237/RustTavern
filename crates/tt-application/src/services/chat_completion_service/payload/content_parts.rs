@@ -36,7 +36,6 @@ enum MediaKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AudioInputFormatSet {
     OpenAi,
-    OpenRouter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -434,30 +433,17 @@ fn rewrite_audio_url_part(
 fn audio_input_format(formats: AudioInputFormatSet, mime_type: &str) -> Option<&'static str> {
     let normalized = mime_type.trim().to_ascii_lowercase();
 
-    match formats {
-        AudioInputFormatSet::OpenAi => match normalized.as_str() {
-            "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
-            "audio/mpeg" | "audio/mp3" => Some("mp3"),
-            _ => None,
-        },
-        AudioInputFormatSet::OpenRouter => match normalized.as_str() {
-            "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
-            "audio/mpeg" | "audio/mp3" => Some("mp3"),
-            "audio/aiff" | "audio/x-aiff" => Some("aiff"),
-            "audio/aac" => Some("aac"),
-            "audio/ogg" | "application/ogg" => Some("ogg"),
-            "audio/flac" | "audio/x-flac" => Some("flac"),
-            "audio/mp4" | "audio/m4a" | "audio/x-m4a" => Some("m4a"),
-            _ => None,
-        },
+    let AudioInputFormatSet::OpenAi = formats;
+    match normalized.as_str() {
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        _ => None,
     }
 }
 
 fn supported_audio_formats(formats: AudioInputFormatSet) -> &'static str {
-    match formats {
-        AudioInputFormatSet::OpenAi => "wav, mp3",
-        AudioInputFormatSet::OpenRouter => "wav, mp3, aiff, aac, ogg, flac, m4a",
-    }
+    let AudioInputFormatSet::OpenAi = formats;
+    "wav, mp3"
 }
 
 fn media_kind_in_object(object: &Map<String, Value>) -> Option<&'static str> {

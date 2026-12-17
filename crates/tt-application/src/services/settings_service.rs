@@ -78,15 +78,6 @@ impl SettingsService {
         self.clear_sillytavern_settings_cache().await;
     }
 
-    pub async fn reload_chat_backup_settings(&self) -> Result<(), tt_domain::errors::DomainError> {
-        let settings = self.settings_repository.load_tauritavern_settings().await?;
-        self.chat_backup_runtime
-            .apply_chat_backup_settings(settings.chat_backups)
-            .await?;
-        self.schedule_chat_backup_reconciliation();
-        Ok(())
-    }
-
     pub fn schedule_chat_backup_reconciliation(&self) {
         const RETRY_DELAY: Duration = Duration::from_secs(1);
 

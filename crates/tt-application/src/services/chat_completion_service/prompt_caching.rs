@@ -20,17 +20,6 @@ enum ClaudeDigestLocation {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OpenRouterDigestLocation {
-    Tool {
-        index: usize,
-    },
-    Message {
-        message_index: usize,
-        part_index: usize,
-    },
-}
-
 pub(super) fn apply_claude_prompt_caching(
     payload: &mut Value,
     previous: Option<&PromptDigestSnapshot>,

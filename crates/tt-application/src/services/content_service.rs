@@ -54,28 +54,5 @@ impl ContentService {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use tt_ports::repositories::content_repository::ContentItem;
 
-    struct TestContentRepository;
-
-    #[async_trait]
-    impl ContentRepository for TestContentRepository {
-        async fn copy_default_content_to_user(
-            &self,
-            _user_handle: &str,
-        ) -> Result<(), DomainError> {
-            unimplemented!("not used by these tests")
-        }
-
-        async fn get_content_index(&self) -> Result<Vec<ContentItem>, DomainError> {
-            unimplemented!("not used by these tests")
-        }
-
-        async fn is_default_content_initialized(
-            &self,
-            _user_handle: &str,
-        ) -> Result<bool, DomainError> {
-            unimplemented!("not used by these tests")
-        }
-    }
 }

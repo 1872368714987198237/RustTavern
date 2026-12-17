@@ -89,7 +89,6 @@ async fn character_service_with_world_repository(
     (
         CharacterService::new(
             character_repository,
-            chat_repository,
             world_repository.clone(),
             chat_history_coordinator,
         ),

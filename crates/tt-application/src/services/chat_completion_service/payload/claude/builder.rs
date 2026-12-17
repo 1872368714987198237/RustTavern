@@ -19,12 +19,6 @@ use super::tools::{map_openai_tools_to_claude, map_tool_choice_to_claude};
 const CLAUDE_THINKING_MIN_TOKENS: i64 = 1024;
 const CLAUDE_THINKING_NON_STREAM_CAP: i64 = 21_333;
 
-pub(super) fn build_claude_payload(
-    payload: &Map<String, Value>,
-) -> Result<Map<String, Value>, ApplicationError> {
-    build_claude_payload_inner(payload, true)
-}
-
 pub(super) fn build_claude_payload_passthrough(
     payload: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ApplicationError> {

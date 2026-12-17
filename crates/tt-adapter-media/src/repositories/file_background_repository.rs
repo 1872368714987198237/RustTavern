@@ -88,7 +88,7 @@ impl FileBackgroundRepository {
             }
             let is_animated = read_header(&path, ANIMATION_HEADER_BYTES)
                 .await?
-                .map_or(false, |header| header_describes_animation(&header));
+                .is_some_and(|header| header_describes_animation(&header));
             entries.push(BackgroundListEntry {
                 filename: filename.to_string(),
                 is_animated,
@@ -118,7 +118,7 @@ fn header_describes_animation(bytes: &[u8]) -> bool {
     if is_png {
         // acTL (animation control) must precede the first IDAT.
         return match bytes.windows(4).position(|window| window == b"acTL".as_slice()) {
-            Some(position) => bytes.windows(4).position(|window| window == b"IDAT".as_slice()).map_or(true, |idat| position < idat),
+            Some(position) => bytes.windows(4).position(|window| window == b"IDAT".as_slice()).is_none_or(|idat| position < idat),
             None => false,
         };
     }

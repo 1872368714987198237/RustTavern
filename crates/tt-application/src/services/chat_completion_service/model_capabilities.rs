@@ -28,16 +28,6 @@ impl RequestedReasoningEffort {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GeminiThinkingModel {
-    Gemini25FlashLite,
-    Gemini25Flash,
-    Gemini25Pro,
-    Gemini3Flash,
-    Gemini3ProLowHigh,
-    Gemini3ProMedium,
-}
-
 pub(super) fn parse_known_reasoning_effort(
     value: &str,
     provider: &str,

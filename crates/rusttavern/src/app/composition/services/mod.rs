@@ -84,7 +84,6 @@ pub(super) async fn build(
     ));
     let character_service = Arc::new(CharacterService::new(
         repositories.character_repository.clone(),
-        repositories.chat_repository.clone(),
         repositories.world_info_repository.clone(),
         chat_history_coordinator.clone(),
     ));

@@ -54,13 +54,6 @@ impl RepresentationMetadata {
         )
     }
 
-    pub(super) fn derived(
-        source: &HostResourceSourceMetadata,
-        variant: &[u8],
-    ) -> Result<Self, HostResourceStoreError> {
-        Self::new(source, variant, &source.content_type, None, false)
-    }
-
     fn new(
         source: &HostResourceSourceMetadata,
         variant: &[u8],
