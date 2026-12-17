@@ -619,7 +619,7 @@ mod tests {
         };
         let policy = SecurityPolicy::from_config(&config).expect("policy builds");
         assert!(policy.is_ip_allowed("192.168.1.42".parse().unwrap()));
-        assert!(!policy.is_ip_allowed("192.168.1.42".parse().unwrap()));
+        assert!(!policy.is_ip_allowed("192.168.2.42".parse().unwrap()));
     }
 
     #[test]

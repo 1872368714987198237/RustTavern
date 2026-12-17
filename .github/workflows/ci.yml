@@ -87,8 +87,9 @@ jobs:
 
       # Not run on the 2-core/8GB development machine (see AGENTS.md build
       # cadence); CI is where the Rust test suite actually gets exercised.
+      # --no-fail-fast: report every failing test target in one run.
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       # The release build is the slowest step and only proves what clippy and
       # the tests already proved on `dev`; save it for PRs and `main`.

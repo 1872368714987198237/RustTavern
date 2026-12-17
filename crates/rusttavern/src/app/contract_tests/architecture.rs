@@ -11,7 +11,9 @@ fn outer_layers_do_not_depend_on_application() {
     let forbidden = ["tt_application::"];
     let mut offenders = Vec::new();
 
-    for root in roots {
+    // `platform` existed in the Tauri shell days and may come back; a root that
+    // is not there simply has nothing to scan.
+    for root in roots.into_iter().filter(|root| root.exists()) {
         scan_rs_files(&root, &mut |path, content| {
             for (index, line) in content.lines().enumerate() {
                 for pattern in forbidden {
