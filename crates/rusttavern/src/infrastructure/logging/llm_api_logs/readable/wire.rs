@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use tt_ports::repositories::chat_completion_repository::{
-    CHAT_COMPLETION_PROVIDER_STATE_FIELD, ChatCompletionSource,
+    CHAT_COMPLETION_PROVIDER_STATE_FIELD,
 };
 
 pub(in crate::infrastructure::logging::llm_api_logs) fn format_endpoint(
@@ -65,13 +65,13 @@ pub(in crate::infrastructure::logging::llm_api_logs) fn wire_log_payload(
     Cow::Owned(Value::Object(object))
 }
 
-pub(in crate::infrastructure::logging::llm_api_logs) fn stream_readable_source(
-    source: ChatCompletionSource,
+/// Which stream grammar an endpoint speaks.
+pub(in crate::infrastructure::logging::llm_api_logs) fn stream_dialect(
     endpoint_path: &str,
-) -> ChatCompletionSource {
-    if matches!(source, ChatCompletionSource::Custom) && endpoint_path.trim() == "/messages" {
-        return ChatCompletionSource::Claude;
+) -> StreamDialect {
+    match endpoint_path.trim() {
+        "/messages" => StreamDialect::Claude,
+        "/interactions" => StreamDialect::Gemini,
+        _ => StreamDialect::OpenAi,
     }
-
-    source
 }

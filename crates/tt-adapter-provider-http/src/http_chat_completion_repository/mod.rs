@@ -11,20 +11,16 @@ use tt_domain::errors::DomainError;
 use tt_ports::repositories::chat_completion_repository::{
     ChatCompletionApiConfig, ChatCompletionCancelReceiver, ChatCompletionRepository,
     ChatCompletionRepositoryGenerateResponse, ChatCompletionSource, ChatCompletionStreamSender,
+    ModelListTransport,
 };
 
-mod aws_bedrock;
 mod claude;
-mod cohere;
 mod gemini_interactions;
-mod makersuite;
+mod gemini_models;
 mod normalizers;
-mod openai;
+mod openai_compatible;
 mod openai_responses;
 mod response_body;
-mod vertexai;
-mod vertexai_auth;
-mod workers_ai;
 
 /// Max time without any data from the upstream stream. A provider that keeps
 /// the connection open but stops sending would otherwise pin the task and its
@@ -527,38 +523,14 @@ impl ChatCompletionRepository for HttpChatCompletionRepository {
     ) -> Result<Value, DomainError> {
         let source_name = source.display_name();
 
-        match source {
-            ChatCompletionSource::OpenAi
-            | ChatCompletionSource::OpenRouter
-            | ChatCompletionSource::Custom
-            | ChatCompletionSource::DeepSeek
-            | ChatCompletionSource::Groq
-            | ChatCompletionSource::Moonshot
-            | ChatCompletionSource::Chutes
-            | ChatCompletionSource::Zai => openai::list_models(self, config, source_name).await,
-            ChatCompletionSource::SiliconFlow => {
-                openai::list_models_with_path(
-                    self,
-                    config,
-                    source_name,
-                    "/models?type=text&sub_type=chat",
-                )
-                .await
+        match config.model_list_transport {
+            ModelListTransport::OpenAi => {
+                openai_compatible::list_models(self, config, source_name).await
             }
-            ChatCompletionSource::WorkersAi => workers_ai::list_models(self, config).await,
-            ChatCompletionSource::Cohere => cohere::list_models(self, config).await,
-            ChatCompletionSource::NanoGpt => {
-                openai::list_models_with_path(self, config, source_name, "/models?detailed=true")
-                    .await
-            }
-            ChatCompletionSource::MiniMax => Err(DomainError::InvalidData(
-                "MiniMax does not expose dynamic model listing; status bypass belongs to the application service".to_string(),
-            )),
-            ChatCompletionSource::AwsBedrock => aws_bedrock::list_models(self, config).await,
-            ChatCompletionSource::Claude => claude::list_models(self, config).await,
-            ChatCompletionSource::Makersuite => makersuite::list_models(self, config).await,
-            ChatCompletionSource::VertexAi => vertexai::list_models(self, config).await,
+            ModelListTransport::Claude => claude::list_models(self, config).await,
+            ModelListTransport::Gemini => gemini_models::list_models(self, config).await,
         }
+
     }
 
     async fn generate(
@@ -571,69 +543,39 @@ impl ChatCompletionRepository for HttpChatCompletionRepository {
         let source_name = source.display_name();
 
         match source {
-            ChatCompletionSource::OpenAi
-            | ChatCompletionSource::OpenRouter
-            | ChatCompletionSource::DeepSeek
-            | ChatCompletionSource::Groq
-            | ChatCompletionSource::Moonshot
-            | ChatCompletionSource::NanoGpt
-            | ChatCompletionSource::Chutes
-            | ChatCompletionSource::SiliconFlow
-            | ChatCompletionSource::WorkersAi
-            | ChatCompletionSource::Zai
-            | ChatCompletionSource::MiniMax => {
-                openai::generate(self, config, endpoint_path, payload, source_name)
-                    .await
-                    .map(ChatCompletionRepositoryGenerateResponse::from_body)
-            }
             ChatCompletionSource::Custom => {
                 if endpoint_path == "/responses" {
-                    openai_responses::generate(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom OpenAI Responses",
-                    )
-                    .await
-                } else if endpoint_path == "/interactions" {
-                    gemini_interactions::generate(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom Gemini Interactions",
-                    )
-                    .await
-                } else if endpoint_path == "/messages" {
-                    claude::generate(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom Claude Messages",
-                    )
-                    .await
-                } else {
-                    openai::generate(self, config, endpoint_path, payload, source_name)
+                        openai_responses::generate(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom OpenAI Responses",
+                        )
                         .await
-                        .map(ChatCompletionRepositoryGenerateResponse::from_body)
-                }
-            }
-            ChatCompletionSource::Cohere => cohere::generate(self, config, endpoint_path, payload)
-                .await
-                .map(ChatCompletionRepositoryGenerateResponse::from_body),
-            ChatCompletionSource::Claude => {
-                claude::generate(self, config, endpoint_path, payload, source_name).await
-            }
-            ChatCompletionSource::AwsBedrock => {
-                aws_bedrock::generate(self, config, endpoint_path, payload).await
-            }
-            ChatCompletionSource::Makersuite => {
-                makersuite::generate(self, config, endpoint_path, payload).await
-            }
-            ChatCompletionSource::VertexAi => {
-                vertexai::generate(self, config, endpoint_path, payload).await
+                    } else if endpoint_path == "/interactions" {
+                        gemini_interactions::generate(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom Gemini Interactions",
+                        )
+                        .await
+                    } else if endpoint_path == "/messages" {
+                        claude::generate(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom Claude Messages",
+                        )
+                        .await
+                    } else {
+                        openai_compatible::generate(self, config, endpoint_path, payload, source_name)
+                            .await
+                            .map(ChatCompletionRepositoryGenerateResponse::from_body)
+                    }
             }
         }
     }
@@ -650,101 +592,52 @@ impl ChatCompletionRepository for HttpChatCompletionRepository {
         let source_name = source.display_name();
 
         match source {
-            ChatCompletionSource::OpenAi
-            | ChatCompletionSource::OpenRouter
-            | ChatCompletionSource::DeepSeek
-            | ChatCompletionSource::Groq
-            | ChatCompletionSource::Moonshot
-            | ChatCompletionSource::NanoGpt
-            | ChatCompletionSource::Chutes
-            | ChatCompletionSource::SiliconFlow
-            | ChatCompletionSource::WorkersAi
-            | ChatCompletionSource::Zai
-            | ChatCompletionSource::MiniMax => {
-                openai::generate_stream(
-                    self,
-                    config,
-                    endpoint_path,
-                    payload,
-                    source_name,
-                    sender,
-                    cancel,
-                )
-                .await
-            }
             ChatCompletionSource::Custom => {
                 if endpoint_path == "/responses" {
-                    openai_responses::generate_stream(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom OpenAI Responses",
-                        sender,
-                        cancel,
-                    )
-                    .await
-                } else if endpoint_path == "/interactions" {
-                    gemini_interactions::generate_stream(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom Gemini Interactions",
-                        sender,
-                        cancel,
-                    )
-                    .await
-                } else if endpoint_path == "/messages" {
-                    claude::generate_stream(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        "Custom Claude Messages",
-                        sender,
-                        cancel,
-                    )
-                    .await
-                } else {
-                    openai::generate_stream(
-                        self,
-                        config,
-                        endpoint_path,
-                        payload,
-                        source_name,
-                        sender,
-                        cancel,
-                    )
-                    .await
-                }
-            }
-            ChatCompletionSource::Cohere => {
-                cohere::generate_stream(self, config, endpoint_path, payload, sender, cancel).await
-            }
-            ChatCompletionSource::Claude => {
-                claude::generate_stream(
-                    self,
-                    config,
-                    endpoint_path,
-                    payload,
-                    source_name,
-                    sender,
-                    cancel,
-                )
-                .await
-            }
-            ChatCompletionSource::AwsBedrock => {
-                aws_bedrock::generate_stream(self, config, endpoint_path, payload, sender, cancel)
-                    .await
-            }
-            ChatCompletionSource::Makersuite => {
-                makersuite::generate_stream(self, config, endpoint_path, payload, sender, cancel)
-                    .await
-            }
-            ChatCompletionSource::VertexAi => {
-                vertexai::generate_stream(self, config, endpoint_path, payload, sender, cancel)
-                    .await
+                        openai_responses::generate_stream(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom OpenAI Responses",
+                            sender,
+                            cancel,
+                        )
+                        .await
+                    } else if endpoint_path == "/interactions" {
+                        gemini_interactions::generate_stream(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom Gemini Interactions",
+                            sender,
+                            cancel,
+                        )
+                        .await
+                    } else if endpoint_path == "/messages" {
+                        claude::generate_stream(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            "Custom Claude Messages",
+                            sender,
+                            cancel,
+                        )
+                        .await
+                    } else {
+                        openai_compatible::generate_stream(
+                            self,
+                            config,
+                            endpoint_path,
+                            payload,
+                            source_name,
+                            sender,
+                            cancel,
+                        )
+                        .await
+                    }
             }
         }
     }

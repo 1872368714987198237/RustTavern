@@ -48,8 +48,6 @@ url = "2.4"
 percent-encoding = "2"
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mime_guess = "2.0.5"
-filetime = "0.2"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dunce = "1"
 http = "1"
 mimalloc = { workspace = true }

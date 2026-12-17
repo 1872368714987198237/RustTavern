@@ -131,31 +131,6 @@ fn is_animated_webp_header(buffer: &[u8]) -> bool {
         && buffer.get(20).is_some_and(|flags| flags & 0b10 != 0)
 }
 
-async fn read_image_header(path: &Path) -> Result<Vec<u8>, DomainError> {
-    let mut file = fs::File::open(path)
-        .await
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => {
-                DomainError::NotFound(format!("Source image not found: {}", path.display()))
-            }
-            _ => DomainError::InternalError(format!(
-                "Failed to inspect image header '{}': {}",
-                path.display(),
-                error
-            )),
-        })?;
-    let mut header = vec![0u8; 512];
-    let read_len = file.read(&mut header).await.map_err(|error| {
-        DomainError::InternalError(format!(
-            "Failed to inspect image header '{}': {}",
-            path.display(),
-            error
-        ))
-    })?;
-    header.truncate(read_len);
-    Ok(header)
-}
-
 fn read_image_header_sync(file: &mut File, path: &Path) -> Result<Vec<u8>, DomainError> {
     file.rewind().map_err(|error| {
         DomainError::InternalError(format!(
@@ -182,25 +157,6 @@ fn read_image_header_sync(file: &mut File, path: &Path) -> Result<Vec<u8>, Domai
     })?;
 
     Ok(header)
-}
-
-pub async fn is_animated_image(path: &Path) -> Result<bool, DomainError> {
-    let extension = extension_lowercase(path);
-    if ANIMATED_EXTENSIONS.contains(&extension.as_str()) {
-        return Ok(true);
-    }
-
-    if extension == ".png" {
-        let header = read_image_header(path).await?;
-        return Ok(is_apng_header(&header));
-    }
-
-    if extension == ".webp" {
-        let header = read_image_header(path).await?;
-        return Ok(is_animated_webp_header(&header));
-    }
-
-    Ok(false)
 }
 
 fn is_animated_image_sync(file: &mut File, path: &Path) -> Result<bool, DomainError> {

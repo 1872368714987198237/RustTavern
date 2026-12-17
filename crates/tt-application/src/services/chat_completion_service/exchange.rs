@@ -1,8 +1,6 @@
 use serde_json::{Map, Value};
 
 use crate::errors::ApplicationError;
-use tt_domain::models::bedrock_model::{BedrockModelFamily, BedrockModelSpec};
-use tt_domain::models::claude_model::is_vertex_ai_claude_model_id;
 use tt_ports::repositories::chat_completion_repository::{
     ChatCompletionNormalizationReport, ChatCompletionSource,
 };
@@ -14,7 +12,6 @@ pub(crate) enum ChatCompletionProviderFormat {
     OpenAiCompatible,
     OpenAiResponses,
     ClaudeMessages,
-    Gemini,
     GeminiInteractions,
 }
 
@@ -23,31 +20,20 @@ impl ChatCompletionProviderFormat {
         source: ChatCompletionSource,
         payload: &Map<String, Value>,
     ) -> Result<Self, ApplicationError> {
-        if source == ChatCompletionSource::Custom {
-            let format = CustomApiFormat::parse(
-                payload
-                    .get("custom_api_format")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            )?;
-            return Ok(match format {
-                CustomApiFormat::OpenAiCompat => Self::OpenAiCompatible,
-                CustomApiFormat::OpenAiResponses => Self::OpenAiResponses,
-                CustomApiFormat::ClaudeMessages => Self::ClaudeMessages,
-                CustomApiFormat::GeminiInteractions => Self::GeminiInteractions,
-            });
-        }
+        // The only source is Custom; the wire format comes from the payload.
+        let _ = source;
+        let format = CustomApiFormat::parse(
+            payload
+                .get("custom_api_format")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )?;
 
-        Ok(match source {
-            ChatCompletionSource::Claude => Self::ClaudeMessages,
-            ChatCompletionSource::AwsBedrock if is_bedrock_claude_payload(payload) => {
-                Self::ClaudeMessages
-            }
-            ChatCompletionSource::VertexAi if is_vertexai_claude_payload(payload) => {
-                Self::ClaudeMessages
-            }
-            ChatCompletionSource::Makersuite | ChatCompletionSource::VertexAi => Self::Gemini,
-            _ => Self::OpenAiCompatible,
+        Ok(match format {
+            CustomApiFormat::OpenAiCompat => Self::OpenAiCompatible,
+            CustomApiFormat::OpenAiResponses => Self::OpenAiResponses,
+            CustomApiFormat::ClaudeMessages => Self::ClaudeMessages,
+            CustomApiFormat::GeminiInteractions => Self::GeminiInteractions,
         })
     }
 
@@ -56,30 +42,9 @@ impl ChatCompletionProviderFormat {
             Self::OpenAiCompatible => "openai_compatible",
             Self::OpenAiResponses => "openai_responses",
             Self::ClaudeMessages => "claude_messages",
-            Self::Gemini => "gemini",
             Self::GeminiInteractions => "gemini_interactions",
         }
     }
-}
-
-fn is_bedrock_claude_payload(payload: &Map<String, Value>) -> bool {
-    payload
-        .get("aws_bedrock_use_custom_template")
-        .and_then(Value::as_bool)
-        != Some(true)
-        && payload
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(|model| {
-                BedrockModelSpec::classify(model).family() == BedrockModelFamily::AnthropicClaude
-            })
-}
-
-fn is_vertexai_claude_payload(payload: &Map<String, Value>) -> bool {
-    payload
-        .get("model")
-        .and_then(Value::as_str)
-        .is_some_and(is_vertex_ai_claude_model_id)
 }
 
 #[derive(Debug, Clone)]

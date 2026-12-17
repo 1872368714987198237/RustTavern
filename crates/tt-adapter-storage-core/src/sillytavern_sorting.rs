@@ -36,11 +36,6 @@ pub fn compare_sillytavern_name(left: &str, right: &str) -> Ordering {
     SILLYTAVERN_NAME_COLLATOR.with(|collator| collator.compare(left, right))
 }
 
-#[cfg(test)]
-pub fn sort_strings_js_default(values: &mut [String]) {
-    values.sort_by(|left, right| compare_js_default(left, right));
-}
-
 pub fn sort_strings_sillytavern_name(values: &mut [String]) {
     values.sort_by(|left, right| compare_sillytavern_name(left, right));
 }
@@ -85,44 +80,14 @@ fn path_file_name(path: &Path) -> Result<&str, DomainError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        compare_js_default, compare_sillytavern_name, sort_paths_by_file_name_js_default,
-        sort_paths_by_file_name_sillytavern_name, sort_strings_js_default,
-        sort_strings_sillytavern_name,
+    use {
+        super::compare_js_default,
+        super::compare_sillytavern_name,
+        super::sort_paths_by_file_name_js_default,
+        super::sort_paths_by_file_name_sillytavern_name,
+        super::sort_strings_sillytavern_name,
     };
     use std::path::PathBuf;
-
-    #[test]
-    fn js_default_sort_matches_upstream_code_unit_order() {
-        let mut values = vec![
-            "😀Book".to_string(),
-            "Abook".to_string(),
-            "#Book".to_string(),
-            "🧠Lore".to_string(),
-            "✨Lore".to_string(),
-            "_Book".to_string(),
-            "-Book".to_string(),
-        ];
-
-        sort_strings_js_default(&mut values);
-
-        assert_eq!(
-            values,
-            vec![
-                "#Book".to_string(),
-                "-Book".to_string(),
-                "Abook".to_string(),
-                "_Book".to_string(),
-                "✨Lore".to_string(),
-                "😀Book".to_string(),
-                "🧠Lore".to_string(),
-            ]
-        );
-        assert_eq!(
-            compare_js_default("#Book", "-Book"),
-            std::cmp::Ordering::Less
-        );
-    }
 
     #[test]
     fn sillytavern_name_sort_matches_upstream_locale_compare_order() {

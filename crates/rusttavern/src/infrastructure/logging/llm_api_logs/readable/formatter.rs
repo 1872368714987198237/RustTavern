@@ -1,29 +1,22 @@
 use serde_json::Value;
 
-use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
-
 use super::reasoning::{
     collect_visible_reasoning_texts, collect_visible_reasoning_value, has_reasoning_native_state,
 };
 
 pub(in crate::infrastructure::logging::llm_api_logs) fn format_request_readable(
-    source: ChatCompletionSource,
     payload: &Value,
 ) -> String {
     let mut out = String::new();
     append_tools_summary(&mut out, payload);
 
-    let body = match source {
-        ChatCompletionSource::Makersuite | ChatCompletionSource::VertexAi
-            if payload.get("contents").is_some() =>
-        {
-            format_gemini_contents(payload)
-        }
-        _ if payload.get("input").is_some() => format_input_items(payload),
-        _ if payload.get("messages").is_some() => format_messages_payload(payload),
-        _ if payload.get("contents").is_some() => format_gemini_contents(payload),
-        ChatCompletionSource::Claude => format_messages_payload(payload),
-        _ => format_messages_payload(payload),
+    // The body shape tells the wire format apart without the source.
+    let body = if payload.get("input").is_some() {
+        format_input_items(payload)
+    } else if payload.get("contents").is_some() {
+        format_gemini_contents(payload)
+    } else {
+        format_messages_payload(payload)
     };
 
     append_section_text(&mut out, &body);

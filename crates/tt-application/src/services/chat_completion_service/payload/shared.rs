@@ -90,18 +90,6 @@ pub(super) fn message_name(message: &Map<String, Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-pub(super) fn add_assistant_prefix(messages: &mut [Value], property: &str) {
-    let Some(last_message) = messages.last_mut().and_then(Value::as_object_mut) else {
-        return;
-    };
-
-    if last_message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return;
-    }
-
-    last_message.insert(property.to_string(), Value::Bool(true));
-}
-
 pub(super) fn insert_if_present(dst: &mut Map<String, Value>, src: &Map<String, Value>, key: &str) {
     if let Some(value) = src.get(key).filter(|value| !value.is_null()) {
         dst.insert(key.to_string(), value.clone());
@@ -127,14 +115,6 @@ pub(super) fn move_if_present(
 /// Providers that post-process an already OpenAI-shaped body (OpenRouter, NanoGPT) must read the
 /// original options *after* `openai::build` consumed the payload. Cloning the whole map for that
 /// would duplicate the entire prompt for the sake of a handful of scalars.
-pub(super) fn provider_option_source(payload: &Map<String, Value>) -> Map<String, Value> {
-    payload
-        .iter()
-        .filter(|(key, _)| !matches!(key.as_str(), "messages" | "tools" | "logit_bias" | "prompt"))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
-
 pub(super) fn message_content_to_text(content: Option<&Value>) -> String {
     openai_chat_content_to_lossy_text(content)
 }

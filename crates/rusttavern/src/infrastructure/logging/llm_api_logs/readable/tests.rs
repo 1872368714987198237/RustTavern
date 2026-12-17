@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 use tt_ports::repositories::chat_completion_repository::{
-    CHAT_COMPLETION_PROVIDER_STATE_FIELD, ChatCompletionSource,
+    CHAT_COMPLETION_PROVIDER_STATE_FIELD,
 };
 
 #[test]
@@ -33,7 +33,7 @@ fn format_request_readable_supports_openai_responses_input_items() {
         "store": false
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Custom, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -72,7 +72,7 @@ fn format_request_readable_shows_tools_tool_calls_and_results() {
         ]
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Custom, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -91,7 +91,7 @@ fn format_request_readable_shows_message_reasoning_content() {
         }]
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Custom, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -165,7 +165,7 @@ fn wire_log_payload_strips_internal_provider_state() {
     assert!(payload.get(CHAT_COMPLETION_PROVIDER_STATE_FIELD).is_none());
     assert!(!pretty_json(&payload).contains(CHAT_COMPLETION_PROVIDER_STATE_FIELD));
     assert_eq!(
-        format_request_readable(ChatCompletionSource::Custom, &payload),
+        format_request_readable(&payload),
         "[user]\nhi"
     );
 }
@@ -191,7 +191,7 @@ fn format_request_readable_supports_gemini_interactions_input_steps() {
         "stream": true
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Custom, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -215,7 +215,7 @@ fn format_request_readable_supports_claude_tool_blocks() {
         ]
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Claude, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -240,7 +240,7 @@ fn format_request_readable_formats_claude_write_file_content_block() {
         }]
     });
 
-    let readable = format_request_readable(ChatCompletionSource::Claude, &payload);
+    let readable = format_request_readable(&payload);
 
     assert_eq!(
         readable,
@@ -365,17 +365,8 @@ fn format_response_readable_shows_gemini_thought_text() {
 }
 
 #[test]
-fn stream_readable_source_maps_custom_messages_to_claude() {
-    assert!(matches!(
-        stream_readable_source(ChatCompletionSource::Custom, "/messages"),
-        ChatCompletionSource::Claude
-    ));
-}
-
-#[test]
 fn stream_readable_collector_collects_custom_claude_text_deltas() {
-    let readable_source = stream_readable_source(ChatCompletionSource::Custom, "/messages");
-    let mut collector = StreamReadableCollector::new(readable_source);
+    let mut collector = StreamReadableCollector::new(stream_dialect("/messages"));
 
     collector
         .push(r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello"}}"#);
@@ -387,7 +378,7 @@ fn stream_readable_collector_collects_custom_claude_text_deltas() {
 
 #[test]
 fn stream_readable_collector_separates_openai_reasoning_delta() {
-    let mut collector = StreamReadableCollector::new(ChatCompletionSource::OpenAi);
+    let mut collector = StreamReadableCollector::new(StreamDialect::OpenAi);
 
     collector.push(r#"{"choices":[{"delta":{"reasoning_content":"Need "}}]}"#);
     collector.push(r#"{"choices":[{"delta":{"reasoning_content":"file."}}]}"#);
@@ -401,8 +392,7 @@ fn stream_readable_collector_separates_openai_reasoning_delta() {
 
 #[test]
 fn stream_readable_collector_separates_claude_thinking_delta() {
-    let readable_source = stream_readable_source(ChatCompletionSource::Custom, "/messages");
-    let mut collector = StreamReadableCollector::new(readable_source);
+    let mut collector = StreamReadableCollector::new(stream_dialect("/messages"));
 
     collector.push(
         r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Need file."}}"#,
@@ -418,7 +408,7 @@ fn stream_readable_collector_separates_claude_thinking_delta() {
 
 #[test]
 fn stream_readable_collector_separates_gemini_thought_parts() {
-    let mut collector = StreamReadableCollector::new(ChatCompletionSource::Makersuite);
+    let mut collector = StreamReadableCollector::new(StreamDialect::Gemini);
 
     collector
         .push(r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"Need file."}]}}]}"#);

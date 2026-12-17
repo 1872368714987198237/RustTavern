@@ -8,9 +8,7 @@ use tt_ports::repositories::chat_completion_repository::{
 };
 use tt_ports::repositories::prompt_cache_repository::PromptCacheKey;
 
-use super::model_capabilities::is_openrouter_claude_model_name;
 
-const CUSTOM_CLAUDE_PROMPT_CACHING_FIELD: &str = "custom_claude_prompt_caching";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct PromptCachingRequestHints {
@@ -38,65 +36,27 @@ impl PromptCachingRequestHints {
     }
 }
 
+/// Claude-style automatic prompt caching, applied to a Custom Claude
+/// Messages endpoint when the user turns it on for the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PromptCachingPlan {
     Claude {
         key: PromptCacheKey,
         anthropic_beta_header_mode: AnthropicBetaHeaderMode,
     },
-    OpenRouterClaude {
-        key: PromptCacheKey,
-    },
-    VertexClaude {
-        key: PromptCacheKey,
-        model: String,
-    },
-    NanoGptClaude,
 }
 
 pub(super) fn resolve_prompt_caching_plan(
     source: ChatCompletionSource,
     endpoint_path: &str,
     config: &ChatCompletionApiConfig,
-    upstream_payload: &Value,
     hints: PromptCachingRequestHints,
 ) -> Result<Option<PromptCachingPlan>, ApplicationError> {
     match source {
-        ChatCompletionSource::Claude => Ok(Some(PromptCachingPlan::Claude {
-            key: PromptCacheKey::Claude,
-            anthropic_beta_header_mode: AnthropicBetaHeaderMode::ClaudeDefaults,
-        })),
-        ChatCompletionSource::OpenRouter => Ok(is_openrouter_claude_model(upstream_payload)
-            .then_some(PromptCachingPlan::OpenRouterClaude {
-                key: PromptCacheKey::OpenRouterClaude,
-            })),
-        ChatCompletionSource::VertexAi => {
-            Ok(vertexai_claude_model_id(endpoint_path).map(|model| {
-                PromptCachingPlan::VertexClaude {
-                    key: PromptCacheKey::VertexAiClaude {
-                        scope: vertexai_claude_prompt_cache_scope(config, endpoint_path),
-                    },
-                    model: model.to_string(),
-                }
-            }))
-        }
-        ChatCompletionSource::NanoGpt => {
-            Ok(is_nanogpt_claude_payload(upstream_payload)
-                .then_some(PromptCachingPlan::NanoGptClaude))
-        }
         ChatCompletionSource::Custom => {
             resolve_custom_claude_prompt_caching_plan(endpoint_path, config, hints)
         }
-        _ => Ok(None),
     }
-}
-
-pub(super) fn is_nanogpt_claude_model_name(model: &str) -> bool {
-    let model = model.trim().to_ascii_lowercase();
-    model.starts_with("claude-")
-        || model.starts_with("claude_")
-        || model.contains("/claude-")
-        || model.contains("/claude_")
 }
 
 fn resolve_custom_claude_prompt_caching_plan(
@@ -119,45 +79,6 @@ fn resolve_custom_claude_prompt_caching_plan(
         key: PromptCacheKey::CustomClaudeMessages { scope },
         anthropic_beta_header_mode: AnthropicBetaHeaderMode::PromptCachingOnly,
     }))
-}
-
-fn vertexai_claude_model_id(endpoint_path: &str) -> Option<&str> {
-    let endpoint = endpoint_path.trim().trim_matches('/');
-    let rest = endpoint.strip_prefix("publishers/anthropic/models/")?;
-    let (model, method) = rest.rsplit_once(':')?;
-    let method = method.to_ascii_lowercase();
-    if model.is_empty() || (method != "rawpredict" && method != "streamrawpredict") {
-        return None;
-    }
-
-    Some(model)
-}
-
-fn vertexai_claude_prompt_cache_scope(
-    config: &ChatCompletionApiConfig,
-    endpoint_path: &str,
-) -> String {
-    let base_url = config.base_url.trim().trim_end_matches('/');
-    let endpoint_path = endpoint_path.trim();
-    let digest = Sha256::digest(format!("{base_url}|{endpoint_path}").as_bytes());
-    hex_lower(&digest)
-}
-
-fn is_openrouter_claude_model(payload: &Value) -> bool {
-    payload
-        .as_object()
-        .and_then(|object| object.get("model"))
-        .and_then(Value::as_str)
-        .is_some_and(is_openrouter_claude_model_name)
-}
-
-fn is_nanogpt_claude_payload(payload: &Value) -> bool {
-    payload
-        .as_object()
-        .and_then(|object| object.get("model"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .is_some_and(is_nanogpt_claude_model_name)
 }
 
 fn custom_prompt_cache_scope(base_url: &str) -> String {
@@ -193,7 +114,6 @@ mod tests {
             aws_bedrock_custom_stream_path: None,
         }
     }
-
     #[test]
     fn parses_custom_prompt_caching_hint() {
         let payload = Map::from_iter([("custom_claude_prompt_caching".to_string(), json!(true))]);
@@ -254,72 +174,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn vertexai_claude_raw_predict_uses_vertex_strategy() {
-        let config = custom_config(
-            "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1",
-        );
-
-        let plan = resolve_prompt_caching_plan(
-            ChatCompletionSource::VertexAi,
-            "/publishers/anthropic/models/claude-sonnet-4-5@20250929:rawPredict",
-            &config,
-            &json!({}),
-            PromptCachingRequestHints::default(),
-        )
-        .expect("resolution should succeed")
-        .expect("plan should exist");
-
-        match plan {
-            PromptCachingPlan::VertexClaude {
-                key: PromptCacheKey::VertexAiClaude { scope },
-                model,
-            } => {
-                assert_eq!(model, "claude-sonnet-4-5@20250929");
-                assert!(!scope.is_empty());
-            }
-            other => panic!("unexpected plan: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn vertexai_gemini_generate_content_does_not_use_claude_strategy() {
-        let config = custom_config("https://us-central1-aiplatform.googleapis.com/v1");
-
-        let plan = resolve_prompt_caching_plan(
-            ChatCompletionSource::VertexAi,
-            "/generateContent",
-            &config,
-            &json!({
-                "model": "gemini-2.5-pro"
-            }),
-            PromptCachingRequestHints::default(),
-        )
-        .expect("resolution should succeed");
-
-        assert_eq!(plan, None);
-    }
-
-    #[test]
-    fn openrouter_claude_models_use_openrouter_strategy() {
-        let config = custom_config("https://openrouter.ai/api/v1");
-
-        let plan = resolve_prompt_caching_plan(
-            ChatCompletionSource::OpenRouter,
-            "/chat/completions",
-            &config,
-            &json!({
-                "model": "anthropic/claude-sonnet-4-5"
-            }),
-            PromptCachingRequestHints::default(),
-        )
-        .expect("resolution should succeed");
-
-        assert_eq!(
-            plan,
-            Some(PromptCachingPlan::OpenRouterClaude {
-                key: PromptCacheKey::OpenRouterClaude,
-            })
-        );
-    }
 }

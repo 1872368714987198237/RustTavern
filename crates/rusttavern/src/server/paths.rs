@@ -67,34 +67,6 @@ pub async fn validate_server_path(path: &str, data_root: &Path) -> Result<PathBu
 /// low-frequency commands whose allowed roots vary (the roots are
 /// canonicalized per call, so the hot `/__tt/file` path stays on
 /// `validate_server_path` with its cached roots).
-pub async fn validate_server_path_in_roots(
-    path: &str,
-    roots: &[PathBuf],
-) -> Result<PathBuf, CommandError> {
-    let requested = PathBuf::from(path.trim());
-    if !requested.is_absolute() {
-        return Err(CommandError::BadRequest(
-            "Server file path must be absolute".to_string(),
-        ));
-    }
-
-    let canonical = canonicalize_with_missing_tail(&requested).await?;
-
-    for root in roots {
-        let Ok(canonical_root) = canonicalize_with_missing_tail(root).await else {
-            continue;
-        };
-        if canonical.starts_with(canonical_root) {
-            return Ok(canonical);
-        }
-    }
-
-    Err(CommandError::BadRequest(format!(
-        "Path is outside the server data directory: {}",
-        requested.display()
-    )))
-}
-
 async fn canonicalize_with_missing_tail(path: &Path) -> Result<PathBuf, CommandError> {
     let mut existing = path;
     let mut tail: Vec<std::ffi::OsString> = Vec::new();

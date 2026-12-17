@@ -54,7 +54,6 @@ impl ContentService {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use std::path::Path;
     use tt_ports::repositories::content_repository::ContentItem;
 
     struct TestContentRepository;

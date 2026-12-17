@@ -13,9 +13,7 @@ use tokio::task::JoinSet;
 use crate::chat_directory_identity::{self, SharedChatAliasStore};
 use crate::file_system::list_files_with_extension;
 use tt_domain::errors::DomainError;
-use tt_domain::models::chat::{
-    normalize_chat_file_stem, parse_message_timestamp_value, strip_jsonl_extension,
-};
+use tt_domain::models::chat::{parse_message_timestamp_value, strip_jsonl_extension};
 use tt_ports::repositories::chat_repository::ChatSearchResult;
 
 use super::FileChatRepository;
@@ -542,51 +540,6 @@ impl FileChatRepository {
     /// a card whose stored pointer is unusable resolves to the chat a client
     /// would pick. Every read goes through the summary cache the chat stats
     /// scan already populates.
-    pub async fn latest_character_chat_stem(
-        &self,
-        character_name: &str,
-    ) -> Result<Option<String>, DomainError> {
-        let dir_key = chat_directory_identity::resolve_character_chat_dir_key(
-            &self.characters_dir,
-            &self.chats_dir,
-            &self.chat_aliases,
-            character_name,
-        )
-        .await?;
-        let chat_dir = self.chats_dir.join(dir_key);
-        let files = list_files_with_extension(&chat_dir, "jsonl").await?;
-
-        let mut latest: Option<(i64, String)> = None;
-        for path in files {
-            let Some(file_name) = path
-                .file_name()
-                .and_then(|value| value.to_str())
-                .map(ToString::to_string)
-            else {
-                continue;
-            };
-            let descriptor = ChatFileDescriptor {
-                character_name: character_name.to_string(),
-                file_name: file_name.clone(),
-                path,
-            };
-            let date = Self::get_chat_stats_date(&self.summary_cache, &descriptor).await?;
-            let is_newer = match latest.as_ref() {
-                Some((best_date, _)) => date > *best_date,
-                None => true,
-            };
-            if is_newer {
-                latest = Some((date, file_name));
-            }
-        }
-
-        if let Err(error) = self.flush_summary_index_if_needed().await {
-            tracing::warn!("Failed to persist chat stats index: {}", error);
-        }
-
-        Ok(latest.and_then(|(_, file_name)| normalize_chat_file_stem(&file_name)))
-    }
-
     pub(super) async fn get_chat_stats_date(
         summary_cache: &Arc<Mutex<SummaryCache>>,
         descriptor: &ChatFileDescriptor,
@@ -799,15 +752,6 @@ impl FileChatRepository {
             return;
         }
         cache.clear();
-    }
-
-    pub async fn clear_chat_summary_index(&self) -> Result<(), DomainError> {
-        {
-            let mut cache = self.summary_cache.lock().await;
-            cache.ensure_loaded()?;
-            cache.clear();
-        }
-        self.flush_summary_index_if_needed().await
     }
 
     pub(super) async fn remove_summary_cache_for_path(&self, path: &Path) {

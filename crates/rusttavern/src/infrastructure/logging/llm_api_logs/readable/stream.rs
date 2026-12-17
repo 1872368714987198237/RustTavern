@@ -1,7 +1,5 @@
 use serde_json::Value;
 
-use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
-
 use super::reasoning::collect_visible_reasoning_texts;
 
 /// Max collected chars per buffer. A pathological stream (or a client that
@@ -28,18 +26,25 @@ fn push_limited(buffer: &mut String, text: &str) {
     buffer.push_str("\n[truncated]");
 }
 
+/// Chunk grammar of a stream, decided from the endpoint path: Claude Messages
+/// events, Gemini candidates, or OpenAI-style choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::infrastructure::logging::llm_api_logs) enum StreamDialect {
+    OpenAi,
+    Claude,
+    Gemini,
+}
+
 pub(in crate::infrastructure::logging::llm_api_logs) struct StreamReadableCollector {
-    source: ChatCompletionSource,
+    dialect: StreamDialect,
     text_buffer: String,
     reasoning_buffer: String,
 }
 
 impl StreamReadableCollector {
-    pub(in crate::infrastructure::logging::llm_api_logs) fn new(
-        source: ChatCompletionSource,
-    ) -> Self {
+    pub(in crate::infrastructure::logging::llm_api_logs) fn new(dialect: StreamDialect) -> Self {
         Self {
-            source,
+            dialect,
             text_buffer: String::new(),
             reasoning_buffer: String::new(),
         }
@@ -51,13 +56,10 @@ impl StreamReadableCollector {
             return;
         }
 
-        match self.source {
-            ChatCompletionSource::Claude => self.push_claude(trimmed),
-            ChatCompletionSource::Cohere => self.push_cohere(trimmed),
-            ChatCompletionSource::Makersuite | ChatCompletionSource::VertexAi => {
-                self.push_gemini_like(trimmed)
-            }
-            _ => self.push_openai_like(trimmed),
+        match self.dialect {
+            StreamDialect::Claude => self.push_claude(trimmed),
+            StreamDialect::Gemini => self.push_gemini_like(trimmed),
+            StreamDialect::OpenAi => self.push_openai_like(trimmed),
         }
     }
 
@@ -90,35 +92,6 @@ impl StreamReadableCollector {
             if let Some(text) = delta.get("content").and_then(Value::as_str) {
                 push_limited(&mut self.text_buffer, text);
             }
-        }
-    }
-
-    fn push_cohere(&mut self, trimmed: &str) {
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            return;
-        };
-
-        let message = value
-            .get("delta")
-            .and_then(Value::as_object)
-            .and_then(|delta| delta.get("message"))
-            .and_then(Value::as_object);
-        let Some(message) = message else {
-            return;
-        };
-
-        if let Some(text) = message
-            .get("content")
-            .and_then(Value::as_object)
-            .and_then(|content| content.get("text"))
-            .and_then(Value::as_str)
-        {
-            push_limited(&mut self.text_buffer, text);
-            return;
-        }
-
-        if let Some(tool_plan) = message.get("tool_plan").and_then(Value::as_str) {
-            push_limited(&mut self.text_buffer, tool_plan);
         }
     }
 

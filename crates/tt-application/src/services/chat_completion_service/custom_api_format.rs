@@ -1,5 +1,5 @@
 use crate::errors::ApplicationError;
-use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
+use tt_ports::repositories::chat_completion_repository::ModelListTransport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum CustomApiFormat {
@@ -23,11 +23,12 @@ impl CustomApiFormat {
         }
     }
 
-    pub(super) fn model_list_source(self) -> ChatCompletionSource {
+    /// Which protocol `GET models` speaks for this format.
+    pub(super) fn model_list_transport(self) -> ModelListTransport {
         match self {
-            Self::OpenAiCompat | Self::OpenAiResponses => ChatCompletionSource::Custom,
-            Self::ClaudeMessages => ChatCompletionSource::Claude,
-            Self::GeminiInteractions => ChatCompletionSource::Makersuite,
+            Self::OpenAiCompat | Self::OpenAiResponses => ModelListTransport::OpenAi,
+            Self::ClaudeMessages => ModelListTransport::Claude,
+            Self::GeminiInteractions => ModelListTransport::Gemini,
         }
     }
 }
@@ -35,7 +36,6 @@ impl CustomApiFormat {
 #[cfg(test)]
 mod tests {
     use super::CustomApiFormat;
-    use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
 
     #[test]
     fn empty_value_defaults_to_openai_compat() {
@@ -56,18 +56,11 @@ mod tests {
     }
 
     #[test]
-    fn claude_messages_uses_claude_model_list_transport() {
-        assert_eq!(
-            CustomApiFormat::ClaudeMessages.model_list_source(),
-            ChatCompletionSource::Claude
-        );
-    }
-
-    #[test]
-    fn gemini_interactions_uses_gemini_model_list_transport() {
-        assert_eq!(
-            CustomApiFormat::GeminiInteractions.model_list_source(),
-            ChatCompletionSource::Makersuite
-        );
+    fn each_format_lists_models_with_its_own_protocol() {
+        use tt_ports::repositories::chat_completion_repository::ModelListTransport;
+        assert_eq!(CustomApiFormat::OpenAiCompat.model_list_transport(), ModelListTransport::OpenAi);
+        assert_eq!(CustomApiFormat::OpenAiResponses.model_list_transport(), ModelListTransport::OpenAi);
+        assert_eq!(CustomApiFormat::ClaudeMessages.model_list_transport(), ModelListTransport::Claude);
+        assert_eq!(CustomApiFormat::GeminiInteractions.model_list_transport(), ModelListTransport::Gemini);
     }
 }

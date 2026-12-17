@@ -5,9 +5,8 @@ use tt_domain::errors::DomainError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PromptCacheKey {
-    Claude,
-    OpenRouterClaude,
-    VertexAiClaude { scope: String },
+    /// Prompt digests for one Custom Claude Messages endpoint, keyed by the
+    /// digest of its base URL so separate connections cache separately.
     CustomClaudeMessages { scope: String },
 }
 

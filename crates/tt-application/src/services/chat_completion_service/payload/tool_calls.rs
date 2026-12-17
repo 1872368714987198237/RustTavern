@@ -6,8 +6,6 @@ use crate::errors::ApplicationError;
 
 use super::shared::message_content_to_text;
 
-const DEFAULT_TOOL_NAME: &str = "tool";
-
 #[derive(Debug, Clone)]
 pub(super) struct OpenAiToolCall {
     pub id: String,
@@ -56,29 +54,8 @@ pub(super) fn message_tool_call_id(message: &Map<String, Value>) -> Option<Strin
     non_empty_string(message.get("tool_call_id"))
 }
 
-pub(super) fn message_tool_name(message: &Map<String, Value>) -> Option<String> {
-    non_empty_string(message.get("name"))
-}
-
 pub(super) fn message_tool_result_text(message: &Map<String, Value>) -> String {
     message_content_to_text(message.get("content"))
-}
-
-pub(super) fn normalize_tool_result_payload(content: &str) -> Value {
-    let trimmed = content.trim();
-    if trimmed.is_empty() {
-        return json!({ "content": "" });
-    }
-
-    match serde_json::from_str::<Value>(trimmed) {
-        Ok(Value::Object(object)) => Value::Object(object),
-        Ok(other) => json!({ "content": other }),
-        Err(_) => json!({ "content": content }),
-    }
-}
-
-pub(super) fn fallback_tool_name() -> &'static str {
-    DEFAULT_TOOL_NAME
 }
 
 pub(super) fn validate_openai_chat_tool_transcript(
@@ -230,10 +207,7 @@ fn sorted_call_ids(call_ids: &HashSet<String>) -> Vec<&str> {
 mod tests {
     use serde_json::json;
 
-    use super::{
-        extract_openai_tool_calls, normalize_tool_result_payload,
-        validate_openai_chat_tool_transcript,
-    };
+    use {super::extract_openai_tool_calls, super::validate_openai_chat_tool_transcript};
 
     #[test]
     fn extract_openai_tool_calls_parses_arguments_and_signature() {
@@ -253,12 +227,6 @@ mod tests {
         assert_eq!(calls[0].name, "weather");
         assert_eq!(calls[0].signature.as_deref(), Some("sig_1"));
         assert_eq!(calls[0].arguments["city"], "Paris");
-    }
-
-    #[test]
-    fn normalize_tool_result_payload_wraps_plain_text() {
-        let payload = normalize_tool_result_payload("done");
-        assert_eq!(payload["content"], "done");
     }
 
     #[test]

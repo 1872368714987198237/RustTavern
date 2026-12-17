@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::files::{request_raw_path, response_raw_sse_path};
 use super::readable::{
     StreamReadableCollector, extract_model, format_endpoint, format_request_readable,
-    format_response_readable, pretty_json, stream_readable_source, wire_log_payload,
+    format_response_readable, pretty_json, stream_dialect, wire_log_payload,
 };
 use super::store::LlmApiLogStore;
 use super::types::{LlmApiLogMeta, LlmApiRawKind};
@@ -73,7 +73,7 @@ impl ChatCompletionRepository for LoggingChatCompletionRepository {
         let model = extract_model(&log_payload);
 
         let request_raw = pretty_json(&log_payload);
-        let request_readable = format_request_readable(source, &log_payload);
+        let request_readable = format_request_readable(&log_payload);
         let (response_readable, response_raw_inline, response_raw_kind) = match response_value {
             Some(value) => (
                 format_response_readable(value),
@@ -124,7 +124,7 @@ impl ChatCompletionRepository for LoggingChatCompletionRepository {
         let model = extract_model(&log_payload);
 
         let request_raw = pretty_json(&log_payload);
-        let request_readable = format_request_readable(source, &log_payload);
+        let request_readable = format_request_readable(&log_payload);
         let request_path = request_raw_path(self.store.log_root(), id);
         tokio::spawn(async move {
             if let Err(error) = tokio::fs::write(&request_path, request_raw).await {
@@ -157,7 +157,7 @@ impl ChatCompletionRepository for LoggingChatCompletionRepository {
         };
         let response_raw_kind = response_writer.as_ref().map(|_| LlmApiRawKind::Sse);
 
-        let readable_source = stream_readable_source(source, endpoint_path);
+        let dialect = stream_dialect(endpoint_path);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
         // Raw SSE log writer with its own bounded queue: the stream must
@@ -185,7 +185,7 @@ impl ChatCompletionRepository for LoggingChatCompletionRepository {
         });
 
         let forward_task = tokio::spawn(async move {
-            let mut readable = StreamReadableCollector::new(readable_source);
+            let mut readable = StreamReadableCollector::new(dialect);
 
             while let Some(chunk) = rx.recv().await {
                 let _ = sender.send(chunk.clone());
