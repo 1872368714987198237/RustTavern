@@ -5,8 +5,10 @@
 //! 1. IP whitelist — peer outside the allowed CIDRs is rejected with 403.
 //!    Entries may be a single IP, a CIDR range, or an upstream-style wildcard
 //!    (`192.168.1.*`).
-//! 2. CSRF header check — `/__tt/invoke/*` and `/__tt/stream/*` require the
-//!    `x-tt-invoke` header (same-origin fetch sets it; cross-site forms cannot).
+//! 2. CSRF header check — `/__tt/invoke/*`, `/__tt/stream/*`, every
+//!    state-changing `/api/v1/*` request and `/api/v1/stream/*` require the
+//!    `x-tt-invoke` header (same-origin fetch sets it; cross-site forms
+//!    cannot).
 //! 3. Authentication — `authMode: basic` requires a valid session cookie or
 //!    `Authorization: Basic` credentials; a successful Basic login issues a
 //!    session cookie (HttpOnly + SameSite=Strict) on the response.
@@ -19,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, State};
 use axum::http::header;
-use axum::http::{HeaderValue, Request, StatusCode};
+use axum::http::{HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
@@ -385,10 +387,10 @@ pub async fn auth_middleware(
     let path = request.uri().path();
 
     // 2. CSRF header for state-changing endpoints (invoke writes, streams
-    //    subscribe). GET-only endpoints without side effects (events, files,
-    //    static assets) are exempt: cross-site requests cannot attach the
-    //    SameSite=Strict cookie anyway.
-    if is_csrf_protected(path) && request.headers().get(CSRF_HEADER).is_none() {
+    //    subscribe, `/api/v1` writes). GET-only endpoints without side effects
+    //    (events, files, static assets) are exempt: cross-site requests cannot
+    //    attach the SameSite=Strict cookie anyway.
+    if is_csrf_protected(request.method(), path) && request.headers().get(CSRF_HEADER).is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
 
@@ -419,8 +421,15 @@ pub async fn auth_middleware(
     next.run(request).await
 }
 
-fn is_csrf_protected(path: &str) -> bool {
-    path.starts_with("/__tt/invoke/") || path.starts_with("/__tt/stream/")
+fn is_csrf_protected(method: &Method, path: &str) -> bool {
+    if path.starts_with("/__tt/invoke/") || path.starts_with("/__tt/stream/") {
+        return true;
+    }
+    if path.starts_with("/api/v1/stream/") {
+        return true;
+    }
+    path.starts_with("/api/v1/")
+        && !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
 fn peer_ip(request: &Request<axum::body::Body>) -> IpAddr {
@@ -979,5 +988,34 @@ mod tests {
             .expect("session store poisoned")
             .len();
         assert_eq!(count, 1, "a valid cookie must not mint a new session token");
+    }
+
+    // `/api/v1`: reads are open, writes and stream subscriptions need the header.
+    #[test]
+    fn legacy_endpoints_keep_their_rule() {
+        assert!(is_csrf_protected(&Method::POST, "/__tt/invoke/get_version"));
+        assert!(is_csrf_protected(&Method::GET, "/__tt/stream/abc"));
+        assert!(!is_csrf_protected(&Method::GET, "/__tt/events"));
+    }
+
+    #[test]
+    fn api_v1_reads_are_open_and_writes_are_protected() {
+        assert!(!is_csrf_protected(&Method::GET, "/api/v1/characters"));
+        assert!(!is_csrf_protected(&Method::HEAD, "/api/v1/characters"));
+        assert!(is_csrf_protected(&Method::POST, "/api/v1/characters"));
+        assert!(is_csrf_protected(
+            &Method::DELETE,
+            "/api/v1/characters/Alice"
+        ));
+        assert!(is_csrf_protected(&Method::PATCH, "/api/v1/settings"));
+        assert!(is_csrf_protected(&Method::GET, "/api/v1/stream/abc"));
+        assert!(!is_csrf_protected(&Method::GET, "/api/v1/events"));
+    }
+
+    #[test]
+    fn paths_outside_the_facade_are_not_affected() {
+        assert!(!is_csrf_protected(&Method::POST, "/api/characters"));
+        assert!(!is_csrf_protected(&Method::POST, "/api/v1"));
+        assert!(!is_csrf_protected(&Method::POST, "/favicon.ico"));
     }
 }

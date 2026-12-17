@@ -1,6 +1,7 @@
 //! HTTP router assembly.
 //!
 //! Route layout:
+//! - `/api/v1/*` — REST façade of the new frontend (`server::api`)
 //! - `POST /__tt/invoke/{command}` — generic command dispatch
 //! - `GET  /__tt/stream/{stream_id}` — SSE command stream
 //! - `GET  /__tt/events` — SSE global event stream
@@ -139,6 +140,9 @@ pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Ro
         )
         .route("/__tt/health", axum::routing::get(health))
         .route("/__tt/file", axum::routing::get(serve_tt_file))
+        // The façade is merged before the `/api/{*path}` catch-all so its
+        // literal routes win over the wildcard.
+        .merge(crate::server::api::routes())
         .route("/api/{*path}", axum::routing::any(api_route_not_found))
         .merge(host_resource_routes)
         .fallback(static_files)

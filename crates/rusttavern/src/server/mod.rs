@@ -6,6 +6,7 @@
 //! `GET /__tt/events` (SSE).
 
 pub mod config;
+pub mod api;
 pub mod dispatch;
 pub mod events;
 pub mod host_resources;

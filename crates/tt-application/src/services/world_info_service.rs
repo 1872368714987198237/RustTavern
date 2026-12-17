@@ -20,6 +20,11 @@ impl WorldInfoService {
         }
     }
 
+    /// Names of every stored world info book.
+    pub async fn list_world_names(&self) -> Result<Vec<String>, ApplicationError> {
+        self.world_info_repository.list_world_names().await?
+    }
+
     pub async fn get_world_info(&self, name: &str) -> Result<Value, ApplicationError> {
         let world_info = self
             .world_info_repository
