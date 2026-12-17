@@ -1047,7 +1047,6 @@ mod tests {
                 dev: None,
                 dynamic_theme: None,
                 models: None,
-                agent: None,
             })
             .await
             .expect("update settings");
@@ -1083,7 +1082,6 @@ mod tests {
                 dev: None,
                 dynamic_theme: None,
                 models: None,
-                agent: None,
             })
             .await
             .expect("enable chat virtualization");
@@ -1142,7 +1140,6 @@ mod tests {
                 dev: None,
                 dynamic_theme: None,
                 models: None,
-                agent: None,
             })
             .await
             .expect("update chat backup policy");
@@ -1195,7 +1192,6 @@ mod tests {
             dev: None,
             dynamic_theme: None,
             models: None,
-            agent: None,
         };
         service
             .update_rusttavern_settings(update.clone())
@@ -1262,7 +1258,6 @@ mod tests {
                 dev: None,
                 dynamic_theme: None,
                 models: None,
-                agent: None,
             })
             .await
             .expect("settings update must not await cleanup");

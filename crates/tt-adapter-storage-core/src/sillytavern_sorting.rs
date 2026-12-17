@@ -81,7 +81,6 @@ fn path_file_name(path: &Path) -> Result<&str, DomainError> {
 #[cfg(test)]
 mod tests {
     use {
-        super::compare_js_default,
         super::compare_sillytavern_name,
         super::sort_paths_by_file_name_js_default,
         super::sort_paths_by_file_name_sillytavern_name,

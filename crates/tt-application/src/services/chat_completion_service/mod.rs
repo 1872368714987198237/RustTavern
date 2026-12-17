@@ -339,3 +339,35 @@ impl ChatCompletionService {
     }
 }
 
+#[derive(Default)]
+struct CancellationRegistry {
+    active: std::sync::Mutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+impl CancellationRegistry {
+    fn register(&self, request_id: &str) -> watch::Receiver<bool> {
+        let (sender, receiver) = watch::channel(false);
+        let mut active = self.active.lock().expect("registry poisoned");
+
+        if let Some(previous_sender) = active.insert(request_id.to_string(), sender) {
+            let _ = previous_sender.send(true);
+        }
+
+        receiver
+    }
+
+    fn cancel(&self, request_id: &str) -> bool {
+        let mut active = self.active.lock().expect("registry poisoned");
+        let Some(sender) = active.remove(request_id) else {
+            return false;
+        };
+
+        let _ = sender.send(true);
+        true
+    }
+
+    fn complete(&self, request_id: &str) {
+        let mut active = self.active.lock().expect("registry poisoned");
+        active.remove(request_id);
+    }
+}

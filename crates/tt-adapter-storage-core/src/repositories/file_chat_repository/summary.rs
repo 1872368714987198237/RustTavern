@@ -13,7 +13,9 @@ use tokio::task::JoinSet;
 use crate::chat_directory_identity::{self, SharedChatAliasStore};
 use crate::file_system::list_files_with_extension;
 use tt_domain::errors::DomainError;
-use tt_domain::models::chat::{parse_message_timestamp_value, strip_jsonl_extension};
+use tt_domain::models::chat::{
+    normalize_chat_file_stem, parse_message_timestamp_value, strip_jsonl_extension,
+};
 use tt_ports::repositories::chat_repository::ChatSearchResult;
 
 use super::FileChatRepository;

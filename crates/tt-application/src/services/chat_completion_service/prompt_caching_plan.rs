@@ -134,7 +134,6 @@ mod tests {
             ChatCompletionSource::Custom,
             "/chat/completions",
             &config,
-            &json!({}),
             hints,
         )
         .expect_err("non-Claude custom endpoint should fail");
@@ -158,7 +157,6 @@ mod tests {
             ChatCompletionSource::Custom,
             "/messages",
             &config,
-            &json!({}),
             hints,
         )
         .expect("resolution should succeed")
