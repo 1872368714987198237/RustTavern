@@ -116,7 +116,7 @@ fn build_google_payload(
         model,
         use_system_prompt,
         use_vertex_ai,
-        &PromptNames::from_payload(&payload),
+        &PromptNames::from_payload(payload),
     )?;
 
     let mut generation_config = Map::new();

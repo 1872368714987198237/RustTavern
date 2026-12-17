@@ -86,6 +86,16 @@ impl std::fmt::Debug for HostResourcePayload {
     }
 }
 
+// Both forms are implemented so `assert_eq!(response.body(), b"...")` (which
+// compares `&HostResourcePayload` with `&[u8; N]` and needs the by-value impl
+// through the blanket `&A: PartialEq<&B>`) and a direct `payload == b"..."`
+// both resolve.
+impl<const N: usize> PartialEq<[u8; N]> for HostResourcePayload {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        matches!(self, Self::Bytes(bytes) if bytes.as_slice() == other.as_slice())
+    }
+}
+
 impl<const N: usize> PartialEq<&[u8; N]> for HostResourcePayload {
     fn eq(&self, other: &&[u8; N]) -> bool {
         matches!(self, Self::Bytes(bytes) if bytes.as_slice() == other.as_slice())

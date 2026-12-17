@@ -1,3 +1,9 @@
+// `SyncExecutionFailure` carries a report plus state payloads, which clippy
+// counts as a large `Err` variant. The crate is scheduled for removal (sync is
+// being dropped), so threading a boxed error through every caller is not
+// worth the churn.
+#![allow(clippy::result_large_err)]
+
 mod json_file;
 
 pub mod lan_sync;
