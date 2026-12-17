@@ -9,6 +9,8 @@
 2. 你确认过的决定进 §1 的表，带日期。
 3. 要改决定：在 §1 加一行"变更"，说明改了什么、为什么；不覆盖旧行。
 4. 我发现说法互相矛盾时，只在 §9"待确认"里问一次，不自行猜。
+5. **工作节奏（12-17 定）**：一个阶段的代码在本地全部写完，期间只用 `scripts/local-rust-check.mjs` 做静态校验（手机上没有 cargo），不推送；阶段完成后再统一 push + build（CI + Termux 包），省 CI 额度。
+6. **开发期间不碰正在使用的安装（12-17 定）**：`~/tauritavern-termux-arm64` 的二进制、前端 `src/`、`config.yaml`、`data/` 一律不动、不覆盖、不替换——那是你在用的环境。要试新构建时，装到独立目录（如 `~/rusttavern-next/`），用数据**副本**，用不同端口；何时切换由你说了算。
 
 ---
 
@@ -264,7 +266,7 @@ web/src/
 | 阶段 | 内容 | 完成标志 |
 | --- | --- | --- |
 | 0 **✅ 已完成（12-17）** | 修 `ci.yml`：前端 job 先 `web:build` 再 `check:frontend`；push 到 `dev` 也触发 CI（只跑前端检查 + clippy/test，三平台 debug build 留给 PR / main）；新增 `termux-dev.yml`（手动或 commit message 带 `[termux]` → Android release 构建 + `pack-termux.mjs` 打包 → 上传 `rusttavern-termux-arm64.tar.gz`）；处理 clippy 失败；手册与计划入库 | Actions 全绿，能从 Actions 下载 Termux 包并在你手机上启动。**结果**：dev 上 CI 全绿；Termux release 包 7.5 分钟出包；Rust 测试 1595/1605 通过，10 个历史失败已 `#[ignore]` 并在源码里注明原因（5 个随删除消失，5 个待排查） |
-| 1 | 后端瘦身 G1 → G8，每删一组推一次；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
+| 1 | 后端瘦身 G1 → G8，在本地一次写完（每删一组跑一次本地静态校验），完成后统一推送；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
 | 2 | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 协议；`ts-rs` 导出 | 用新 API + 一个最小页面跑通"选角色 → 聊天 → 流式显示" |
 | 3 | Vue 3 新前端逐屏实现；功能对齐后删旧 `src/` 与 `/legacy` | 你在手机上日常使用新 UI |
 
