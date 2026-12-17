@@ -1,0 +1,235 @@
+#!/usr/bin/env node
+// Exercises the `/api/v1` facade against a running RustTavern.
+//
+// There is no browser automation on the build machine, so this script is how
+// the facade is verified: it walks the read-only resources, checks the error
+// contract and the CSRF rule, and confirms the event feed answers. Run it
+// against a test instance (separate directory, copied data, own port):
+//
+//   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010
+//   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010 --basic admin:secret --json out.json
+//
+// Exit code 0 only when every check passes. Nothing here writes to the data
+// directory: the only non-GET request is one that is expected to be refused.
+import fs from 'node:fs';
+
+const args = parseArgs(process.argv.slice(2));
+const BASE = (args.base ?? process.env.RUSTTAVERN_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, '');
+const CSRF_HEADER = 'x-tt-invoke';
+const AUTH = args.basic ? `Basic ${Buffer.from(args.basic).toString('base64')}` : null;
+
+const results = [];
+let failures = 0;
+
+function parseArgs(argv) {
+    const out = {};
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--json') out.json = argv[++i];
+        else if (arg.startsWith('--')) {
+            const equals = arg.indexOf('=');
+            if (equals > 0) out[arg.slice(2, equals)] = arg.slice(equals + 1);
+            else out[arg.slice(2)] = argv[++i];
+        }
+    }
+    return out;
+}
+
+async function request(path, { method = 'GET', csrf = true, body = null, signal } = {}) {
+    const headers = { accept: 'application/json' };
+    if (csrf) headers[CSRF_HEADER] = '1';
+    if (AUTH) headers.authorization = AUTH;
+    if (body !== null) headers['content-type'] = 'application/json';
+    let response;
+    try {
+        response = await fetch(`${BASE}${path}`, { method, headers, body, signal });
+    } catch (error) {
+        // Status 0 means the server could not be reached at all.
+        return { status: 0, headers: new Headers(), text: '', json: null, error: String(error) };
+    }
+    const text = await response.text();
+    let json = null;
+    try {
+        json = JSON.parse(text);
+    } catch {
+        // Not JSON: callers look at the status or the raw text.
+    }
+    return { status: response.status, headers: response.headers, text, json };
+}
+
+function report(name, passed, detail) {
+    results.push({ name, passed, detail });
+    if (!passed) failures++;
+    console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+}
+
+function expectError(response, status, code) {
+    if (response.status !== status) return `expected HTTP ${status}, got ${response.status}`;
+    const actual = response.json?.error?.code;
+    if (actual !== code) return `expected error code ${code}, got ${JSON.stringify(actual)}`;
+    if (typeof response.json?.error?.message !== 'string' || !response.json.error.message) {
+        return 'error message is missing';
+    }
+    return null;
+}
+
+const encode = (value) => encodeURIComponent(value);
+
+async function main() {
+    console.log(`base: ${BASE}`);
+
+    const health = await request('/api/v1/health', { csrf: false });
+    report('health', health.status === 200 && health.text.trim() === 'ok', health.error ?? `HTTP ${health.status}`);
+    if (health.status === 0) {
+        console.log('server unreachable: start a test instance first (see the header of this script)');
+        process.exit(2);
+    }
+
+    const missingCharacter = await request('/api/v1/characters/__no_such_character__');
+    report(
+        'error contract: unknown character → 404 not_found',
+        !expectError(missingCharacter, 404, 'not_found'),
+        expectError(missingCharacter, 404, 'not_found') ?? missingCharacter.json.error.message,
+    );
+
+    const badPresetType = await request('/api/v1/presets/claude');
+    const badPresetProblem = expectError(badPresetType, 400, 'bad_request');
+    report('error contract: unknown preset kind → 400 bad_request', !badPresetProblem, badPresetProblem ?? '');
+
+    const unknownRoute = await request('/api/v1/nope', { csrf: false });
+    report('unknown /api/v1 path is not 200', unknownRoute.status === 404, `HTTP ${unknownRoute.status}`);
+
+    const noCsrf = await request('/api/v1/characters', { method: 'POST', csrf: false, body: '{}' });
+    report('write without the CSRF header is refused', noCsrf.status === 403, `HTTP ${noCsrf.status}`);
+    const withCsrf = await request('/api/v1/characters', { method: 'POST', body: '{}' });
+    report('write with the CSRF header reaches the router', withCsrf.status === 405, `HTTP ${withCsrf.status}`);
+
+    const characters = await request('/api/v1/characters');
+    const characterList = Array.isArray(characters.json) ? characters.json : [];
+    report(
+        'GET /characters lists cards',
+        characters.status === 200 && characterList.every((card) => typeof card.name === 'string' && card.shallow === true),
+        `${characterList.length} cards`,
+    );
+
+    let firstChat = null;
+    if (characterList.length > 0) {
+        const name = characterList[0].name;
+        const card = await request(`/api/v1/characters/${encode(name)}`);
+        report(
+            `GET /characters/{name} returns a whole card`,
+            card.status === 200 && card.json?.name === name && typeof card.json?.first_mes === 'string',
+            `${card.json?.description?.length ?? 0} chars of description`,
+        );
+
+        const chats = await request(`/api/v1/characters/${encode(name)}/chats`);
+        const chatList = Array.isArray(chats.json) ? chats.json : [];
+        report(
+            'GET /characters/{name}/chats lists chats',
+            chats.status === 200 && chatList.every((chat) => typeof chat.file_name === 'string'),
+            `${chatList.length} chats`,
+        );
+        firstChat = chatList[0] ?? null;
+    }
+
+    const chats = await request('/api/v1/chats');
+    const chatList = Array.isArray(chats.json) ? chats.json : [];
+    report('GET /chats lists every chat', chats.status === 200, `${chatList.length} chats`);
+    firstChat ??= chatList[0] ?? null;
+
+    if (firstChat) {
+        const path = `/api/v1/chats/${encode(firstChat.character_name)}/${encode(firstChat.file_name)}`;
+        const chat = await request(path);
+        report(
+            'GET /chats/{character}/{file} returns messages',
+            chat.status === 200 && Array.isArray(chat.json?.messages) && chat.json.messages.every((m) => typeof m.mes === 'string'),
+            `${chat.json?.messages?.length ?? 0} messages`,
+        );
+    }
+
+    const worldInfo = await request('/api/v1/worldinfo');
+    const books = Array.isArray(worldInfo.json) ? worldInfo.json : [];
+    report('GET /worldinfo lists books', worldInfo.status === 200 && books.every((b) => typeof b.name === 'string'), `${books.length} books`);
+    if (books.length > 0) {
+        const book = await request(`/api/v1/worldinfo/${encode(books[0].name)}`);
+        const entries = Object.keys(book.json?.entries ?? {}).length;
+        report('GET /worldinfo/{name} returns a book', book.status === 200 && book.json?.entries !== undefined, `${entries} entries`);
+    }
+
+    for (const kind of ['chat_completion', 'instruct', 'context']) {
+        const presets = await request(`/api/v1/presets/${kind}`);
+        const names = Array.isArray(presets.json) ? presets.json : [];
+        report(`GET /presets/${kind} lists names`, presets.status === 200 && names.every((n) => typeof n === 'string'), `${names.length} presets`);
+        if (names.length > 0) {
+            const preset = await request(`/api/v1/presets/${kind}/${encode(names[0])}`);
+            report(
+                `GET /presets/${kind}/{name} returns a preset`,
+                preset.status === 200 && preset.json?.name === names[0] && preset.json?.data !== undefined,
+                Object.keys(preset.json?.data ?? {}).length + ' top-level keys',
+            );
+        }
+    }
+
+    const settings = await request('/api/v1/settings');
+    const silly = settings.json?.sillytavern;
+    report(
+        'GET /settings returns both documents and a revision',
+        settings.status === 200 &&
+            typeof settings.json?.rusttavern === 'object' &&
+            typeof silly === 'object' &&
+            typeof settings.json?.revision?.settings_hash === 'string',
+        `settings hash ${String(settings.json?.revision?.settings_hash ?? '').slice(0, 12)}, ${Object.keys(silly ?? {}).length} top-level keys`,
+    );
+
+    const events = await eventsFeedAnswers();
+    report('GET /events answers as an event stream', events.ok, events.detail);
+
+    const summary = `${results.length - failures}/${results.length} checks passed`;
+    console.log(summary);
+    if (args.json) {
+        fs.writeFileSync(args.json, JSON.stringify({ base: BASE, at: new Date().toISOString(), results }, null, 2) + '\n');
+    }
+    process.exit(failures === 0 ? 0 : 1);
+}
+
+async function eventsFeedAnswers() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+        const response = await fetch(`${BASE}/api/v1/events`, {
+            headers: { accept: 'text/event-stream', ...(AUTH ? { authorization: AUTH } : {}), ...csrfHeaders() },
+            signal: controller.signal,
+        });
+        const type = response.headers.get('content-type') ?? '';
+        if (response.status !== 200 || !type.startsWith('text/event-stream')) {
+            return { ok: false, detail: `HTTP ${response.status} ${type}` };
+        }
+        // The feed is quiet until something happens; an idle feed is fine, a
+        // frame arriving right away (replayed events) is a bonus.
+        const first = await Promise.race([
+            response.body.getReader().read().then(
+                ({ value }) => (value ? new TextDecoder().decode(value) : ''),
+                () => '',
+            ),
+            new Promise((resolve) => setTimeout(() => resolve(''), 2000)),
+        ]);
+        return {
+            ok: true,
+            detail: first ? `${type.split(';')[0]}, first frame ${JSON.stringify(first.slice(0, 24))}` : `${type.split(';')[0]}, idle`,
+        };
+    } catch (error) {
+        return { ok: false, detail: error.name === 'AbortError' ? 'no response within 5s' : String(error) };
+    } finally {
+        clearTimeout(timer);
+        controller.abort();
+    }
+}
+
+function csrfHeaders() {
+    return { [CSRF_HEADER]: '1' };
+}
+
+main().catch((error) => {
+    console.error(error);
+    process.exit(2);
+});
