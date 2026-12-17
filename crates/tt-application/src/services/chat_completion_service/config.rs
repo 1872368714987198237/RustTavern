@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::dto::chat_completion_dto::{
     ChatCompletionGenerateRequestDto, ChatCompletionStatusRequestDto,
@@ -288,7 +288,6 @@ mod tests {
         }
     }
 
-    #[test]
     #[tokio::test]
     async fn custom_status_additional_headers_are_final_overrides() {
         let secret_repository: Arc<dyn SecretRepository> = Arc::new(TestSecretRepository::active(

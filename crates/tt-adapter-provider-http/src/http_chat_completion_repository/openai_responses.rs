@@ -994,15 +994,13 @@ mod tests {
     #[test]
     fn websocket_request_prefers_explicit_authorization_header() {
         let config = ChatCompletionApiConfig {
+            model_list_transport: tt_ports::repositories::chat_completion_repository::ModelListTransport::OpenAi,
             base_url: "https://api.openai.com/v1".to_string(),
             api_key: "secret".to_string(),
             authorization_header: Some("Bearer override".to_string()),
-            vertexai_service_account_json: None,
             extra_headers: HashMap::new(),
             additional_headers: HashMap::new(),
             anthropic_beta_header_mode: AnthropicBetaHeaderMode::None,
-            aws_bedrock_custom_response_path: None,
-            aws_bedrock_custom_stream_path: None,
         };
 
         let client = Client::new();
@@ -1027,15 +1025,13 @@ mod tests {
     #[test]
     fn ws_connection_key_includes_transport_revision() {
         let config = ChatCompletionApiConfig {
+            model_list_transport: tt_ports::repositories::chat_completion_repository::ModelListTransport::OpenAi,
             base_url: "https://api.openai.com/v1".to_string(),
             api_key: "secret".to_string(),
             authorization_header: None,
-            vertexai_service_account_json: None,
             extra_headers: HashMap::new(),
             additional_headers: HashMap::new(),
             anthropic_beta_header_mode: AnthropicBetaHeaderMode::None,
-            aws_bedrock_custom_response_path: None,
-            aws_bedrock_custom_stream_path: None,
         };
 
         let first = ws_connection_key(&config, "/responses", 1).unwrap();

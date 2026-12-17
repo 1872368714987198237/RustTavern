@@ -1,4 +1,3 @@
-mod endpoint_url;
 mod http_chat_completion_repository;
 mod http_error;
 

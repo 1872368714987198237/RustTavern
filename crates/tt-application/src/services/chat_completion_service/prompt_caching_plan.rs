@@ -8,6 +8,8 @@ use tt_ports::repositories::chat_completion_repository::{
 };
 use tt_ports::repositories::prompt_cache_repository::PromptCacheKey;
 
+const CUSTOM_CLAUDE_PROMPT_CACHING_FIELD: &str = "custom_claude_prompt_caching";
+
 
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -106,14 +108,13 @@ mod tests {
             base_url: base_url.to_string(),
             api_key: String::new(),
             authorization_header: None,
-            vertexai_service_account_json: None,
             extra_headers: HashMap::new(),
             additional_headers: HashMap::new(),
             anthropic_beta_header_mode: AnthropicBetaHeaderMode::None,
-            aws_bedrock_custom_response_path: None,
-            aws_bedrock_custom_stream_path: None,
+            model_list_transport: Default::default(),
         }
     }
+
     #[test]
     fn parses_custom_prompt_caching_hint() {
         let payload = Map::from_iter([("custom_claude_prompt_caching".to_string(), json!(true))]);

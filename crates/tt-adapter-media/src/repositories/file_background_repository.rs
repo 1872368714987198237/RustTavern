@@ -56,7 +56,6 @@ impl FileBackgroundRepository {
     }
 }
 
-#[async_trait]
 impl FileBackgroundRepository {
     /// Every image file directly inside the backgrounds directory.
     ///

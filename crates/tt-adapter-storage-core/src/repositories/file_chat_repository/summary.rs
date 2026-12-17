@@ -1111,6 +1111,67 @@ impl FileChatRepository {
         }
     }
 
+    /// File stem of the character's most recently updated chat, or `None` when
+    /// the character has no chat on disk.
+    ///
+    /// Ordering uses the same last-message date the chat list is sorted by, so
+    /// a card whose stored pointer is unusable resolves to the chat a client
+    /// would pick. Every read goes through the summary cache the chat stats
+    /// scan already populates.
+    pub async fn latest_character_chat_stem(
+        &self,
+        character_name: &str,
+    ) -> Result<Option<String>, DomainError> {
+        let dir_key = chat_directory_identity::resolve_character_chat_dir_key(
+            &self.characters_dir,
+            &self.chats_dir,
+            &self.chat_aliases,
+            character_name,
+        )
+        .await?;
+        let chat_dir = self.chats_dir.join(dir_key);
+        let files = list_files_with_extension(&chat_dir, "jsonl").await?;
+
+        let mut latest: Option<(i64, String)> = None;
+        for path in files {
+            let Some(file_name) = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .map(ToString::to_string)
+            else {
+                continue;
+            };
+            let descriptor = ChatFileDescriptor {
+                character_name: character_name.to_string(),
+                file_name: file_name.clone(),
+                path,
+            };
+            let date = Self::get_chat_stats_date(&self.summary_cache, &descriptor).await?;
+            let is_newer = match latest.as_ref() {
+                Some((best_date, _)) => date > *best_date,
+                None => true,
+            };
+            if is_newer {
+                latest = Some((date, file_name));
+            }
+        }
+
+        if let Err(error) = self.flush_summary_index_if_needed().await {
+            tracing::warn!("Failed to persist chat stats index: {}", error);
+        }
+
+        Ok(latest.and_then(|(_, file_name)| normalize_chat_file_stem(&file_name)))
+    }
+
+    pub async fn clear_chat_summary_index(&self) -> Result<(), DomainError> {
+        {
+            let mut cache = self.summary_cache.lock().await;
+            cache.ensure_loaded()?;
+            cache.clear();
+        }
+        self.flush_summary_index_if_needed().await
+    }
+
     async fn scan_chat_summary_file(
         &self,
         path: &Path,

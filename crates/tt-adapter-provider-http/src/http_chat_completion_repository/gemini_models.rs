@@ -1,7 +1,6 @@
 //! Model listing for Custom connections that speak the Gemini protocol.
 
 use reqwest::header::ACCEPT;
-use reqwest::RequestBuilder;
 use serde_json::{Value, json};
 
 use tt_domain::errors::DomainError;

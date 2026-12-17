@@ -399,16 +399,11 @@ class Analyzer {
                 reported += 1;
                 return;
             }
-            if (node.childCount > 0) {
-                let child = node.namedChild(0);
-                while (child) {
-                    visit(child);
-                    child = node.namedChild(node.namedChildIndex(child) + 1);
-                }
+            for (let index = 0; index < node.namedChildCount; index += 1) {
+                visit(node.namedChild(index));
             }
         };
         visit(info.tree.rootNode);
-        cursor.close();
     }
 
     // Directory in which the children of module `modPath` (declared in `file`) live.

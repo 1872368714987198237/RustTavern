@@ -740,16 +740,14 @@ mod tests {
     #[test]
     fn apply_openai_auth_prefers_explicit_authorization_header() {
         let config = ChatCompletionApiConfig {
+            model_list_transport: tt_ports::repositories::chat_completion_repository::ModelListTransport::OpenAi,
             base_url: "https://example.com/v1".to_string(),
             api_key: "saved-secret".to_string(),
             authorization_header: Some("Bearer override".to_string()),
-            vertexai_service_account_json: None,
             extra_headers: HashMap::new(),
             additional_headers: HashMap::new(),
             anthropic_beta_header_mode:
                 tt_ports::repositories::chat_completion_repository::AnthropicBetaHeaderMode::None,
-            aws_bedrock_custom_response_path: None,
-            aws_bedrock_custom_stream_path: None,
         };
 
         let request = Client::new().get("https://example.com");
@@ -769,10 +767,10 @@ mod tests {
     #[test]
     fn additional_headers_replace_existing_header_values() {
         let config = ChatCompletionApiConfig {
+            model_list_transport: tt_ports::repositories::chat_completion_repository::ModelListTransport::OpenAi,
             base_url: "https://example.com/v1".to_string(),
             api_key: "saved-secret".to_string(),
             authorization_header: None,
-            vertexai_service_account_json: None,
             extra_headers: HashMap::new(),
             additional_headers: HashMap::from([(
                 "Authorization".to_string(),
@@ -780,8 +778,6 @@ mod tests {
             )]),
             anthropic_beta_header_mode:
                 tt_ports::repositories::chat_completion_repository::AnthropicBetaHeaderMode::None,
-            aws_bedrock_custom_response_path: None,
-            aws_bedrock_custom_stream_path: None,
         };
 
         let request = Client::new().get("https://example.com");

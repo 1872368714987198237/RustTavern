@@ -6,8 +6,6 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
-use tokio::fs;
-use tokio::io::AsyncReadExt;
 
 use tt_adapter_storage_core::file_system::{replace_file_with_fallback_sync, unique_temp_path};
 use tt_domain::errors::DomainError;
