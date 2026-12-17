@@ -63,7 +63,7 @@ mod tests {
     fn load_creates_default_rusttavern_settings_file() {
         let dir = TestDir::new();
 
-        let profile = StartupProfile::load(dir.path()).expect("load startup profile");
+        StartupProfile::load(dir.path()).expect("load startup profile");
 
         assert!(
             dir.path()

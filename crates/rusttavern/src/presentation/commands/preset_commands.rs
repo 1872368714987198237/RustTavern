@@ -11,7 +11,6 @@ use tt_application::dto::preset_dto::{
 };
 use tt_domain::models::preset::PresetType;
 
-const SKILL_SOURCE_KIND_PRESET: &str = "preset";
 
 /// Save a preset
 pub async fn save_preset(
@@ -77,25 +76,6 @@ pub async fn delete_preset(
         .delete_preset(&dto.name, &preset_type)
         .await
         .map_err(map_command_error("Failed to delete preset"))?;
-
-    let source_id = preset_skill_source_id(preset_type.to_api_id(), &dto.name);
-    let deleted_skills = state
-        .services
-        .skill_service
-        .delete_skills_for_source(SKILL_SOURCE_KIND_PRESET, &source_id)
-        .await
-        .map_err(map_command_error(format!(
-            "Failed to delete Agent Skills linked to preset '{}'",
-            dto.name
-        )))?;
-    if !deleted_skills.is_empty() {
-        tracing::debug!(
-            "Deleted {} Agent Skill(s) linked to preset '{}': {}",
-            deleted_skills.len(),
-            dto.name,
-            deleted_skills.join(", ")
-        );
-    }
 
     tracing::debug!("Preset deleted successfully: {}", dto.name);
     Ok(())
@@ -193,19 +173,6 @@ pub async fn delete_openai_preset(
         .await
     {
         Ok(()) => {
-            let source_id = preset_skill_source_id(PresetType::OpenAI.to_api_id(), &dto.name);
-            if let Err(e) = state
-                .services
-                .skill_service
-                .delete_skills_for_source(SKILL_SOURCE_KIND_PRESET, &source_id)
-                .await
-            {
-                log_user_visible_error(format!(
-                    "Failed to delete Agent Skills linked to OpenAI preset '{}': {}",
-                    dto.name, e
-                ));
-                return Ok(DeleteOpenAIPresetResponseDto::error());
-            }
             tracing::debug!("OpenAI preset deleted successfully: {}", dto.name);
             Ok(DeleteOpenAIPresetResponseDto::success())
         }
@@ -222,10 +189,6 @@ fn preset_type_from_api_id(api_id: &str) -> Result<PresetType, CommandError> {
         log_user_visible_error(&message);
         CommandError::BadRequest(message)
     })
-}
-
-fn preset_skill_source_id(api_id: &str, name: &str) -> String {
-    format!("preset:{}:{}", api_id.trim(), name.trim())
 }
 
 /// List presets of a specific type

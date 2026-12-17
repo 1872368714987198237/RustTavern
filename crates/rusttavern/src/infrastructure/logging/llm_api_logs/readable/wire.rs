@@ -6,6 +6,8 @@ use tt_ports::repositories::chat_completion_repository::{
     CHAT_COMPLETION_PROVIDER_STATE_FIELD,
 };
 
+use super::stream::StreamDialect;
+
 pub(in crate::infrastructure::logging::llm_api_logs) fn format_endpoint(
     base_url: &str,
     endpoint_path: &str,
