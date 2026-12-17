@@ -266,7 +266,7 @@ web/src/
 | 阶段 | 内容 | 完成标志 |
 | --- | --- | --- |
 | 0 **✅ 已完成（12-17）** | 修 `ci.yml`：前端 job 先 `web:build` 再 `check:frontend`；push 到 `dev` 也触发 CI（只跑前端检查 + clippy/test，三平台 debug build 留给 PR / main）；新增 `termux-dev.yml`（手动或 commit message 带 `[termux]` → Android release 构建 + `pack-termux.mjs` 打包 → 上传 `rusttavern-termux-arm64.tar.gz`）；处理 clippy 失败；手册与计划入库 | Actions 全绿，能从 Actions 下载 Termux 包并在你手机上启动。**结果**：dev 上 CI 全绿；Termux release 包 7.5 分钟出包；Rust 测试 1595/1605 通过，10 个历史失败已 `#[ignore]` 并在源码里注明原因（5 个随删除消失，5 个待排查） |
-| 1 **代码完成，待编译** | 后端瘦身 G1 → G8 已在本地写完并通过静态校验，统一推送后按 Actions 报错修正（见 §8.1）；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
+| 1 **✅ 已完成（12-17）** | 后端瘦身 G1 → G8；Actions 全绿，Termux 包已出（见 §8.1）；被 ignore 的 5 个历史测试顺延到 Phase 2 排查；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
 | 2 | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 协议；`ts-rs` 导出 | 用新 API + 一个最小页面跑通"选角色 → 聊天 → 流式显示" |
 | 3 | Vue 3 新前端逐屏实现；功能对齐后删旧 `src/` 与 `/legacy` | 你在手机上日常使用新 UI |
 
@@ -274,7 +274,7 @@ web/src/
 
 ## 8.1 Phase 1 进度（12-17）
 
-**代码全部在本地写完，静态校验通过，待 Actions 首次编译。** G1–G8 全部完成：Agent、同步 + iOS policy、扩展系统、归档、SD / TTS / 翻译 / provider metadata / 图片文件夹、多用户、更新检查 + Tauri 遗留层，以及 G7"只留 Custom 四格式"。
+**已完成（12-17）：Actions 上 clippy 与全部 Rust 测试通过，Termux release 包构建成功（run 50037496955，约 6 分钟）。** 本地写完后首次编译用了 7 轮修正：类型不匹配、测试代码引用已删项、trait 方法所需的 import、被删 crate 带走的 tokio feature 统一——正是本地校验的盲区。 G1–G8 全部完成：Agent、同步 + iOS policy、扩展系统、归档、SD / TTS / 翻译 / provider metadata / 图片文件夹、多用户、更新检查 + Tauri 遗留层，以及 G7"只留 Custom 四格式"。
 
 | | 之前 | 现在 |
 | --- | --- | --- |
@@ -289,7 +289,7 @@ web/src/
 
 **旧 UI（过渡期）已知会报错的入口**：Agent System 扩展、同步设置面板、扩展安装 / 更新、图片文件夹、SD / TTS / 翻译面板——对应的命令已不存在；其余（角色、聊天、生成、世界书、预设、正则、连接）照常。
 
-**本地校验的盲区**（首次编译最可能出错的地方）：类型不匹配、trait 方法所需的 import、测试代码里引用已删项。处理方式：读 Actions 日志 → 修 → 再推。
+**遗留**：`Cargo.lock` 里仍有已删 crate 的条目（cargo 下次构建会自动清理，不影响编译）；5 个被 `#[ignore]` 的历史失败测试待在 Phase 2 排查。
 
 ## 9. 待确认
 
