@@ -18,6 +18,9 @@
 - **Rust 哲学:** 编写符合 Rust 习惯的惯用代码（idiomatic code）。优先使用 `Result` 和 `thiserror`/`anyhow` 进行错误处理。注意所有权和借用规则。
 - **模块化与抽象:** repository trait / outbound port 放在 `tt-ports`；具体实现放在 adapter crate。不要为单个实现新增无意义 trait、factory 或 facade。
 - **代码复用 (DRY):** 先复用项目已有 helper；不要为了“看起来通用”抽出跨 bounded context 的清洗器、格式库或抽象层。
+- **会话开始:** 先读本文件，再读 `docs/plan/rewrite.md` 的 §0（协作规则）、§10（交接：当前状态、工具与盲区、遗留）、§11（下一阶段的设计草案与待确认项）。每个阶段开工前给用户 ≤ 2 页设计，得到"确认"才动手。
+- **不要写出用户的正则规则内容:** 用户现有规则里的词会触发内容审查，整条回复会被拦掉。提到时只说"你的 N 条规则"。
+- **本地校验不是编译器:** `scripts/local-rust-check.mjs` 看不到类型不匹配、trait 方法所需的 import、只在测试里用到的项、被删 crate 带走的 cargo feature 统一。一个阶段本地写完后，预留 3–8 轮 CI 修正（每轮约 5 分钟），这是正常节奏。删"看似无人用"的项之前先确认没有被保留代码间接调用。
 - **文档优先:** 在开始编码前，务必查阅 `docs/` 目录下的相关文档（特别是 `plan/rewrite.md`（已锁定的决定与分阶段计划）、`architecture/BackendStructure.md`；写前端还要读 `frontend/handbook/CONVENTIONS.md`），理解需求、架构和计划。
 - **代码一致性:** 在实现新功能前，检查项目中是否已有类似功能的代码或定义，尽可能复用或保持一致。
 - **错误处理:** 必须实现清晰的错误传播。遵循 fail-fast，避免静默降级；command 边界使用 `CommandError`，领域/仓储侧使用 `DomainError`。

@@ -301,7 +301,7 @@ web/src/
 
 ### 10.1 现在的状态
 
-- 分支 `dev`，最新提交 `b0b556e`，已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。
+- 分支 `dev`（以 `git log --oneline -5` 为准），已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。下一个要开始的是 Phase 2，设计草案在 §11，**等用户确认**。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
 - **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
 
