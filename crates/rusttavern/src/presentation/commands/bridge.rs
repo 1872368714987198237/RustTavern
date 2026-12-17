@@ -4,7 +4,6 @@ use crate::presentation::commands::helpers::log_command;
 use crate::presentation::errors::CommandError;
 
 const SILLYTAVERN_COMPAT_VERSION: &str = "1.18.0";
-use tt_domain::models::update::UpdateChannel;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionInfo {
@@ -17,8 +16,6 @@ pub struct VersionInfo {
     pub git_revision: Option<String>,
     #[serde(rename = "gitBranch")]
     pub git_branch: Option<String>,
-    #[serde(rename = "defaultUpdateChannel")]
-    pub default_update_channel: UpdateChannel,
 }
 
 pub fn get_version() -> Result<String, CommandError> {
@@ -39,7 +36,6 @@ pub fn get_client_version() -> Result<VersionInfo, CommandError> {
             .map(str::to_string),
         git_branch: crate::product::optional_build_value(crate::product::GIT_BRANCH)
             .map(str::to_string),
-        default_update_channel: crate::product::default_update_channel(),
     };
 
     Ok(version_info)

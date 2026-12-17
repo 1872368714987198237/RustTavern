@@ -7,10 +7,7 @@ members = [
     "crates/tt-application",
     "crates/tt-adapter-http",
     "crates/tt-adapter-tokenization",
-    "crates/tt-adapter-sync",
-    "crates/tt-adapter-archive",
     "crates/tt-adapter-provider-http",
-    "crates/tt-adapter-extension",
     "crates/tt-adapter-storage-core",
     "crates/tt-adapter-storage-userdata",
     "crates/tt-adapter-media",
@@ -30,10 +27,6 @@ serde_json = "1"
 mimalloc = "0.1"
 sha2 = { version = "0.11", default-features = false }
 thiserror = "2"
-ttsync-contract = "2"
-ttsync-core = { version = "2", default-features = false }
-ttsync-http = "2"
-ttsync-client = "2"
 uuid = { version = "1.4", default-features = false, features = ["serde", "std", "v4"] }
 # Keep bundled libzstd target SIMD/assembly auto-detection; `no_asm` and `thin` disable fast paths.
 zstd = { version = "0.13.3", default-features = false }

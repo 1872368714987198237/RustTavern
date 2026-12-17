@@ -10,7 +10,7 @@ use tt_application::services::group_service::GroupService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::SettingsService;
 use tt_domain::errors::DomainError;
-use tt_ports::sync::DataChangeReconciler;
+use tt_ports::data_change::DataChangeReconciler;
 
 pub(in crate::app::composition) fn data_change_reconciler(
     character_service: Arc<CharacterService>,

@@ -124,10 +124,6 @@ pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Ro
             axum::routing::get(serve_host_resource_any),
         )
         .route("/user/files/{*path}", axum::routing::get(serve_host_resource_any))
-        .route(
-            "/scripts/extensions/third-party/{*path}",
-            axum::routing::get(serve_host_resource_any),
-        )
         .route("/css/user.css", axum::routing::get(serve_host_resource_any))
         .with_state(state.host_resources.clone());
 
@@ -821,7 +817,7 @@ async fn serve_tt_file(
     Query(query): Query<TtFileQuery>,
     request: axum::extract::Request,
 ) -> Response {
-    let canonical = match crate::server::fs_resources::validate_server_path(
+    let canonical = match crate::server::paths::validate_server_path(
         &query.path,
         &state.data_root,
     )

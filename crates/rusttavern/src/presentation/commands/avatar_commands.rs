@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use crate::app::AppState;
+use crate::server::paths::validate_server_path;
 use crate::presentation::commands::helpers::{
     log_command, log_user_visible_error, map_command_error,
 };
 use crate::presentation::errors::CommandError;
-use crate::server::fs_resources::validate_server_path;
 use tt_domain::models::avatar::{AvatarUploadResult, CropInfo};
 
 pub async fn get_avatars(state: Arc<AppState>) -> Result<Vec<String>, CommandError> {

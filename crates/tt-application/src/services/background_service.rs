@@ -1,25 +1,23 @@
 use std::path::Path;
 use std::sync::Arc;
 use tt_domain::errors::DomainError;
+use tt_domain::models::background::BackgroundListEntry;
 use tt_ports::repositories::background_repository::BackgroundRepository;
-use tt_ports::repositories::image_metadata_repository::ImageMetadataRepository;
 
 /// Service for managing background images
 pub struct BackgroundService {
     repository: Arc<dyn BackgroundRepository>,
-    image_metadata_repository: Arc<dyn ImageMetadataRepository>,
 }
 
 impl BackgroundService {
     /// Create a new BackgroundService instance
-    pub fn new(
-        repository: Arc<dyn BackgroundRepository>,
-        image_metadata_repository: Arc<dyn ImageMetadataRepository>,
-    ) -> Self {
-        Self {
-            repository,
-            image_metadata_repository,
-        }
+    pub fn new(repository: Arc<dyn BackgroundRepository>) -> Self {
+        Self { repository }
+    }
+
+    /// List the available background images.
+    pub async fn get_all_backgrounds(&self) -> Result<Vec<BackgroundListEntry>, DomainError> {
+        self.repository.get_background_list_entries().await
     }
 
     /// Delete a background image by filename
@@ -33,10 +31,7 @@ impl BackgroundService {
             ));
         }
 
-        self.repository.delete_background(filename).await?;
-        self.image_metadata_repository
-            .remove_background_metadata(filename)
-            .await
+        self.repository.delete_background(filename).await
     }
 
     /// Rename a background image
@@ -66,9 +61,6 @@ impl BackgroundService {
 
         self.repository
             .rename_background(old_filename, new_filename)
-            .await?;
-        self.image_metadata_repository
-            .rename_background_metadata(old_filename, new_filename)
             .await
     }
 

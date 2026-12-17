@@ -12,9 +12,6 @@ use crate::dto::character_dto::{
     UpdateAvatarDto, UpdateCharacterCardDataDto, UpdateCharacterDto, merge_character_extensions,
 };
 use crate::errors::ApplicationError;
-use crate::services::agent_workspace_lifecycle_service::{
-    AgentChatWorkspaceTarget, AgentWorkspaceLifecycleService,
-};
 use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
 use crate::services::hashing::hex_lower;
 use serde_json::Value;
@@ -39,7 +36,6 @@ pub struct CharacterService {
     repository: Arc<dyn CharacterRepository>,
     chat_repository: Arc<dyn ChatRepository>,
     world_info_repository: Arc<dyn WorldInfoRepository>,
-    agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
     chat_history_coordinator: Arc<ChatHistoryCoordinator>,
 }
 
@@ -61,14 +57,12 @@ impl CharacterService {
         repository: Arc<dyn CharacterRepository>,
         chat_repository: Arc<dyn ChatRepository>,
         world_info_repository: Arc<dyn WorldInfoRepository>,
-        agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
         chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     ) -> Self {
         Self {
             repository,
             chat_repository,
             world_info_repository,
-            agent_workspace_lifecycle_service,
             chat_history_coordinator,
         }
     }
@@ -466,15 +460,6 @@ impl CharacterService {
     /// Delete a character
     pub async fn delete_character(&self, dto: DeleteCharacterDto) -> Result<(), ApplicationError> {
         tracing::debug!("Deleting character: {}", dto.name);
-        let workspace_targets = if dto.delete_chats {
-            self.agent_workspace_targets_for_character_chats(&dto.name)
-                .await?
-        } else {
-            Vec::new()
-        };
-        self.agent_workspace_lifecycle_service
-            .ensure_chat_workspaces_inactive(&workspace_targets)
-            .await?;
 
         let execution_guard = self
             .chat_history_coordinator
@@ -488,34 +473,7 @@ impl CharacterService {
             .invalidate_character(&dto.name)
             .await;
         drop(execution_guard);
-        self.agent_workspace_lifecycle_service
-            .delete_chat_workspaces(&workspace_targets)
-            .await?;
         Ok(())
-    }
-
-    async fn agent_workspace_targets_for_character_chats(
-        &self,
-        character_name: &str,
-    ) -> Result<Vec<AgentChatWorkspaceTarget>, ApplicationError> {
-        let summaries = self
-            .chat_repository
-            .list_chat_summaries(Some(character_name), true)
-            .await?;
-        let mut targets = Vec::new();
-        for summary in summaries {
-            let Some(metadata) = summary.chat_metadata.as_ref() else {
-                continue;
-            };
-            if let Some(target) = AgentWorkspaceLifecycleService::character_target_from_metadata(
-                character_name,
-                &summary.file_name,
-                metadata,
-            )? {
-                targets.push(target);
-            }
-        }
-        Ok(targets)
     }
 
     /// Rename a character

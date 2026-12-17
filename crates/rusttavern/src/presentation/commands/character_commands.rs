@@ -13,7 +13,6 @@ use tt_application::dto::character_dto::{
     ResolveCharacterLorebookConflictDto, ResolveCharacterLorebookConflictResultDto,
     UpdateAvatarDto, UpdateCharacterCardDataDto, UpdateCharacterDto,
 };
-use tt_domain::models::skill::{SkillScope, SkillScopeRetargetRequest};
 
 const SKILL_SOURCE_KIND_CHARACTER: &str = "character";
 
@@ -210,34 +209,12 @@ pub async fn rename_character(
         dto.old_name, dto.new_name
     ));
 
-    let old_character_id = dto.old_name.clone();
-    let renamed = state
+    state
         .services
         .character_service
         .rename_character(dto)
         .await
-        .map_err(map_command_error("Failed to rename character"))?;
-
-    let new_character_id = character_id_from_avatar(&renamed.avatar)?;
-    if old_character_id != new_character_id {
-        state
-            .services
-            .skill_service
-            .retarget_scope(SkillScopeRetargetRequest {
-                from_scope: SkillScope::Character {
-                    character_id: old_character_id,
-                },
-                to_scope: SkillScope::Character {
-                    character_id: new_character_id,
-                },
-            })
-            .await
-            .map_err(map_command_error(
-                "Failed to retarget Agent Skills linked to character",
-            ))?;
-    }
-
-    Ok(renamed)
+        .map_err(map_command_error("Failed to rename character"))
 }
 
 pub async fn duplicate_character(
@@ -362,24 +339,4 @@ pub async fn clear_character_cache(
 
 fn character_skill_source_id(name: &str) -> String {
     format!("character:{}", name.trim())
-}
-
-fn character_id_from_avatar(avatar: &str) -> Result<String, CommandError> {
-    let file_name = avatar
-        .trim()
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default()
-        .trim();
-    let id = file_name
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(file_name)
-        .trim();
-    if id.is_empty() {
-        return Err(CommandError::BadRequest(
-            "Character avatar did not resolve to a character id".to_string(),
-        ));
-    }
-    Ok(id.to_string())
 }

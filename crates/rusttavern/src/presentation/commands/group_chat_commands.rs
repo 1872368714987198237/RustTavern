@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use crate::app::AppState;
+use crate::server::paths::validate_server_path;
 use crate::presentation::commands::helpers::{log_command, log_command_lazy, map_command_error};
 use crate::presentation::errors::CommandError;
-use crate::server::fs_resources::validate_server_path;
 use tt_application::dto::chat_dto::{
     ChatSearchResultDto, DeleteGroupChatDto, ImportGroupChatDto, PinnedGroupChatDto,
     RenameGroupChatDto, RestoreGroupChatBackupDto,

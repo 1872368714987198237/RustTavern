@@ -1,9 +1,7 @@
 mod range;
 
-mod css_compat;
 mod response;
 mod route_classifier;
-mod third_party;
 mod thumbnail;
 mod user_css;
 mod user_data;
@@ -156,11 +154,6 @@ impl HostResourceService {
                 request,
                 delivery,
             )),
-            HostResourceRoute::ThirdPartyAsset => Some(third_party::serve_third_party_asset(
-                self.store.as_ref(),
-                request,
-                delivery,
-            )),
             HostResourceRoute::Thumbnail => Some(thumbnail::serve_thumbnail(
                 self.store.as_ref(),
                 self.avatar_persona_original_images_enabled
@@ -239,9 +232,6 @@ mod tests {
         ) -> Result<OpenedHostResource, HostResourceStoreError> {
             let (bytes, content_type) = match request {
                 HostResourceSourceRequest::UserCss => (b"css".as_slice(), "text/css"),
-                HostResourceSourceRequest::ThirdParty { .. } => {
-                    (b"third".as_slice(), "application/javascript")
-                }
                 HostResourceSourceRequest::UserData { .. } => (b"data".as_slice(), "image/png"),
                 HostResourceSourceRequest::Thumbnail(request) => {
                     self.thumbnail_requests
@@ -264,17 +254,13 @@ mod tests {
         let service = HostResourceService::new(false, Arc::new(Store::default()));
         let delivery = HostResourceDeliveryCapabilities::new(true, false);
         let user_css = test_support::request(Method::GET, "/css/user.css");
-        let third_party =
-            test_support::request(Method::GET, "/scripts/extensions/third-party/mobile/app.js");
         let user_data = test_support::request(Method::GET, "/backgrounds/a.png");
         let frontend = test_support::request(Method::GET, "/index.html");
 
         let user_css_response = service.try_serve(&user_css, delivery).expect("served");
-        let third_party_response = service.try_serve(&third_party, delivery).expect("served");
         let user_data_response = service.try_serve(&user_data, delivery).expect("served");
 
         assert_eq!(user_css_response.body(), b"css");
-        assert_eq!(third_party_response.body(), b"third");
         assert_eq!(user_data_response.body(), b"data");
         assert!(
             user_css_response.headers()[&RUSTTAVERN_TRACE_ID]
@@ -284,7 +270,7 @@ mod tests {
         );
         assert_ne!(
             user_css_response.headers()[&RUSTTAVERN_TRACE_ID],
-            third_party_response.headers()[&RUSTTAVERN_TRACE_ID]
+            user_data_response.headers()[&RUSTTAVERN_TRACE_ID]
         );
         assert!(service.try_serve(&frontend, delivery).is_none());
 

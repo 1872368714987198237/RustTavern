@@ -3,9 +3,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-const DATA_ARCHIVE_ROOT_DIR: &str = ".data-archive";
-const DATA_ARCHIVE_IMPORTS_DIR: &str = "imports";
-const DATA_ARCHIVE_EXPORTS_DIR: &str = "exports";
 const RUNTIME_CONFIG_FILE: &str = "rusttavern-runtime.json";
 const EFFECTIVELY_EMPTY_DIRECTORY_ENTRIES: &[&str] = &[
     ".ds_store",
@@ -22,24 +19,17 @@ pub struct RuntimePaths {
     pub app_root: PathBuf,
     pub data_root: PathBuf,
     pub log_root: PathBuf,
-    pub archive_imports_root: PathBuf,
-    pub archive_exports_root: PathBuf,
 }
 
 impl RuntimePaths {
     fn new(app_root: PathBuf) -> Self {
         let data_root = app_root.join("data");
         let log_root = app_root.join("logs");
-        let archive_root = app_root.join(DATA_ARCHIVE_ROOT_DIR);
-        let archive_imports_root = archive_root.join(DATA_ARCHIVE_IMPORTS_DIR);
-        let archive_exports_root = archive_root.join(DATA_ARCHIVE_EXPORTS_DIR);
 
         Self {
             app_root,
             data_root,
             log_root,
-            archive_imports_root,
-            archive_exports_root,
         }
     }
 

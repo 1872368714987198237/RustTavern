@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use tokio::fs;
+use tokio::io::{AsyncReadExt, AsyncRead};
 
 use tt_domain::errors::DomainError;
+use tt_domain::models::background::BackgroundListEntry;
 use tt_domain::models::filename::sanitize_filename;
 use tt_ports::repositories::background_repository::BackgroundRepository;
 
@@ -55,7 +57,112 @@ impl FileBackgroundRepository {
 }
 
 #[async_trait]
+impl FileBackgroundRepository {
+    /// Every image file directly inside the backgrounds directory.
+    ///
+    /// The frontend asks for this on every settings panel open, so the work is
+    /// one directory read plus a bounded header read per file for the
+    /// animation check; nothing is hashed or cached.
+    pub async fn list_entries(&self) -> Result<Vec<BackgroundListEntry>, DomainError> {
+        let mut entries = Vec::new();
+        let read = |error: std::io::Error| {
+            DomainError::InternalError(format!(
+                "Failed to read backgrounds directory {}: {error}",
+                self.backgrounds_dir.display()
+            ))
+        };
+        let mut directory = match fs::read_dir(&self.backgrounds_dir).await {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+            Err(error) => return Err(read(error)),
+        };
+        while let Some(entry) = directory.next_entry().await.map_err(read)? {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !is_background_image(filename) {
+                continue;
+            }
+            let is_animated = read_header(&path, ANIMATION_HEADER_BYTES)
+                .await?
+                .map_or(false, |header| header_describes_animation(&header));
+            entries.push(BackgroundListEntry {
+                filename: filename.to_string(),
+                is_animated,
+            });
+        }
+        entries.sort_by(|left, right| left.filename.cmp(&right.filename));
+        Ok(entries)
+    }
+}
+
+/// The bytes that decide whether an image animates all sit near the start of
+/// the file (PNG `acTL`, WebP `VP8X` flags, GIF `NETSCAPE2.0`).
+const ANIMATION_HEADER_BYTES: u64 = 1024 * 1024;
+
+fn is_background_image(filename: &str) -> bool {
+    let extension = filename.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "bmp")
+    )
+}
+
+fn header_describes_animation(bytes: &[u8]) -> bool {
+    let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G']);
+    let is_gif = bytes.starts_with(b"GIF8");
+    let is_webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    if is_png {
+        // acTL (animation control) must precede the first IDAT.
+        return match bytes.windows(4).position(|window| window == b"acTL") {
+            Some(position) => bytes.windows(4).position(|window| window == b"IDAT").map_or(true, |idat| position < idat),
+            None => false,
+        };
+    }
+    if is_gif {
+        // Animated GIFs carry the Netscape looping extension.
+        return bytes.windows(11).any(|window| window == b"NETSCAPE2.0");
+    }
+    if is_webp {
+        // VP8X flags: bit 1 is the animation flag.
+        return bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_some_and(|flags| flags & 0x02 != 0);
+    }
+    false
+}
+
+async fn read_header(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, DomainError> {
+    let file = match fs::File::open(path).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(DomainError::InternalError(format!(
+                "Failed to read background {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    let mut header = Vec::new();
+    file.take(limit).read_to_end(&mut header).await.map_err(|error| {
+        DomainError::InternalError(format!(
+            "Failed to read background {}: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(header))
+}
+
+#[async_trait]
 impl BackgroundRepository for FileBackgroundRepository {
+    async fn get_background_list_entries(
+        &self,
+    ) -> Result<Vec<BackgroundListEntry>, DomainError> {
+        self.list_entries().await
+    }
+
     async fn delete_background(&self, filename: &str) -> Result<(), DomainError> {
         tracing::debug!(
             "FileBackgroundRepository: Deleting background: {}",

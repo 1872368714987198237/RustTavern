@@ -9,7 +9,6 @@ use std::sync::Arc;
 use crate::app::backend_errors::BackendErrorHub;
 use crate::app::dev_observability::DevObservabilityHub;
 use crate::app::BackendReadiness;
-use crate::server::fs_resources::FsResourceRegistry;
 use crate::server::stream::StreamRegistry;
 use tt_application::services::bundled_template_service::BundledTemplateService;
 use tt_application::services::host_resource_service::HostResourceService;
@@ -27,12 +26,6 @@ pub struct HostHandles {
     pub templates: Arc<BundledTemplateService>,
     pub streams: Arc<StreamRegistry>,
     /// Canonical data root; used to validate server-side file access
-    /// (`plugin:fs|*`, `GET /__tt/file`).
+    /// (`GET /__tt/file`, uploads staged on disk).
     pub data_root: PathBuf,
-    /// Data-archive import staging root (`<app_root>/.data-archive/imports`).
-    /// The archive-import command additionally accepts archives staged here
-    /// (see `prepare_data_archive_import_target_path`).
-    pub archive_imports_root: PathBuf,
-    /// rid-based file resources for the `plugin:fs|open/read` compat.
-    pub fs_resources: Arc<FsResourceRegistry>,
 }

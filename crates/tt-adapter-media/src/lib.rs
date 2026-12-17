@@ -5,7 +5,5 @@ mod thumbnails;
 mod user_media_store;
 
 pub use host_resources::FilesystemHostResourceStore;
-pub use repositories::{
-    FileAvatarRepository, FileBackgroundRepository, FileImageMetadataRepository,
-};
+pub use {repositories::FileAvatarRepository, repositories::FileBackgroundRepository};
 pub use user_media_store::FilesystemUserMediaStore;

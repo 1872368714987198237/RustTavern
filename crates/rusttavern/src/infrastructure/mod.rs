@@ -2,7 +2,6 @@
 pub mod apis;
 pub mod assets;
 pub mod bundled_resources;
-pub mod ios_policy_cache;
 pub mod logging;
 pub mod paths;
 pub mod persistence;

@@ -9,7 +9,6 @@ use crate::dto::chat_dto::{
 };
 use crate::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
 use crate::errors::ApplicationError;
-use crate::services::agent_workspace_lifecycle_service::AgentWorkspaceLifecycleService;
 use crate::services::chat_file_validation::validate_chat_file_name;
 use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_domain::errors::DomainError;
@@ -22,19 +21,16 @@ use tt_ports::repositories::group_chat_repository::GroupChatRepository;
 /// Service for managing group chats (JSONL payloads).
 pub struct GroupChatService {
     group_chat_repository: Arc<dyn GroupChatRepository>,
-    agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
     chat_history_coordinator: Arc<ChatHistoryCoordinator>,
 }
 
 impl GroupChatService {
     pub fn new(
         group_chat_repository: Arc<dyn GroupChatRepository>,
-        agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
         chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     ) -> Self {
         Self {
             group_chat_repository,
-            agent_workspace_lifecycle_service,
             chat_history_coordinator,
         }
     }
@@ -302,20 +298,12 @@ impl GroupChatService {
     pub async fn delete_group_chat(&self, dto: DeleteGroupChatDto) -> Result<(), ApplicationError> {
         validate_chat_file_name(&dto.id, "Group chat id")?;
 
-        let target = AgentWorkspaceLifecycleService::group_target(&dto.id)?;
-        self.agent_workspace_lifecycle_service
-            .ensure_chat_workspace_inactive(&target)
-            .await?;
-
         self.group_chat_repository
             .delete_group_chat_payload(&dto.id)
             .await?;
         self.chat_history_coordinator
             .invalidate(&group_locator(&dto.id))
             .await;
-        self.agent_workspace_lifecycle_service
-            .delete_chat_workspace(&target)
-            .await?;
         Ok(())
     }
 

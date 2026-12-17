@@ -1,12 +1,19 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tt_domain::models::settings::{
-    AgentRunRetentionSettings, AgentSettings, ChatBackupSettings, ClaudeModelSettings,
-    DevLoggingSettings, DynamicThemeSettings, ModelSettings, PromptCacheTtl, RequestProxySettings,
-    SettingsSnapshot, StartupUpdatePopupSettings, RustTavernSettings, RustTavernUpdateSettings,
-    UserSettings,
+use {
+    tt_domain::models::settings::ChatBackupSettings,
+    tt_domain::models::settings::ClaudeModelSettings,
+    tt_domain::models::settings::DevLoggingSettings,
+    tt_domain::models::settings::DynamicThemeSettings,
+    tt_domain::models::settings::ModelSettings,
+    tt_domain::models::settings::PromptCacheTtl,
+    tt_domain::models::settings::RequestProxySettings,
+    tt_domain::models::settings::SettingsSnapshot,
+    tt_domain::models::settings::StartupUpdatePopupSettings,
+    tt_domain::models::settings::RustTavernSettings,
+    tt_domain::models::settings::RustTavernUpdateSettings,
+    tt_domain::models::settings::UserSettings,
 };
-use tt_domain::models::update::UpdateChannel;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RustTavernSettingsDto {
@@ -24,13 +31,10 @@ pub struct RustTavernSettingsDto {
     pub dev: DevLoggingSettingsDto,
     pub dynamic_theme: DynamicThemeSettingsDto,
     pub models: ModelSettingsDto,
-    pub agent: AgentSettingsDto,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RustTavernUpdateSettingsDto {
-    #[serde(default)]
-    pub channel: Option<UpdateChannel>,
     pub startup_popup: StartupUpdatePopupSettingsDto,
 }
 
@@ -55,7 +59,6 @@ pub struct UpdateRustTavernSettingsDto {
     pub dev: Option<UpdateDevLoggingSettingsDto>,
     pub dynamic_theme: Option<UpdateDynamicThemeSettingsDto>,
     pub models: Option<UpdateModelSettingsDto>,
-    pub agent: Option<UpdateAgentSettingsDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,30 +77,6 @@ pub struct UpdateChatBackupSettingsDto {
     pub max_files_per_prefix: Option<i64>,
     pub max_total_files: Option<i64>,
     pub max_total_bytes: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentSettingsDto {
-    pub retention: AgentRunRetentionSettingsDto,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateAgentSettingsDto {
-    pub retention: Option<UpdateAgentRunRetentionSettingsDto>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentRunRetentionSettingsDto {
-    pub auto_prune_enabled: bool,
-    pub keep_recent_terminal_runs: u32,
-    pub keep_full_recent_runs: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateAgentRunRetentionSettingsDto {
-    pub auto_prune_enabled: Option<bool>,
-    pub keep_recent_terminal_runs: Option<u32>,
-    pub keep_full_recent_runs: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,7 +247,6 @@ impl From<RustTavernSettings> for RustTavernSettingsDto {
             dev: DevLoggingSettingsDto::from(settings.dev),
             dynamic_theme: DynamicThemeSettingsDto::from(settings.dynamic_theme),
             models: ModelSettingsDto::from(settings.models),
-            agent: AgentSettingsDto::from(settings.agent),
         }
     }
 }
@@ -281,24 +259,6 @@ impl From<ChatBackupSettings> for ChatBackupSettingsDto {
             max_files_per_prefix: settings.max_files_per_prefix,
             max_total_files: settings.max_total_files,
             max_total_bytes: settings.max_total_bytes,
-        }
-    }
-}
-
-impl From<AgentSettings> for AgentSettingsDto {
-    fn from(settings: AgentSettings) -> Self {
-        Self {
-            retention: AgentRunRetentionSettingsDto::from(settings.retention),
-        }
-    }
-}
-
-impl From<AgentRunRetentionSettings> for AgentRunRetentionSettingsDto {
-    fn from(settings: AgentRunRetentionSettings) -> Self {
-        Self {
-            auto_prune_enabled: settings.auto_prune_enabled,
-            keep_recent_terminal_runs: settings.keep_recent_terminal_runs,
-            keep_full_recent_runs: settings.keep_full_recent_runs,
         }
     }
 }
@@ -364,7 +324,6 @@ impl From<ModelSettings> for ModelSettingsDto {
 impl From<RustTavernUpdateSettings> for RustTavernUpdateSettingsDto {
     fn from(settings: RustTavernUpdateSettings) -> Self {
         Self {
-            channel: settings.channel,
             startup_popup: StartupUpdatePopupSettingsDto::from(settings.startup_popup),
         }
     }

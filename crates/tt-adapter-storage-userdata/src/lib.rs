@@ -4,7 +4,4 @@ mod hashing;
 mod repositories;
 mod zipkit;
 
-pub use repositories::{
-    FileAgentProfileRepository, FileAgentRepository, FileCharacterRepository, FileSkillRepository,
-    FileWorldInfoRepository,
-};
+pub use {repositories::FileCharacterRepository, repositories::FileWorldInfoRepository};

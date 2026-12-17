@@ -1,23 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::models::update::UpdateChannel;
 
-fn default_ios_policy_seed() -> Option<Value> {
-    if !cfg!(target_os = "ios") {
-        return None;
-    }
-
-    let profile = env!("RUSTTAVERN_IOS_POLICY_PROFILE").trim();
-    if profile.is_empty() {
-        return None;
-    }
-
-    Some(json!({
-        "version": crate::ios_policy::IOS_POLICY_VERSION,
-        "profile": profile,
-    }))
-}
 
 fn default_perf_profile() -> String {
     "auto".to_string()
@@ -48,20 +32,9 @@ fn default_model_settings() -> ModelSettings {
 }
 
 pub const MIN_LLM_API_KEEP: u32 = 1;
-pub const DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS: u32 = 100;
-pub const DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS: u32 = 20;
-pub const MAX_AGENT_RETENTION_KEEP_RUNS: u32 = 10_000;
 pub const DEFAULT_CHAT_BACKUP_MAX_FILES_PER_PREFIX: i64 = 20;
 pub const DEFAULT_CHAT_BACKUP_MAX_TOTAL_FILES: i64 = 500;
 pub const DEFAULT_CHAT_BACKUP_MAX_TOTAL_BYTES: i64 = 1024 * 1024 * 1024;
-
-fn default_agent_retention_keep_recent_terminal_runs() -> u32 {
-    DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS
-}
-
-fn default_agent_retention_keep_full_recent_runs() -> u32 {
-    DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS
-}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum PromptCacheTtl {
@@ -174,80 +147,6 @@ impl DevLoggingSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct AgentSettings {
-    #[serde(default)]
-    pub retention: AgentRunRetentionSettings,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentRunRetentionSettings {
-    #[serde(default)]
-    pub auto_prune_enabled: bool,
-    #[serde(default = "default_agent_retention_keep_recent_terminal_runs")]
-    pub keep_recent_terminal_runs: u32,
-    #[serde(default = "default_agent_retention_keep_full_recent_runs")]
-    pub keep_full_recent_runs: u32,
-}
-
-impl Default for AgentRunRetentionSettings {
-    fn default() -> Self {
-        Self {
-            auto_prune_enabled: false,
-            keep_recent_terminal_runs: DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS,
-            keep_full_recent_runs: DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentRunRetentionSettingsValidationError {
-    KeepRecentTerminalRunsOutOfRange,
-    KeepFullRecentRunsOutOfRange,
-}
-
-impl AgentRunRetentionSettingsValidationError {
-    pub fn message(self) -> String {
-        match self {
-            Self::KeepRecentTerminalRunsOutOfRange => format!(
-                "agent.retention_keep_recent_terminal_runs_invalid: keep_recent_terminal_runs must be between 0 and {MAX_AGENT_RETENTION_KEEP_RUNS}"
-            ),
-            Self::KeepFullRecentRunsOutOfRange => {
-                "agent.retention_keep_full_recent_runs_invalid: keep_full_recent_runs must be between 0 and keep_recent_terminal_runs"
-                    .to_string()
-            }
-        }
-    }
-}
-
-impl AgentRunRetentionSettings {
-    pub fn validate(&self) -> Result<(), AgentRunRetentionSettingsValidationError> {
-        if !Self::is_valid_keep_runs(self.keep_recent_terminal_runs) {
-            return Err(AgentRunRetentionSettingsValidationError::KeepRecentTerminalRunsOutOfRange);
-        }
-
-        if !Self::is_valid_full_retention(
-            self.keep_full_recent_runs,
-            self.keep_recent_terminal_runs,
-        ) {
-            return Err(AgentRunRetentionSettingsValidationError::KeepFullRecentRunsOutOfRange);
-        }
-
-        Ok(())
-    }
-
-    pub fn is_valid_keep_runs(value: u32) -> bool {
-        value <= MAX_AGENT_RETENTION_KEEP_RUNS
-    }
-
-    pub fn is_valid_full_retention(
-        keep_full_recent_runs: u32,
-        keep_recent_terminal_runs: u32,
-    ) -> bool {
-        keep_full_recent_runs <= keep_recent_terminal_runs
-    }
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChatBackupSettings {
     #[serde(default = "default_chat_backup_automatic_enabled")]
@@ -355,16 +254,6 @@ pub struct RustTavernSettings {
     pub dynamic_theme: DynamicThemeSettings,
     #[serde(default = "default_model_settings")]
     pub models: ModelSettings,
-    #[serde(default)]
-    pub agent: AgentSettings,
-    /// iOS-only distribution policy (profile + capability overrides).
-    ///
-    /// NOTE: This field is intentionally stored as raw JSON to ensure:
-    /// - desktop builds can load settings exported from iOS even if the policy schema changes
-    /// - iOS builds can validate the schema strictly at runtime (fail-fast) without forcing
-    ///   non-iOS platforms to parse/apply it.
-    #[serde(default)]
-    pub ios_policy: Option<Value>,
 }
 
 impl Default for RustTavernSettings {
@@ -385,8 +274,6 @@ impl Default for RustTavernSettings {
             dev: DevLoggingSettings::default(),
             dynamic_theme: DynamicThemeSettings::default(),
             models: default_model_settings(),
-            agent: AgentSettings::default(),
-            ios_policy: default_ios_policy_seed(),
         }
     }
 }
@@ -420,8 +307,6 @@ impl RustTavernSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RustTavernUpdateSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel: Option<UpdateChannel>,
     pub startup_popup: StartupUpdatePopupSettings,
 }
 
@@ -453,12 +338,12 @@ impl Default for UserSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AgentRunRetentionSettings, DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS,
-        DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS,
-        DEFAULT_CHAT_BACKUP_MAX_FILES_PER_PREFIX, DEFAULT_CHAT_BACKUP_MAX_TOTAL_BYTES,
-        DEFAULT_CHAT_BACKUP_MAX_TOTAL_FILES, DevLoggingSettings, MAX_AGENT_RETENTION_KEEP_RUNS,
-        RustTavernSettings,
+    use {
+        super::DEFAULT_CHAT_BACKUP_MAX_FILES_PER_PREFIX,
+        super::DEFAULT_CHAT_BACKUP_MAX_TOTAL_BYTES,
+        super::DEFAULT_CHAT_BACKUP_MAX_TOTAL_FILES,
+        super::DevLoggingSettings,
+        super::RustTavernSettings,
     };
 
     #[test]
@@ -527,39 +412,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_retention_defaults_to_recent_terminal_history_policy() {
-        let settings = RustTavernSettings::default();
-
-        assert!(!settings.agent.retention.auto_prune_enabled);
-        assert_eq!(
-            settings.agent.retention.keep_recent_terminal_runs,
-            DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS
-        );
-        assert_eq!(
-            settings.agent.retention.keep_full_recent_runs,
-            DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS
-        );
-    }
-
-    #[test]
-    fn agent_settings_defaults_when_loading_older_settings() {
-        let settings = RustTavernSettings::from_json_str_with_compat(
-            r#"{"updates":{"startup_popup":{"dismissed_release_token":null}}}"#,
-        )
-        .expect("parse settings");
-
-        assert!(!settings.agent.retention.auto_prune_enabled);
-        assert_eq!(
-            settings.agent.retention.keep_recent_terminal_runs,
-            DEFAULT_AGENT_RETENTION_KEEP_RECENT_TERMINAL_RUNS
-        );
-        assert_eq!(
-            settings.agent.retention.keep_full_recent_runs,
-            DEFAULT_AGENT_RETENTION_KEEP_FULL_RECENT_RUNS
-        );
-    }
-
-    #[test]
     fn chat_backup_settings_default_when_loading_older_settings() {
         let settings = RustTavernSettings::from_json_str_with_compat(
             r#"{"updates":{"startup_popup":{"dismissed_release_token":null}}}"#,
@@ -622,18 +474,4 @@ mod tests {
         assert!(error.message().contains("max_total_files"));
     }
 
-    #[test]
-    fn agent_retention_validation_caps_run_counts_and_requires_full_subset() {
-        assert!(AgentRunRetentionSettings::is_valid_keep_runs(0));
-        assert!(AgentRunRetentionSettings::is_valid_keep_runs(
-            MAX_AGENT_RETENTION_KEEP_RUNS
-        ));
-        assert!(!AgentRunRetentionSettings::is_valid_keep_runs(
-            MAX_AGENT_RETENTION_KEEP_RUNS + 1
-        ));
-
-        assert!(AgentRunRetentionSettings::is_valid_full_retention(20, 100));
-        assert!(AgentRunRetentionSettings::is_valid_full_retention(0, 0));
-        assert!(!AgentRunRetentionSettings::is_valid_full_retention(21, 20));
-    }
 }

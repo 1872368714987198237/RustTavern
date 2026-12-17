@@ -9,17 +9,25 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 use super::settings_repair::repair_sillytavern_prompt_manager_settings;
-use crate::dto::settings_dto::{
-    SettingsSnapshotDto, SillyTavernSettingsResponseDto, RustTavernSettingsDto,
-    UpdateAgentSettingsDto, UpdateChatBackupSettingsDto, UpdateRustTavernSettingsDto,
-    UserSettingsDto, UserSettingsPatchDto, UserSettingsPatchOpDto, UserSettingsRevisionDto,
-    UserSettingsSaveResultDto,
+use {
+    crate::dto::settings_dto::SettingsSnapshotDto,
+    crate::dto::settings_dto::SillyTavernSettingsResponseDto,
+    crate::dto::settings_dto::RustTavernSettingsDto,
+    crate::dto::settings_dto::UpdateChatBackupSettingsDto,
+    crate::dto::settings_dto::UpdateRustTavernSettingsDto,
+    crate::dto::settings_dto::UserSettingsDto,
+    crate::dto::settings_dto::UserSettingsPatchDto,
+    crate::dto::settings_dto::UserSettingsPatchOpDto,
+    crate::dto::settings_dto::UserSettingsRevisionDto,
+    crate::dto::settings_dto::UserSettingsSaveResultDto,
 };
 use crate::errors::ApplicationError;
 use crate::services::hashing::hex_lower;
-use tt_domain::models::settings::{
-    AgentRunRetentionSettings, AgentSettings, ChatBackupSettings, DevLoggingSettings,
-    RequestProxySettings, UserSettings,
+use {
+    tt_domain::models::settings::ChatBackupSettings,
+    tt_domain::models::settings::DevLoggingSettings,
+    tt_domain::models::settings::RequestProxySettings,
+    tt_domain::models::settings::UserSettings,
 };
 use tt_ports::repositories::settings_repository::{
     SettingsAggregateSignature, SettingsRepository, UserSettingsRevision,
@@ -213,11 +221,7 @@ impl SettingsService {
 
         let mut settings = self.settings_repository.load_tauritavern_settings().await?;
 
-        if let Some(updates) = dto.updates {
-            if let Some(channel) = updates.channel {
-                settings.updates.channel = Some(channel);
-            }
-            settings.updates.startup_popup.dismissed_release_token =
+        if let Some(updates) = dto.updates {            settings.updates.startup_popup.dismissed_release_token =
                 updates.startup_popup.dismissed_release_token;
         }
 
@@ -348,10 +352,6 @@ impl SettingsService {
             settings.models.claude.prompt_cache_ttl = prompt_cache_ttl;
         }
 
-        if let Some(agent) = dto.agent {
-            Self::apply_agent_settings_update(&mut settings.agent, agent)?;
-        }
-
         self.settings_repository
             .save_tauritavern_settings(&settings)
             .await?;
@@ -380,32 +380,6 @@ impl SettingsService {
         }
 
         Ok(RustTavernSettingsDto::from(settings))
-    }
-
-    fn apply_agent_settings_update(
-        settings: &mut AgentSettings,
-        dto: UpdateAgentSettingsDto,
-    ) -> Result<(), ApplicationError> {
-        if let Some(retention) = dto.retention {
-            let mut next = settings.retention.clone();
-
-            if let Some(auto_prune_enabled) = retention.auto_prune_enabled {
-                next.auto_prune_enabled = auto_prune_enabled;
-            }
-
-            if let Some(keep_recent_terminal_runs) = retention.keep_recent_terminal_runs {
-                next.keep_recent_terminal_runs = keep_recent_terminal_runs;
-            }
-
-            if let Some(keep_full_recent_runs) = retention.keep_full_recent_runs {
-                next.keep_full_recent_runs = keep_full_recent_runs;
-            }
-
-            validate_agent_retention_settings(&next)?;
-            settings.retention = next;
-        }
-
-        Ok(())
     }
 
     fn apply_chat_backup_settings_update(
@@ -997,18 +971,10 @@ impl SettingsService {
     }
 }
 
-fn validate_agent_retention_settings(
-    settings: &AgentRunRetentionSettings,
-) -> Result<(), ApplicationError> {
-    settings
-        .validate()
-        .map_err(|error| ApplicationError::ValidationError(error.message()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dto::settings_dto::{RequestProxySettingsDto, UpdateAgentRunRetentionSettingsDto};
+    use crate::dto::settings_dto::RequestProxySettingsDto;
     use async_trait::async_trait;
     use serde_json::{Value, json};
     use std::sync::Mutex as StdMutex;
@@ -1016,89 +982,6 @@ mod tests {
     use tokio::sync::Mutex;
     use tt_domain::errors::DomainError;
     use tt_domain::models::settings::{SettingsSnapshot, RustTavernSettings, UserSettings};
-
-    #[test]
-    fn agent_retention_update_applies_partial_settings() {
-        let mut settings = AgentSettings::default();
-
-        SettingsService::apply_agent_settings_update(
-            &mut settings,
-            UpdateAgentSettingsDto {
-                retention: Some(UpdateAgentRunRetentionSettingsDto {
-                    auto_prune_enabled: None,
-                    keep_recent_terminal_runs: Some(50),
-                    keep_full_recent_runs: Some(10),
-                }),
-            },
-        )
-        .expect("apply agent settings");
-
-        assert_eq!(settings.retention.keep_recent_terminal_runs, 50);
-        assert_eq!(settings.retention.keep_full_recent_runs, 10);
-        assert!(!settings.retention.auto_prune_enabled);
-    }
-
-    #[test]
-    fn agent_retention_update_applies_auto_prune_flag() {
-        let mut settings = AgentSettings::default();
-
-        SettingsService::apply_agent_settings_update(
-            &mut settings,
-            UpdateAgentSettingsDto {
-                retention: Some(UpdateAgentRunRetentionSettingsDto {
-                    auto_prune_enabled: Some(true),
-                    keep_recent_terminal_runs: None,
-                    keep_full_recent_runs: None,
-                }),
-            },
-        )
-        .expect("apply agent settings");
-
-        assert!(settings.retention.auto_prune_enabled);
-    }
-
-    #[test]
-    fn agent_retention_update_allows_zero_terminal_history() {
-        let mut settings = AgentSettings::default();
-
-        SettingsService::apply_agent_settings_update(
-            &mut settings,
-            UpdateAgentSettingsDto {
-                retention: Some(UpdateAgentRunRetentionSettingsDto {
-                    auto_prune_enabled: None,
-                    keep_recent_terminal_runs: Some(0),
-                    keep_full_recent_runs: Some(0),
-                }),
-            },
-        )
-        .expect("apply zero retention");
-
-        assert_eq!(settings.retention.keep_recent_terminal_runs, 0);
-        assert_eq!(settings.retention.keep_full_recent_runs, 0);
-    }
-
-    #[test]
-    fn agent_retention_update_rejects_full_retention_outside_history_window() {
-        let mut settings = AgentSettings::default();
-
-        let error = SettingsService::apply_agent_settings_update(
-            &mut settings,
-            UpdateAgentSettingsDto {
-                retention: Some(UpdateAgentRunRetentionSettingsDto {
-                    auto_prune_enabled: None,
-                    keep_recent_terminal_runs: Some(10),
-                    keep_full_recent_runs: Some(11),
-                }),
-            },
-        )
-        .expect_err("reject invalid retention");
-
-        assert!(matches!(
-            error,
-            ApplicationError::ValidationError(message)
-                if message.contains("agent.retention_keep_full_recent_runs_invalid")
-        ));
-    }
 
     #[test]
     fn chat_backup_update_applies_partial_settings_and_validates_sentinels() {

@@ -76,7 +76,6 @@ pub async fn get_bootstrap_snapshot(
     )?;
 
     Ok(BootstrapSnapshotDto {
-        ios_policy: state.ios_policy.clone(),
         settings,
         characters,
         groups,

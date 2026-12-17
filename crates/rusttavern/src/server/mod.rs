@@ -8,10 +8,10 @@
 pub mod config;
 pub mod dispatch;
 pub mod events;
-pub mod fs_resources;
 pub mod host_resources;
 pub mod router;
 pub mod security;
+pub mod paths;
 pub mod stream;
 
 use std::sync::Arc;
@@ -213,8 +213,6 @@ async fn run_server(
         templates: web_resources.bundled_templates.clone(),
         streams: streams.clone(),
         data_root: canonical_data_root.clone(),
-        archive_imports_root: runtime_paths.archive_imports_root.clone(),
-        fs_resources: crate::server::fs_resources::FsResourceRegistry::new(),
     };
 
     // 6. AppState initialization (async; commands wait on the slot).

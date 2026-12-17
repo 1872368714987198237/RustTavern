@@ -28,8 +28,6 @@ tracing = "0.1"
 tt-contracts = { path = "../tt-contracts" }
 tt-domain = { path = "../tt-domain" }
 tt-ports = { path = "../tt-ports" }
-ttsync-contract = { workspace = true }
-ttsync-core = { workspace = true }
 url = "2.4"
 uuid = { workspace = true }
 

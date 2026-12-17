@@ -9,18 +9,12 @@ use crate::dto::chat_dto::{
 };
 use crate::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
 use crate::errors::ApplicationError;
-use crate::services::agent_workspace_lifecycle_service::{
-    AgentChatWorkspaceTarget, AgentWorkspaceLifecycleService,
-};
 use crate::services::chat_file_validation::{
     validate_character_path_component, validate_chat_file_name,
 };
 use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_domain::errors::DomainError;
 use tt_domain::models::chat::{Chat, ChatMessage, MessageExtra};
-use tt_ports::repositories::agent_workspace_lifecycle_repository::{
-    AgentPersistentStatePrune, AgentPersistentStatePruneRequest,
-};
 use tt_ports::repositories::character_repository::CharacterRepository;
 use tt_ports::repositories::chat_repository::{ChatExportFormat, ChatImportFormat, ChatRepository};
 use tt_ports::repositories::chat_types::{
@@ -32,7 +26,6 @@ use tt_ports::repositories::chat_types::{
 pub struct ChatService {
     chat_repository: Arc<dyn ChatRepository>,
     character_repository: Arc<dyn CharacterRepository>,
-    agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
     chat_history_coordinator: Arc<ChatHistoryCoordinator>,
 }
 
@@ -41,13 +34,11 @@ impl ChatService {
     pub fn new(
         chat_repository: Arc<dyn ChatRepository>,
         character_repository: Arc<dyn CharacterRepository>,
-        agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
         chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     ) -> Self {
         Self {
             chat_repository,
             character_repository,
-            agent_workspace_lifecycle_service,
             chat_history_coordinator,
         }
     }
@@ -214,36 +205,12 @@ impl ChatService {
     ) -> Result<(), ApplicationError> {
         tracing::info!("Deleting chat: {}/{}", character_name, file_name);
 
-        let summary = self
-            .chat_repository
-            .get_character_chat_summary(character_name, file_name, true)
-            .await?;
-        let target = match summary.chat_metadata.as_ref() {
-            Some(metadata) => AgentWorkspaceLifecycleService::character_target_from_metadata(
-                character_name,
-                file_name,
-                metadata,
-            )?,
-            None => None,
-        };
-        if let Some(target) = target.as_ref() {
-            self.agent_workspace_lifecycle_service
-                .ensure_chat_workspace_inactive(target)
-                .await?;
-        }
-
         self.chat_repository
             .delete_chat(character_name, file_name)
             .await?;
         self.chat_history_coordinator
             .invalidate(&character_locator(character_name, file_name))
             .await;
-
-        if let Some(target) = target {
-            self.agent_workspace_lifecycle_service
-                .delete_chat_workspace(&target)
-                .await?;
-        }
 
         Ok(())
     }
@@ -622,16 +589,6 @@ impl ChatService {
             .get_chat_payload(character_name, file_name)
             .await
             .map_err(Into::into)
-    }
-
-    pub async fn prune_agent_persistent_states(
-        &self,
-        target: &AgentChatWorkspaceTarget,
-        request: AgentPersistentStatePruneRequest,
-    ) -> Result<AgentPersistentStatePrune, ApplicationError> {
-        self.agent_workspace_lifecycle_service
-            .prune_persistent_states(target, request)
-            .await
     }
 
     /// Get the tail window for a character chat JSONL payload.

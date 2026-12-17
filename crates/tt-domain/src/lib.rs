@@ -1,5 +1,4 @@
 pub mod errors;
-pub mod ios_policy;
 pub mod json_merge;
 pub mod models;
 pub mod text_metrics;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::app::AppState;
 use crate::presentation::commands::helpers::{
-    ensure_ios_policy_allows, log_command, map_command_error,
+    log_command, map_command_error,
 };
 use crate::presentation::errors::CommandError;
 use tt_application::dto::settings_dto::{
@@ -43,18 +43,11 @@ pub async fn update_rusttavern_settings(
 ) -> Result<RustTavernSettingsDto, CommandError> {
     log_command("update_rusttavern_settings");
 
-    let agent_retention_settings_updated = has_agent_retention_settings_update(&dto);
     if dto
         .request_proxy
         .as_ref()
         .is_some_and(|settings| settings.enabled)
-    {
-        ensure_ios_policy_allows(
-            &state.ios_policy,
-            state.ios_policy.capabilities.network.request_proxy,
-            "network.request_proxy",
-        )?;
-    }
+    {    }
 
     let settings = state
         .services
@@ -74,13 +67,6 @@ pub async fn update_rusttavern_settings(
         .host
         .observability
         .apply_llm_api_log_retention(settings.dev.llm_api_keep);
-
-    if agent_retention_settings_updated {
-        state
-            .services
-            .agent_run_retention_automation_service
-            .notify_settings_changed();
-    }
 
     Ok(settings)
 }
@@ -178,11 +164,4 @@ pub async fn restore_settings_snapshot(
         .restore_snapshot(&name)
         .await
         .map_err(map_command_error("Failed to restore settings snapshot"))
-}
-
-fn has_agent_retention_settings_update(dto: &UpdateRustTavernSettingsDto) -> bool {
-    dto.agent
-        .as_ref()
-        .and_then(|agent| agent.retention.as_ref())
-        .is_some()
 }

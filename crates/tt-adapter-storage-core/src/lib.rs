@@ -7,9 +7,13 @@ pub mod repositories;
 pub mod sillytavern_sorting;
 
 pub use file_system::DataDirectory;
-pub use repositories::{
-    FileAssetRepository, FileChatRepository, FileExtensionStoreRepository, FileGroupRepository,
-    FileLlmConnectionRepository, FilePromptCacheRepository, FileQuickReplyRepository,
-    FileSecretRepository, FileSettingsRepository, FileThemeRepository, FileUserDirectoryRepository,
-    FileUserRepository,
+pub use {
+    repositories::FileChatRepository,
+    repositories::FileGroupRepository,
+    repositories::FilePromptCacheRepository,
+    repositories::FileQuickReplyRepository,
+    repositories::FileSecretRepository,
+    repositories::FileSettingsRepository,
+    repositories::FileThemeRepository,
+    repositories::FileUserDirectoryRepository,
 };

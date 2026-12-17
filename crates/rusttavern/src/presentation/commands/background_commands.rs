@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
 use crate::app::AppState;
+use crate::server::paths::validate_server_path;
 use crate::presentation::commands::helpers::{log_command, map_command_error};
 use crate::presentation::errors::CommandError;
-use crate::server::fs_resources::validate_server_path;
 use tt_application::dto::background_dto::{DeleteBackgroundDto, RenameBackgroundDto};
 use tt_domain::models::background::BackgroundListEntry;
-use tt_domain::models::image_metadata::ImageMetadataIndex;
 
 pub async fn get_all_backgrounds(
     state: Arc<AppState>,
@@ -15,26 +14,10 @@ pub async fn get_all_backgrounds(
 
     state
         .services
-        .image_metadata_service
-        .get_background_list_entries()
+        .background_service
+        .get_all_backgrounds()
         .await
         .map_err(map_command_error("Failed to get all backgrounds"))
-}
-
-pub async fn get_all_background_metadata(
-    prefix: Option<String>,
-    state: Arc<AppState>) -> Result<ImageMetadataIndex, CommandError> {
-    log_command(format!(
-        "get_all_background_metadata, prefix: {}",
-        prefix.clone().unwrap_or_default()
-    ));
-
-    state
-        .services
-        .image_metadata_service
-        .get_all_background_metadata(prefix.as_deref())
-        .await
-        .map_err(map_command_error("Failed to get background metadata"))
 }
 
 pub async fn delete_background(

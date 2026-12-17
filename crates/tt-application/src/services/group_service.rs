@@ -4,7 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::dto::chat_history_dto::ChatHistoryLocator;
 use crate::dto::group_dto::{CreateGroupDto, DeleteGroupDto, UpdateGroupDto};
 use crate::errors::ApplicationError;
-use crate::services::agent_workspace_lifecycle_service::AgentWorkspaceLifecycleService;
 use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_domain::errors::DomainError;
 use tt_domain::models::group::Group;
@@ -14,7 +13,6 @@ use tt_ports::repositories::group_repository::GroupRepository;
 pub struct GroupService {
     /// Repository for group data
     repository: Arc<dyn GroupRepository>,
-    agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
     chat_history_coordinator: Arc<ChatHistoryCoordinator>,
 }
 
@@ -22,12 +20,10 @@ impl GroupService {
     /// Create a new GroupService
     pub fn new(
         repository: Arc<dyn GroupRepository>,
-        agent_workspace_lifecycle_service: Arc<AgentWorkspaceLifecycleService>,
         chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     ) -> Self {
         Self {
             repository,
-            agent_workspace_lifecycle_service,
             chat_history_coordinator,
         }
     }
@@ -108,14 +104,6 @@ impl GroupService {
             self.repository.get_group(&dto.id).await?.ok_or_else(|| {
                 ApplicationError::NotFound(format!("Group not found: {}", dto.id))
             })?;
-        let targets = group
-            .chats
-            .iter()
-            .map(|chat_id| AgentWorkspaceLifecycleService::group_target(chat_id))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.agent_workspace_lifecycle_service
-            .ensure_chat_workspaces_inactive(&targets)
-            .await?;
 
         let execution_guard = self
             .chat_history_coordinator
@@ -137,9 +125,6 @@ impl GroupService {
                 .await;
         }
         drop(execution_guard);
-        self.agent_workspace_lifecycle_service
-            .delete_chat_workspaces(&targets)
-            .await?;
         Ok(())
     }
 
