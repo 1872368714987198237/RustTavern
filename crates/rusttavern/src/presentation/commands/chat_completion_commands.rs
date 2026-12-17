@@ -204,7 +204,7 @@ async fn run_stream_generation(
                 // No stream subscriber attached (e.g. the request failed
                 // before the frontend subscribed): without this the failure
                 // is completely silent — the stream call already returned Ok.
-                log_user_visible_error(&format!(
+                log_user_visible_error(format!(
                     "Chat completion stream failed: {command_error}"
                 ));
             }
