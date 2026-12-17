@@ -27,8 +27,8 @@ JavaScript，并且**兼容酒馆助手（Tavern-Helper / JS-Slash-Runner）的�
   3. 事件类函数（`eventOn` 等）绑定到当前 iframe，iframe 卸载时自动清理监听；
   4. 定义 `window.SillyTavern`（转发宿主的 `getContext()`）和 `window.Mvu`（仅当宿主有 `Mvu`）。
 - 所以宿主 window 上要有：`TavernHelper`（函数全集）、`EjsTemplate`、`YAML`、`z`、`_`、`showdown`、
-  `toastr`、`SillyTavern.getContext()`。`Mvu` 只在装了 MVU 扩展时才有；你的规则没用它，目录里的
-  `Mvu` / `MvuData` 相关项列为可选，先不做。
+  `toastr`、`SillyTavern.getContext()`。`Mvu` 只在装了 MVU 扩展时才有。**MVU 相关一律不适配**（用户 12-17 决定，后果无所谓）：目录里的 `Mvu` /
+  `MvuData` 相关项跳过，`window.Mvu` 不提供。
 
 ## 我们要做的
 
@@ -47,5 +47,8 @@ JavaScript，并且**兼容酒馆助手（Tavern-Helper / JS-Slash-Runner）的�
 
 ## 怎么验证
 
-我读不了用户的状态栏内容，所以：用自己写的无敏感内容的夹具状态栏（覆盖上面三种调用写法、
-变量、事件、生成、建消息）做自动化测试；真实预设由用户在手机上验收。
+- 自动化：用自己写的无敏感内容的夹具状态栏（覆盖上面三种调用写法、变量、事件、生成、建消息）。
+- 用户验收：角色卡 **黑杰克**（`tests/fixtures/characters/黑杰克.json`，ST V2 卡）。它的首条消息是一个
+  HTML 写的 21 点游戏，放在 ```html 代码块里，带一块"宿主自检"面板显示哪些 API 可用。导入后
+  打开聊天：游戏能玩、自检全绿，状态栏运行时就算过。用户现有的预设里没有这类状态栏，所以
+  验收全靠这张卡。

@@ -74,6 +74,7 @@
 | 12-17 | token 计数：**不引入大词表**（Gemma 太占内存，OpenAI 词表对玩 RP 的人没用）；API 回报的 usage 为准；发送前的预算靠估算 + 按连接校准（§11.7） |
 | 12-17 | 三件新发现的事已定：状态栏**完整运行并兼容酒馆助手 API**（§11.6）；BioTracker **直接放弃，不做候选**；token 估算选 X（不引入词表，§11.7）。Phase 2 设计定稿 |
 | 12-17 | 新增 `docs/frontend/statusbar-runtime/`：酒馆助手 API 目录（由 `scripts/statusbar-api-catalog.mjs` 从其类型声明抽出）与运行时约定 |
+| 12-17 | **MVU 相关不适配**（用户决定，后果无所谓）。状态栏的用户验收用新建角色卡 **黑杰克**（首条消息 = HTML 21 点游戏 + 宿主自检，`tests/fixtures/characters/黑杰克.json`） |
 
 ---
 

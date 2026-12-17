@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>21 点 · 黑杰克</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --felt: #0d3b2e;
+    --felt-light: #12503e;
+    --gold: #e8c56a;
+    --ink: #f4efe4;
+    --red: #d84343;
+    --panel: rgba(0, 0, 0, 0.38);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    background: radial-gradient(circle at 50% 0%, var(--felt-light), var(--felt) 72%);
+    color: var(--ink);
+    padding: 12px;
+    min-height: 100vh;
+  }
+  .chips { display: flex; justify-content: space-between; font-size: 13px; opacity: 0.88; margin-bottom: 6px; }
+  .label { display: flex; justify-content: space-between; font-size: 12px; letter-spacing: 0.08em; opacity: 0.75; margin: 10px 0 4px; }
+  .total { color: var(--gold); font-weight: 700; letter-spacing: 0; }
+  .hand { display: flex; flex-wrap: wrap; gap: 6px; min-height: 88px; align-items: center; }
+  .card {
+    width: 58px; height: 84px; padding: 5px 6px; border-radius: 8px;
+    background: #fffdf7; color: #1b1b1b;
+    display: flex; flex-direction: column; justify-content: space-between;
+    font-weight: 700; font-size: 17px; line-height: 1;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    user-select: none;
+  }
+  .card.red { color: var(--red); }
+  .card.back { background: repeating-linear-gradient(45deg, #7a1f2b 0 6px, #93293a 6px 12px); border: 4px solid #fffdf7; }
+  .card .pip { font-size: 22px; text-align: right; }
+  .status { min-height: 22px; margin-top: 10px; font-weight: 700; color: var(--gold); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button {
+    appearance: none; border: 1px solid rgba(232, 197, 106, 0.55); border-radius: 999px;
+    padding: 9px 18px; font-size: 15px; font-weight: 600; color: var(--ink);
+    background: linear-gradient(#1d6a50, #14503c);
+  }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: 0.4; }
+  .check {
+    margin-top: 14px; padding: 8px 10px; border-radius: 10px;
+    background: var(--panel); border: 1px solid rgba(255, 255, 255, 0.12); font-size: 12px;
+  }
+  .check h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; opacity: 0.8; }
+  .check ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; }
+  .check li { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+  .check li.ok::after { content: "✓"; color: #6fe3a0; }
+  .check li.no::after { content: "–"; opacity: 0.5; }
+  .check .v { opacity: 0.7; }
+</style>
+</head>
+<body>
+<div class="chips"><span>筹码 <b id="chips">1000</b></span><span>底注 <b>100</b></span><span>牌堆 <b id="shoe">0</b></span></div>
+<div class="label"><span>荷官</span><span class="total" id="dealerTotal"></span></div>
+<div class="hand" id="dealerHand"></div>
+<div class="label"><span>你</span><span class="total" id="playerTotal"></span></div>
+<div class="hand" id="playerHand"></div>
+<div class="status" id="status"></div>
+<div class="controls">
+  <button id="hit" type="button">要牌</button>
+  <button id="stand" type="button">停牌</button>
+  <button id="next" type="button" class="ghost">下一局</button>
+</div>
+<div class="check" id="check">
+  <h4 id="checkTitle">宿主自检</h4>
+  <ul id="checkList"></ul>
+</div>
+<script>
+// === LOGIC START ===
+const SUITS = ['♠', '♥', '♦', '♣'];
+const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+
+function createDeck() {
+  const deck = [];
+  for (const suit of SUITS) {
+    for (const rank of RANKS) deck.push({ suit, rank });
+  }
+  return deck;
+}
+
+function shuffle(deck, random) {
+  const copy = deck.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function cardValue(card) {
+  if (card.rank === 'A') return 11;
+  if (card.rank === 'K' || card.rank === 'Q' || card.rank === 'J') return 10;
+  return Number(card.rank);
+}
+
+function handValue(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const card of cards) {
+    total += cardValue(card);
+    if (card.rank === 'A') aces++;
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces--;
+  }
+  return { total, soft: aces > 0 };
+}
+
+function isBlackjack(cards) {
+  return cards.length === 2 && handValue(cards).total === 21;
+}
+
+// 荷官 17 点停牌（软 17 也停）。
+function dealerShouldHit(cards) {
+  return handValue(cards).total < 17;
+}
+
+function settle(player, dealer) {
+  const playerTotal = handValue(player).total;
+  const dealerTotal = handValue(dealer).total;
+  const playerBlackjack = isBlackjack(player);
+  const dealerBlackjack = isBlackjack(dealer);
+  if (playerTotal > 21) return 'lose';
+  if (playerBlackjack && !dealerBlackjack) return 'blackjack';
+  if (dealerBlackjack && !playerBlackjack) return 'lose';
+  if (playerBlackjack && dealerBlackjack) return 'push';
+  if (dealerTotal > 21 || playerTotal > dealerTotal) return 'win';
+  if (playerTotal === dealerTotal) return 'push';
+  return 'lose';
+}
+
+function payout(outcome, bet) {
+  if (outcome === 'blackjack') return Math.round(bet * 1.5);
+  if (outcome === 'win') return bet;
+  if (outcome === 'push') return 0;
+  return -bet;
+}
+// === LOGIC END ===
+// === UI START ===
+(function () {
+  const BET = 100;
+  const MIN_SHOE = 15;
+  let shoe = [];
+  let chips = 1000;
+  let player = [];
+  let dealer = [];
+  let phase = 'idle';
+
+  function $(id) { return document.getElementById(id); }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function draw() {
+    if (shoe.length < MIN_SHOE) shoe = shuffle(createDeck(), Math.random);
+    return shoe.pop();
+  }
+
+  function describe(cards) {
+    if (!cards.length) return '';
+    const value = handValue(cards);
+    let text = (value.soft && value.total <= 21 ? '软 ' : '') + value.total;
+    if (value.total > 21) text += ' · 爆牌';
+    else if (isBlackjack(cards)) text += ' · 黑杰克';
+    return text;
+  }
+
+  function cardNode(card, hidden) {
+    const red = card.suit === '♥' || card.suit === '♦';
+    const node = el('div', 'card' + (hidden ? ' back' : red ? ' red' : ''));
+    if (!hidden) {
+      node.appendChild(el('span', '', card.rank));
+      node.appendChild(el('span', 'pip', card.suit));
+    }
+    return node;
+  }
+
+  function render(hideHole) {
+    $('chips').textContent = String(chips);
+    $('shoe').textContent = String(shoe.length);
+    const dealerHand = $('dealerHand');
+    const playerHand = $('playerHand');
+    dealerHand.textContent = '';
+    playerHand.textContent = '';
+    dealer.forEach(function (card, index) {
+      dealerHand.appendChild(cardNode(card, hideHole && index === 1));
+    });
+    player.forEach(function (card) {
+      playerHand.appendChild(cardNode(card, false));
+    });
+    $('dealerTotal').textContent = dealer.length === 0 ? '' : hideHole ? handValue([dealer[0]]).total + ' + ?' : describe(dealer);
+    $('playerTotal').textContent = describe(player);
+    $('hit').disabled = phase !== 'player';
+    $('stand').disabled = phase !== 'player';
+    $('next').disabled = phase !== 'done';
+  }
+
+  function say(text) { $('status').textContent = text; }
+
+  function start() {
+    if (chips < BET) chips += 1000;
+    player = [draw(), draw()];
+    dealer = [draw(), draw()];
+    phase = 'player';
+    render(true);
+    if (handValue(player).total === 21) stand();
+    else say('要牌还是停牌？');
+  }
+
+  function hit() {
+    if (phase !== 'player') return;
+    player.push(draw());
+    const total = handValue(player).total;
+    render(true);
+    if (total > 21) finish('爆牌，这一局输了。');
+    else if (total === 21) stand();
+    else say('现在 ' + total + ' 点。要牌还是停牌？');
+  }
+
+  function stand() {
+    if (phase !== 'player') return;
+    while (dealerShouldHit(dealer)) dealer.push(draw());
+    finish('');
+  }
+
+  function finish(note) {
+    phase = 'done';
+    const outcome = settle(player, dealer);
+    const delta = payout(outcome, BET);
+    chips += delta;
+    render(false);
+    let text;
+    if (outcome === 'blackjack') text = '黑杰克！赢得 ' + delta + ' 筹码。';
+    else if (outcome === 'win') text = '你赢了 ' + delta + ' 筹码。';
+    else if (outcome === 'push') text = '平局，退回底注。';
+    else text = note || '荷官赢，这一局输了 ' + BET + ' 筹码。';
+    say(text + ' 点“下一局”再玩。');
+  }
+
+  // 宿主自检：这段代码跑在应用的 iframe 里，看看运行时给了哪些能力。每项只探测，不改动任何数据。
+  function selfCheck() {
+    const probes = [
+      ['同源访问 window.parent.document', function () {
+        return window.parent && window.parent.document ? String(window.parent.document.title || '') : null;
+      }],
+      ['localStorage 可写', function () {
+        localStorage.setItem('__bj_check', '1');
+        localStorage.removeItem('__bj_check');
+        return '可写';
+      }],
+      ['window.parent.TavernHelper', function () {
+        return window.parent && typeof window.parent.TavernHelper === 'object' ? Object.keys(window.parent.TavernHelper).length + ' 项' : null;
+      }],
+      ['全局 triggerSlash()', function () { return typeof triggerSlash === 'function' ? '可用' : null; }],
+      ['window.parent.triggerSlash', function () {
+        return window.parent && typeof window.parent.triggerSlash === 'function' ? '可用' : null;
+      }],
+      ['全局 getVariables()', function () { return typeof getVariables === 'function' ? '可用' : null; }],
+      ['全局 eventOn()', function () { return typeof eventOn === 'function' ? '可用' : null; }],
+      ['getLastMessageId()', function () { return typeof getLastMessageId === 'function' ? '楼层 ' + getLastMessageId() : null; }],
+      ['SillyTavern.getContext()', function () {
+        const context = window.SillyTavern && window.SillyTavern.getContext && window.SillyTavern.getContext();
+        return context ? Object.keys(context).length + ' 项' : null;
+      }],
+      ['toastr', function () { return typeof toastr === 'object' || typeof toastr === 'function' ? '可用' : null; }],
+      ['_ (lodash)', function () { return typeof _ === 'function' || typeof _ === 'object' ? '可用' : null; }],
+      ['YAML', function () { return typeof YAML === 'object' ? '可用' : null; }],
+      ['z (zod)', function () { return typeof z === 'object' ? '可用' : null; }],
+      ['showdown', function () { return typeof showdown === 'object' ? '可用' : null; }],
+      ['EjsTemplate', function () { return typeof EjsTemplate === 'object' || typeof EjsTemplate === 'function' ? '可用' : null; }],
+    ];
+    const list = $('checkList');
+    list.textContent = '';
+    let passed = 0;
+    probes.forEach(function (probe) {
+      let value = null;
+      try {
+        value = probe[1]();
+      } catch (error) {
+        value = null;
+      }
+      if (value != null) passed++;
+      const row = el('li', value == null ? 'no' : 'ok');
+      row.appendChild(el('span', '', probe[0]));
+      row.appendChild(el('span', 'v', value == null ? '无' : value));
+      list.appendChild(row);
+    });
+    $('checkTitle').textContent = '宿主自检 ' + passed + ' / ' + probes.length;
+  }
+
+  window.__bj = {
+    state: function () {
+      return { phase: phase, chips: chips, player: player.slice(), dealer: dealer.slice(), shoe: shoe.length };
+    },
+  };
+
+  $('hit').onclick = hit;
+  $('stand').onclick = stand;
+  $('next').onclick = start;
+  selfCheck();
+  start();
+})();
+// === UI END ===
+</script>
+</body>
+</html>
