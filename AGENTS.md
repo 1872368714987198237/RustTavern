@@ -18,6 +18,7 @@
 - **Rust 哲学:** 编写符合 Rust 习惯的惯用代码（idiomatic code）。优先使用 `Result` 和 `thiserror`/`anyhow` 进行错误处理。注意所有权和借用规则。
 - **模块化与抽象:** repository trait / outbound port 放在 `tt-ports`；具体实现放在 adapter crate。不要为单个实现新增无意义 trait、factory 或 facade。
 - **代码复用 (DRY):** 先复用项目已有 helper；不要为了“看起来通用”抽出跨 bounded context 的清洗器、格式库或抽象层。
+- **推送纪律（用户 12-18 明确要求）:** 一个 Phase **全部在本地写完**、Node 本地检查通过之后，才**推送一次**。不要分片推送、不要为了"看看能不能编译"而推送——每次 CI 失败 GitHub 都会给用户发一封邮件。本地提交可以勤做（防丢盘），推送只在阶段末尾。
 - **会话开始:** 先读本文件，再读 `docs/plan/rewrite.md` 的 §0（协作规则）、§10（交接：当前状态、工具与盲区、遗留）、§11（下一阶段的设计草案与待确认项）。每个阶段开工前给用户 ≤ 2 页设计，得到"确认"才动手。
 - **已被用户否决、不要再提的方案:** 状态栏"只渲染不执行脚本"（已定：完整运行并兼容酒馆助手 API，规范在 `docs/frontend/statusbar-runtime/`）；给 BS BioTracker 做原生等价物；MVU（`Mvu` / `MvuData`）相关适配；内嵌 OpenAI / Gemma 词表；服务端代码高亮；后端调试页。
 - **不要写出用户的正则规则内容:** 用户现有规则里的词会触发内容审查，整条回复会被拦掉。提到时只说"你的 N 条规则"。

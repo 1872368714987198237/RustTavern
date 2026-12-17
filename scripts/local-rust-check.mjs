@@ -22,6 +22,11 @@
 //                 list matches the crates on disk
 //   unused imports, dead private items   heuristics for the two warnings
 //                 `-D warnings` turns into errors after a deletion
+//   clippy-style   style lints that a line scan can see (the ones that have
+//                 cost CI rounds: needless returns, items after the test
+//                 module, `&'static` on consts, snake/camel case, …). Calibrated
+//                 on a clippy-clean tree, so it is a hard check; a false
+//                 positive gets a trailing `// style: allow` on its line
 //
 // Usage: node scripts/local-rust-check.mjs [--quiet-heuristics] [--only <check>] [--trace <text>]
 //        node scripts/local-rust-check.mjs --fix-uses --deleted name1,name2
@@ -46,7 +51,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const CRATES_ROOT = path.join(REPO_ROOT, 'crates');
 const TOOL_DIR = path.join(os.homedir(), '.cache', 'rusttavern-tools');
 const BUILTIN_CRATES = new Set(['std', 'core', 'alloc', 'proc_macro', 'test', 'self', 'crate', 'super']);
-const HARD_CHECKS = ['syntax', 'module', 'path', 'registry', 'workspace'];
+const HARD_CHECKS = ['syntax', 'module', 'path', 'registry', 'workspace', 'clippy-style'];
 const HEURISTIC_CHECKS = ['unused-import', 'dead-code'];
 
 const argv = process.argv.slice(2);
@@ -1213,6 +1218,256 @@ function hasAttribute(node, keyword) {
 }
 
 // ---------------------------------------------------------------------------
+// style lints a line scan can see
+// ---------------------------------------------------------------------------
+// CI runs `cargo clippy --workspace --all-targets -- -D warnings`, so a style
+// lint is a build failure and every fix costs a CI round. These rules mirror
+// the lints that keep biting; each finding names the lint it stands for.
+// The rules were calibrated on the clippy-clean tree of 12-18: anything they
+// still report there was tuned away, so a finding now deserves a look. They
+// cannot see types — a finding on code that is right as it is gets an
+// `#[allow(...)]` or a trailing `// style: allow` on that line.
+//
+// A rule is [lint, pattern, detail, needsLiterals]. `detail` is a string, a
+// function of the match returning a message or null, or — when the pattern is
+// the marker `byLine` — a function of the code line returning messages.
+// `needsLiterals` rules read the line with its string literals intact; the
+// others read it with literals blanked out.
+const byLine = Symbol('byLine');
+
+function acronymsInName(code) {
+    const messages = [];
+    for (const name of code.matchAll(/\b[A-Z][A-Za-z0-9_]*\b/g)) {
+        const word = name[0];
+        // Constants (`MAX_RETRY_COUNT`) are not names under this lint.
+        if (!/[a-z]/.test(word) || word.includes('_')) {
+            continue;
+        }
+        for (const run of word.matchAll(/[A-Z]+/g)) {
+            const followedByLower = /[a-z]/.test(word[run.index + run[0].length] ?? '');
+            // The last capital of a run starts the next word: `OpenAIPreset`
+            // holds the two-letter acronym AI, `HTTPRequest` a three-letter one.
+            if (run[0].length - (followedByLower ? 1 : 0) >= 3) {
+                messages.push(`upper_case_acronyms: ${word} has ${run[0].length - (followedByLower ? 1 : 0)} capitals in a row`);
+                break;
+            }
+        }
+    }
+    return messages;
+}
+
+const STYLE_LINE_RULES = [
+    ['useless_format', /\bformat!\(\s*("(?:[^"\\]|\\.)*")\s*\)/, (match) => (/[{}]/.test(match[1]) ? null : 'format! without arguments is a to_string()'), true],
+    [
+        'single_char_pattern',
+        /\.(?:split|splitn|rsplit|rsplitn|split_terminator|rsplit_terminator|trim_matches|trim_start_matches|trim_end_matches|find|rfind|contains|starts_with|ends_with|split_once|rsplit_once)\(\s*"([^"\\]|\\.)"\s*[,)]/,
+        (match) => (/^\\[nrt'"\\0]$/.test(match[1]) || match[1].length === 1 ? 'a single-character string pattern takes a char' : null),
+        true,
+    ],
+    ['ptr_arg', /:\s*&(?:Vec|String|PathBuf)\s*<|:\s*&(?:String|PathBuf)\b/, 'owning type behind a reference: take a slice / &str / &Path'],
+    ['comparison_to_empty', /[!=]=\s*""|""\s*[!=]=/, 'compare with is_empty()', true],
+    ['bool_comparison', /\b(?:true|false)\s*[!=]=|[\w)\]]\s*[!=]=\s*(?:true|false)\b/, 'a boolean does not need == true'],
+    ['redundant_pattern_matching', /\bif\s+let\s+(?:Ok|Some|Err)\(_\)\s*=/, 'is_ok() / is_some() / is_err()'],
+    ['redundant_field_names', /[{,]\s*(\w+)\s*:\s*\1\s*[,}]/, 'field: field can be just field'],
+    ['question_mark', /\bif\s+let\s+Err\((\w+)\)\s*=\s*[^{\n]+\{\s*return\s+Err\(\1\);?\s*\}/, 'the ? operator does this'],
+    ['map_or_none', /\.map_or\(\s*None\s*,\s*\|\w+\|\s*Some\(/, 'and_then(|x| ...) instead of map_or(None, |x| Some(..))'],
+    ['flat_map_identity', /\.flat_map\(\s*\|(\w+)\|\s*\1\s*\)/, 'flatten() instead of flat_map(|x| x)'],
+    ['unnecessary_sort_by', /\.sort_by\(\s*\|(\w+),\s*(\w+)\|\s*\1\.cmp\(\2\)\s*\)/, 'sort() orders by cmp already'],
+    ['suspicious_map', /\.map\(\s*\|(\w+)\|\s*\1\s*=[^=]/, 'map closure only assigns to its argument'],
+    ['self_assignment', /^\s*([\w.]+)\s*=\s*\1\s*;/, 'a variable is assigned to itself'],
+    // `entry.id == id` compares a field with a local: not the same operand.
+    ['eq_op', /(?<![.\w])([A-Za-z_]\w*)\s*(?:==|!=|<=|>=|&&|\|\|)\s*\1\b/, 'both sides of the comparison are the same'],
+    [
+        'logic_bug',
+        /\b([A-Za-z_]\w*)\s*([&|])\s*!\s*\1\b/,
+        (match, line) => {
+            // `|value| !value…` is a closure, not `value | !value`.
+            const before = line[match.index - 1];
+            return match[2] === '|' && before === '|' ? null : 'x & !x is always false, x | !x always true';
+        },
+    ],
+    ['needless_for_each', /\.(?:iter|iter_mut|into_iter)\(\)\s*\.for_each\(/, 'a for loop reads better than for_each'],
+    ['obfuscated_if_else', /\bif\s+[^\n{]+\{\s*(?:true|false)\s*\}\s*else\s*\{\s*(?:true|false)\s*\}/, 'the condition is already the boolean'],
+    ['mut_mut', /&mut\s+&mut/, '&mut &mut T'],
+    ['to_string_in_format_args', /\b(?:format|write|writeln|print|println|eprint|eprintln)!\([^)]*"\{\}",\s*[^,)]+\.to_string\(\)\s*\)/, '{} already displays the value'],
+    ['wrong_self_convention', /\bfn\s+(?:is|has|can|should)_\w*\(\s*(?:mut\s+)?self\b|\bfn\s+(?:to|as)_\w*\(\s*&mut\s+self|\bfn\s+into_\w*\(\s*&(?:mut\s+)?self/, 'the name and the kind of self disagree'],
+    ['match_single_binding', /\bmatch\s+[^{=\n]+\{\s*_\s*=>/, 'match x { _ => .. } is just the body'],
+    ['assign_op_pattern', /^\s*(\w+)\s*=\s*\1\s*[+\-*/%]\s/, 'use the compound assignment'],
+    ['needless_question_mark', /\b(?:Ok|Some)\(\s*[\w.]+\s*\?\s*\)/, 'x? already yields the value'],
+    ['byte_char_slices', /&b?"[^"]*"\[\.\.\]/, 'a &str does not need [..]', true],
+    ['iter_cloned_collect', /\.iter\(\)\s*\.cloned\(\)\s*\.collect\(\)/, 'to_vec() clones the slice'],
+    // rustc only lintes a plain value in parentheses, not a grouped expression.
+    ['unused_parens', /\b(?:if|while)\s+\(\s*[\w.]+(?:\(\))?\s*\)/, 'no parentheses around the condition'],
+];
+
+/** Blanks string and char literals out so rules look at code only. */
+function stripLiterals(line) {
+    return line
+        .replace(/"(?:[^"\\]|\\.)*"/g, '""')
+        .replace(/\bb'(?:[^'\\\n]|\\.)'/g, "''")
+        .replace(/'(?:[^'\\\n]|\\.)'/g, "''");
+}
+
+function codeOf(line) {
+    return stripLiterals(line.replace(/\s\/\/.*$/, ''));
+}
+
+/** Line on which the block opened at `start` (a line ending in `{`) closes. */
+function blockEndLine(lines, start) {
+    // The opening line may also close a previous block (`} else if … {`).
+    let depth = 1;
+    for (let index = start + 1; index < lines.length; index++) {
+        for (const ch of codeOf(lines[index])) {
+            if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) return index;
+        }
+    }
+    return -1;
+}
+
+function isSnakeCase(name) {
+    return !/[A-Z]/.test(name) && !/__/.test(name.replace(/^_+/, ''));
+}
+
+function isCamelCase(name) {
+    return /^_?[A-Z][A-Za-z0-9]*$/.test(name);
+}
+
+function isScreamingCase(name) {
+    return /^_?[A-Z0-9_]+$/.test(name);
+}
+
+function checkClippyStyle(analyzer) {
+    for (const crate of analyzer.crates.values()) {
+        for (const [file, info] of crate.files) {
+            const rel = path.relative(REPO_ROOT, file);
+            const lines = info.text.split('\n');
+            const allowed = (line) => /style:\s*allow/.test(lines[line] ?? '') || /style:\s*allow/.test(lines[line - 1] ?? '');
+            const here = (line, message) => {
+                if (!allowed(line)) {
+                    report('clippy-style', `${rel}:${line + 1}`, message);
+                }
+            };
+            for (let index = 0; index < lines.length; index++) {
+                const trimmed = lines[index].trim();
+                if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) {
+                    continue;
+                }
+                const withoutComment = lines[index].replace(/\s\/\/.*$/, '');
+                const code = stripLiterals(withoutComment);
+                for (const [lint, pattern, detail, needsLiterals] of STYLE_LINE_RULES) {
+                    const subject = needsLiterals ? withoutComment : code;
+                    if (pattern === byLine) {
+                        for (const message of detail(subject)) {
+                            here(index, message);
+                        }
+                        continue;
+                    }
+                    const match = pattern.exec(subject);
+                    if (!match) {
+                        continue;
+                    }
+                    const message = typeof detail === 'function' ? detail(match, subject) : detail;
+                    if (message) {
+                        here(index, `${lint}: ${message}`);
+                    }
+                }
+                // `collapsible_if`: the outer `if` block holds one inner `if` and nothing else.
+                if (/\bif\b[^{]*\{\s*$/.test(code)) {
+                    let next = index + 1;
+                    while (next < lines.length && lines[next].trim() === '') {
+                        next++;
+                    }
+                    const outerEnd = blockEndLine(lines, index);
+                    // `if let` (and let chains) cannot merge into `&&`.
+                    const hasLet = /\blet\b/.test(lines[index]) || /\blet\b/.test(lines[next] ?? '');
+                    if (!hasLet && /^\s*if\b/.test(lines[next] ?? '') && outerEnd !== -1 && blockEndLine(lines, next) === outerEnd) {
+                        here(index, 'collapsible_if: the outer if holds nothing but the inner if');
+                    }
+                }
+            }
+
+            const root = info.tree.rootNode;
+            const visitFunctions = (node) => {
+                if (node.type === 'function_item') {
+                    const name = node.childForFieldName('name')?.text ?? '';
+                    if (!isSnakeCase(name)) {
+                        here(node.startPosition.row, `non_snake_case: function ${name}`);
+                    }
+                    const parameters = node.childForFieldName('parameters');
+                    const count = parameters
+                        ? [...namedChildren(parameters)].filter((child) => child.type !== 'comment').length
+                        : 0;
+                    // Clippy's `too_many_arguments` threshold is 7; `self` counts.
+                    if (count > 7) {
+                        here(node.startPosition.row, `too_many_arguments: ${name} takes ${count} parameters`);
+                    }
+                    const body = node.childForFieldName('body');
+                    if (body?.type === 'block') {
+                        const last = [...namedChildren(body)].filter((child) => child.type !== 'comment').at(-1);
+                        if (last?.type === 'expression_statement' && last.namedChildren.at(-1)?.type === 'return_expression') {
+                            here(last.startPosition.row, `needless_return: a return as the last statement of ${name}`);
+                        }
+                    }
+                }
+                for (const child of namedChildren(node)) {
+                    visitFunctions(child);
+                }
+            };
+            visitFunctions(root);
+
+            const items = [...namedChildren(root)].filter(
+                (child) => !['line_comment', 'block_comment', 'attribute_item'].includes(child.type),
+            );
+            // A `#[cfg(test)]` module must be the last item of its file.
+            // Only inline modules count: `#[cfg(test)] mod tests;` is followed by other items by design.
+            const testModule = items.findIndex(
+                (child) => child.type === 'mod_item' && child.childForFieldName('body') && hasAttribute(child, 'cfg(test)'),
+            );
+            const firstTrailing = testModule === -1 ? undefined : items[testModule + 1];
+            if (testModule !== -1 && firstTrailing) {
+                here(firstTrailing.startPosition.row, 'items_after_test_module: items follow the test module; move the module to the end');
+            }
+            // Modules are walked, impl and trait blocks are not: clippy exempts
+            // their associated items from the lifetime and acronym rules.
+            const visitItems = (node) => {
+                for (const child of namedChildren(node)) {
+                    if (['line_comment', 'block_comment', 'attribute_item'].includes(child.type)) {
+                        continue;
+                    }
+                    if (child.type === 'mod_item') {
+                        visitItems(child);
+                        continue;
+                    }
+                    if (['impl_item', 'trait_item', 'function_item', 'foreign_mod_item'].includes(child.type)) {
+                        continue;
+                    }
+                    const name = child.childForFieldName('name')?.text ?? '';
+                    const line = child.startPosition.row;
+                    if (['struct_item', 'enum_item', 'union_item', 'trait_item', 'type_item'].includes(child.type)) {
+                        if (name && !isCamelCase(name)) {
+                            here(line, `non_camel_case_types: type ${name}`);
+                        }
+                        for (const message of acronymsInName(name)) {
+                            here(line, message);
+                        }
+                    } else if (['const_item', 'static_item'].includes(child.type)) {
+                        if (name && !isScreamingCase(name)) {
+                            here(line, `non_upper_case_globals: ${name} is a ${child.type === 'const_item' ? 'const' : 'static'}`);
+                        }
+                        // Only reachable (`pub`) items are exempt from the lifetime rule.
+                        if (!hasVisibility(child, 'pub') && /&'static/.test(child.text)) {
+                            here(line, `redundant_static_lifetimes: ${name} is static by default; drop the lifetime`);
+                        }
+                    }
+                }
+            };
+            visitItems(root);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 async function main() {
@@ -1235,6 +1490,9 @@ async function main() {
     }
     if (!only || only === 'workspace') {
         checkWorkspaceDependencies(crates, workspace);
+    }
+    if (!only || only === 'clippy-style') {
+        checkClippyStyle(analyzer);
     }
     const heuristics = [];
     if (!only || HEURISTIC_CHECKS.includes(only)) {
@@ -1265,7 +1523,7 @@ async function main() {
         }
         for (const [check, items] of grouped) {
             console.log(`\n[${check}] ${items.length}`);
-            for (const item of items.slice(0, 80)) {
+            for (const item of items.slice(0, Number(process.env.LRC_MAX ?? 80))) {
                 console.log(`  ${item.location}: ${item.message}`);
             }
             if (items.length > 80) {
