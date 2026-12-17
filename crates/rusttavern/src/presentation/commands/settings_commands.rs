@@ -43,12 +43,6 @@ pub async fn update_rusttavern_settings(
 ) -> Result<RustTavernSettingsDto, CommandError> {
     log_command("update_rusttavern_settings");
 
-    if dto
-        .request_proxy
-        .as_ref()
-        .is_some_and(|settings| settings.enabled)
-    {    }
-
     let settings = state
         .services
         .settings_service

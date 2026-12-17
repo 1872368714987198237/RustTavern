@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use super::stream::StreamDialect;
 use super::*;
 use tt_ports::repositories::chat_completion_repository::{
     CHAT_COMPLETION_PROVIDER_STATE_FIELD,

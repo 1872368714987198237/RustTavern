@@ -6,18 +6,14 @@
 
 use std::sync::Arc;
 
-use crate::app::events::EventBus;
 use crate::infrastructure::assets::ResourceRoots;
 use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
-use crate::infrastructure::paths::RuntimePaths;
 use tt_adapter_http::HttpClientPool;
 
 /// Everything the composition root needs that used to live on the Tauri
 /// `AppHandle` managed state.
 pub struct AppContext {
-    pub events: Arc<EventBus>,
     pub http_client_pool: Arc<HttpClientPool>,
     pub llm_api_log_store: Arc<LlmApiLogStore>,
     pub resources: Arc<ResourceRoots>,
-    pub runtime_paths: Arc<RuntimePaths>,
 }

@@ -196,11 +196,9 @@ async fn run_server(
     let canonical_data_root = canonical_data_root(&runtime_paths.data_root);
 
     let app_context = Arc::new(AppContext {
-        events: events.clone(),
         http_client_pool,
         llm_api_log_store: llm_api_log_store.clone(),
         resources: web_resources.resources.clone(),
-        runtime_paths: Arc::new(runtime_paths.clone()),
     });
 
     let host_handles = HostHandles {

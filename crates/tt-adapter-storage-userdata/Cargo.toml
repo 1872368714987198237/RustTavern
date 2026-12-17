@@ -15,7 +15,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "rt", "sync"] }
 tracing = "0.1"
-typed-path = "0.12"
 tt-adapter-storage-core = { path = "../tt-adapter-storage-core" }
 tt-contracts = { path = "../tt-contracts" }
 tt-domain = { path = "../tt-domain" }
