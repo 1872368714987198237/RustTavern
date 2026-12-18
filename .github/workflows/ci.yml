@@ -6,7 +6,9 @@ on:
     # fast checks (frontend + clippy/tests). The three platform builds only
     # run for pull requests and `main`, to keep the Actions minute bill down;
     # Termux packages for on-device testing come from termux-dev.yml.
-    branches: [main, dev]
+    # `agent/*` branches are where parallel workers compile their own step;
+    # they get the fast checks only, like `dev`.
+    branches: [main, dev, "agent/*"]
     paths-ignore:
       - "docs/**"
       - "**.md"
