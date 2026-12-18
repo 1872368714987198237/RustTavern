@@ -116,7 +116,11 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 
 ## 正在跑的 swarm（12-18 下午，工作流 wf_8500cd0da842）
 
-用户要求用 swarm 并行做 G、H、I。脚本在 `~/.tmp-esl/phase2-ghi-swarm.workflow.js`。协议：
+用户要求用 swarm 并行做 G、H、I。
+
+**12-18 15:35 改成了四个单代理工作流**：`swarm-g` / `swarm-h` / `swarm-i`（脚本 `~/.tmp-esl/swarm-<x>.workflow.js`，各一个 builder，model `zai-coding-cn/glm-5.4`、effort `max` 写死）+ `swarm-integrate`（三个 builder 都回来后，把它们的报告作为 `args` 传进去跑）。原因：pi-subagents 的 `workflowConcurrency()` 用 `os.cpus().length` 算并发，Android 上它返回 0，于是每个工作流只能同时跑 1 个代理——第一个工作流（wf_8500cd0da842）里 G 在跑、H 和 I 在排队。已把扩展的 `src/workflow/runtime.ts` 改成 `cpus().length || availableParallelism()`（备份在 `~/.tmp-esl/runtime.ts.bak`；扩展升级会覆盖；对已启动的进程不生效，重启 pi 后才生效）。
+
+协议：
 
 - 三个 builder 代理各自 `git worktree add $HOME/.tmp-esl/wt-<g|h|i> -b agent/<g|h|i> origin/dev`，只在各自的 worktree 和分支上干活，只推自己的分支；`ci.yml` 已加 `agent/*` 到 push 触发分支，所以每个代理有自己的 CI 循环（只跑快检查）。
 - 三个都返回后，整合代理在 `~/RustTavern` 的 `dev` 上按 I → H → G 合并、解冲突、把 H 的 `GenerationControl` 端口接到 G 的服务、推 dev、按 Actions 修到绿、出 Termux 包、更新本文件和计划。
