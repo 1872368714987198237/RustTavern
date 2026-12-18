@@ -1853,7 +1853,6 @@ async fn automatic_duplicate_skip_does_not_rotate_quota_entry() {
 }
 
 #[tokio::test]
-#[ignore = "pre-existing failure, never exercised in CI before the rewrite; triage after the backend slimming: automatic backup after an unknown-digest mutation errors instead of snapshotting"]
 async fn non_c2_mutation_fails_closed_and_group_uses_the_same_guard() {
     let (repository, root) = setup_repository().await;
     apply_and_reconcile_backups(&repository, backup_policy(-1, -1, -1)).await;
@@ -1883,6 +1882,10 @@ async fn non_c2_mutation_fails_closed_and_group_uses_the_same_guard() {
         .write_payload_to_path_locked(&write_guard, &current_path, &payload, false)
         .await
         .expect("rewrite the same bytes through a non-C2 mutation");
+    // A writer that bypasses the commit protocol holds the payload lock only
+    // while it writes. The automatic backup takes that lock itself and defers
+    // (Transient) while it is busy, so the guard must be gone by then.
+    drop(write_guard);
     assert_eq!(
         fs::read(&current_path)
             .await
