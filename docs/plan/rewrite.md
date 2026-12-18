@@ -331,9 +331,9 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 
 ### 10.1 现在的状态
 
-- 分支 `dev`。**Phase 2 写到 F 步开头**：A、B、C、D、E 五步已在本地完成并提交，**没有推送**（12-18 起的规则：整个 Phase 2 本地写完才推一次）。GitHub 上的 `dev` 停在 `cac941f`，那一次 CI 是红的（已知的两个小错，本地早已修好）。以 `git log --oneline -18` 和 `git status` 为准；工作区干净；`cac941f` 之后 17 个提交，Rust 侧约 8,600 行，**全部未编译**。`main` 原样未动。
+- 分支 `dev`。**Phase 2 写到 F 步开头**：A、B、C、D、E 五步**已推送，CI 全绿**（12-18 晚，run 50219290314：全部 crate 编译、clippy 零警告、测试全过；首轮编译 13 轮，抓出十几个真 bug，记录在 `docs/plan/phase2-worklog.md`）。以 `git log --oneline -40` 和 `git status` 为准；工作区干净。`main` 原样未动。
 - **先读 `docs/plan/phase2-worklog.md`**：每一步的提交、文件、端点、本地怎么查、风险、等用户决定的事，都在那里。
-- 接下来按顺序：F（Prompt 组装，入口在 §11.2 末尾）→ G → H → I（最后统一本地检查、推送、按 Actions 修）。每次开工先把对应 todo 标成进行中。
+- 接下来按顺序：F（Prompt 组装，入口在 §11.2 末尾）→ G → H → I。**每一步本地写完、本地检查通过就推**（12-18 晚改的规则），错在当步修掉。每次开工先把对应 todo 标成进行中。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
 - **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
 

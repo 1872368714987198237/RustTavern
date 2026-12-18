@@ -1,10 +1,10 @@
 # Phase 2 工作日志
 
-接手的人（或压缩后的我）先读这份，再读 `rewrite.md` 的 §10、§11。写于 12-18，A–E 五步本地完成、F 刚开工时。
+接手的人（或压缩后的我）先读这份，再读 `rewrite.md` 的 §10、§11。写于 12-18，A–E 五步写完时；同日晚更新：**地基已在 Actions 上编译通过**。
 
 ## 一句话现状
 
-Phase 2 的 A 到 E 五步已在本地写完并提交，**一行都没有编译过**，**没有推送**。GitHub 上的 `dev` 停在 `cac941f`，那一次 CI 是红的（两个小错，本地早已修好）。用户要求：整个 Phase 2 本地写完、本地检查通过后，才推送一次——每推一次失败 CI 就会给用户发一封邮件。
+Phase 2 的 A 到 E 五步（REST 门面、正则、渲染、宏、世界书）**已推送，CI 全绿**：全部 crate 编译、clippy 零警告、所有测试通过（run 50219290314，提交 `0cc05d6`）。F（Prompt 组装）刚开工，还没有写代码。推送规则 12-18 晚改了：步骤本地写完、本地检查通过就推，CI 失败的邮件对用户是"还在干活"的信号（见文末）。
 
 ## 怎么确认现状
 
@@ -12,7 +12,7 @@ Phase 2 的 A 到 E 五步已在本地写完并提交，**一行都没有编译�
 cd ~/RustTavern && git status --short && git log --oneline -18
 ```
 
-工作区应当干净；`cac941f` 之后应当有 17 个提交。
+工作区应当干净；`cac941f` 之后应当有 36 个左右的提交（以 `git log --oneline -40` 为准）。
 
 ## 本地检查（每次提交前都跑，目前全绿）
 
@@ -25,7 +25,7 @@ node --test tests/api-v1-routes-contract.test.mjs       # 路由表 = docs/api/v
 node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败是已知的环境性失败（缺构建产物）
 ```
 
-这些检查**看不到类型错误**。真正的编译只在 GitHub Actions 上发生。
+这些检查**看不到类型错误**。真正的编译只在 GitHub Actions 上发生。推 `dev` 自动跑 `ci.yml`；注意：一次推送如果**最后一个提交只改了文档**，GitHub 不会启动工作流——这时用 `gh workflow run ci.yml --ref dev` 手动跑（已加 `workflow_dispatch`）。读错：`node scripts/local-rust-tools/ci-errors.mjs <run-id> "rust"`；完整的测试输出用 `gh run view <run-id> --log --job <job-id>` 存成文件再 grep。
 
 ## 每一步做了什么
 
@@ -70,16 +70,45 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 
 范围、入口、调用链都在 `rewrite.md` §11.2 末尾。下一步从那里开始。
 
+## 首轮编译的记录（12-18，13 轮，约 45 分钟）
+
+8,600 行从没编译过的代码，第一轮到绿用了 13 次推送。按轮次：
+
+1. tt-domain 7 个类型错：`rand::random::<usize>()` 不存在（rand 0.9 不给 usize）、chrono 的月份是 u32 要转 usize、`CharacterFilter` 少 `Serialize`、测试里把值借出去又移动。
+2. clippy 3 条：文档列表续行要缩进、`starts_with` 后再切片要改 `strip_prefix`、`Default::default()` 后立刻赋值字段要改结构体更新语法。
+3. 26 个：comrak 0.39 的 `format_html` 写的是 `io::Write`（字节，不是 `fmt::Write`）、ammonia 4 的 `clean` 返回 `Document` 不是 `Result`、`mod`/`use` 少分号、闭包要 `mut`、`match` 两臂类型不同、`async` 块里的错误类型要标注。
+4. 6 个：`Arc<Concrete>` 到 `Arc<dyn Trait>` 要显式 `as`、`pub(crate) use` 的类型对外不可见、测试里局部变量遮住了同名辅助函数。
+5. 1 个：测试模块少了 `use serde_json::Value`。
+6. 编译全过，**29 个测试失败**——这才是真正的收获，见下。
+7–13. 29 → 4 → 1 → 0。
+
+测试抓出来的**真 bug**（每个都是照旧前端写的，代码写错了）：
+
+- 正则：`{{match}}` 是 9 个字符，我按 8 个切的，整条别名替换从来没生效过；`<CHAR>` 是 6 个字符，我按 5 个算。
+- 宏：`{{if}}` 的真假判断写反了（`falsy != inverted`，应为 `==`）——所有条件分支都走反；宏名没有转小写就匹配（旧引擎是大小写不敏感的），所以 `{{idleDuration}}`、`{{mesExamples}}` 全都不认；`mesExamples` 还拼成了 `msexamples`；`}}}` 时旧词法器是贪婪的，单个 `}` 属于内容；`addvar` 对空的当前值不该拼出 `0`。
+- 世界书：装饰器常量带着 `@@` 前缀，比较前又只剥了一个 `@`，`@@activate` / `@@dont_activate` 全部失效。
+- 渲染：ammonia 不认 `data-*` 这种通配，要用 `add_generic_attribute_prefixes`——`data-render` 标记和 `<style>` 占位符都被它剥掉了；HTML 阶段的规则在报告里出现了两次。
+- 时间宏：`Do` 的 `o` 没有一起消费；`L` 格式少了一个斜杠。
+- 正则脚本：`minDepth: -1` 应当表示不限。
+
+**测试自己的期望写错的**（代码是对的，按记忆写的期望错了）：comrak 输出 `<br>`、`<hr>` 而不是 `<br />`；代码段里的引号不转义；trim strings 也作用于 `{{match}}`（旧代码就是这样）；世界书的 loops 把"什么都没新激活"的那一轮也算进去（旧代码 `count++` 在循环开头）；还有一个期望里凭空多了一个空格，查了三轮才发现输入里根本没有那个空格。
+
+教训（已写进 AGENTS.md）：
+
+- 用 JavaScript 的 `String.replace(a, b)` 改 Rust 源码时，`b` 里的 `$$`、`$&`、`$1`、`$<…>` 会被当成替换模式——一条测试被搅乱过。改源码用 `edit` 工具，或者 `s.replace(a, () => b)`。
+- 改文件的脚本失败了，后面的 `git push` 却照样跑了。链式命令用 `&&`，并且确认"edited"输出。
+- 没有 cargo 时，把可疑的 Rust 函数逐行翻成 JavaScript 跑一遍，两次都直接定位了 bug（`if` 的真假、`}}}` 规则）。
+
 ## 风险，按可能性排
 
-1. **全部未编译。** 最可能出错的地方：新 crate `tt-adapter-render` 里 comrak / ammonia 的 API 用法（按记忆写的）；serde 的几个自定义反序列化；闭包和生命周期的细节。每处我都读了两遍，但没有编译器兜底。预计第一轮编译会有一批错误。
-2. 代码越多，叠在上面的修正越贵。A–E 是 F–I 的地基；如果地基有系统性问题（比如某个 trait 的形状不对），越晚发现越贵。
-3. 没有真实数据跑过。冒烟脚本和 HTML 快照要等服务器能在手机上跑起来（独立目录、数据副本、另一个端口——用户明确要求之前先问）。
+1. 没有真实数据跑过。冒烟脚本和 HTML 快照要等服务器能在手机上跑起来（独立目录、数据副本、另一个端口——用户明确要求之前先问）。Termux 包每次推送后可以手动出（`gh workflow run termux-dev.yml --ref dev`）。
+2. 本地检查看不见类型错误。F 到 I 每一步写完就推，错在当步修掉。
+3. 测试是照旧代码写的，不是跑旧代码对比出来的。行为的最终裁判还是真机上和旧前端并排比。
 
 ## 用户已决定的事（12-18 晚）
 
 - **不加"静默编译检查"工作流。** 推 `dev` 让 Actions 编译；CI 失败的邮件是"还在干活"的信号，用户接受。
-- **地基先编译。** A–E 写完就推，不等整个 Phase 2。之后的规则：步骤本地写完、本地检查通过就推。
+- **按地基检查点推送。** 步骤本地写完、本地检查通过就推。AGENTS.md 和 `rewrite.md` §0 已改。
 
 ## 下一步
 

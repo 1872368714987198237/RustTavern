@@ -1265,6 +1265,7 @@ const STYLE_LINE_RULES = [
         true,
     ],
     ['ptr_arg', /:\s*&(?:Vec|String|PathBuf)\s*<|:\s*&(?:String|PathBuf)\b/, 'owning type behind a reference: take a slice / &str / &Path'],
+    ['ok_expect', /\.ok\(\)\s*\.expect\(/, 'expect() on the Result itself; unwrap_or_else / match when the error has no Debug'],
     ['comparison_to_empty', /[!=]=\s*""|""\s*[!=]=/, 'compare with is_empty()', true],
     ['bool_comparison', /\b(?:true|false)\s*[!=]=|[\w)\]]\s*[!=]=\s*(?:true|false)\b/, 'a boolean does not need == true'],
     ['redundant_pattern_matching', /\bif\s+let\s+(?:Ok|Some|Err)\(_\)\s*=/, 'is_ok() / is_some() / is_err()'],
