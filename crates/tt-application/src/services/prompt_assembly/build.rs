@@ -407,9 +407,12 @@ impl PromptAssembler {
             orders.insert(DEFAULT_ORDER);
             let mut role_messages: Vec<Slot> = Vec::new();
             for order in orders.iter().rev() {
-                let own = at_depth.iter().filter(|prompt| prompt.definition.injection_order == *order);
                 for role in ["system", "user", "assistant"] {
-                    let mut parts: Vec<String> = own.filter(|prompt| prompt.definition.role == role).map(|prompt| prompt.content.clone()).collect();
+                    let mut parts: Vec<String> = at_depth
+                        .iter()
+                        .filter(|prompt| prompt.definition.injection_order == *order && prompt.definition.role == role)
+                        .map(|prompt| prompt.content.clone())
+                        .collect();
                     if *order == DEFAULT_ORDER {
                         let mut values: BTreeMap<&str, &ExtensionPrompt> = BTreeMap::new();
                         for prompt in extensions.iter().filter(|prompt| prompt.position == ExtensionPrompt::IN_CHAT && !prompt.value.is_empty()) {
@@ -599,7 +602,7 @@ impl PromptAssembler {
     pub async fn assemble(&self, request: &AssembleRequest) -> Result<AssembledPrompt, AssemblyError> {
         let settings = &request.settings;
         let kind = request.generation_type;
-        let mut prompts = self.prepare_prompts(request);
+        let prompts = self.prepare_prompts(request);
         let max_context = request.max_context.unwrap_or(settings.openai_max_context);
         let max_reply = request.max_reply.unwrap_or(settings.openai_max_tokens);
         let mut completion = ChatCompletion::new(max_context, max_reply);
@@ -673,14 +676,15 @@ impl PromptAssembler {
 
         let mut stats = HistoryStats::default();
         stats.total = oldest_first.iter().filter(|slot| !slot.injected).count();
-        let mut examples_sent = 0usize;
-        if settings.pin_examples {
-            examples_sent = self.populate_examples(&mut completion, &prompts, settings, &request.examples).await?;
+        // Pinned examples are paid for before the history; otherwise the history wins.
+        let examples_sent = if settings.pin_examples {
+            let sent = self.populate_examples(&mut completion, &prompts, settings, &request.examples).await?;
             self.populate_history(&mut completion, &prompts, request, oldest_first, &mut stats).await?;
+            sent
         } else {
             self.populate_history(&mut completion, &prompts, request, oldest_first, &mut stats).await?;
-            examples_sent = self.populate_examples(&mut completion, &prompts, settings, &request.examples).await?;
-        }
+            self.populate_examples(&mut completion, &prompts, settings, &request.examples).await?
+        };
 
         completion.free(controls.tokens());
         completion.add(controls, None)?;
@@ -867,7 +871,7 @@ mod tests {
         assert_eq!(prompt.history_dropped, 5);
         assert_eq!(prompt.budget_left, 0);
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert!(contents.ends_with(["[Start a new Chat]", "m5", "m6", "m7", "JAIL"]), "{contents:?}");
+        assert!(contents.ends_with(&["[Start a new Chat]", "m5", "m6", "m7", "JAIL"]), "{contents:?}");
         assert_eq!(contents[contents.len() - 6], "[Start a new Chat]", "the new-chat marker leads the history");
     }
 
@@ -876,10 +880,10 @@ mod tests {
         let mut request = request(settings(json!({})), history(2));
         request.max_context = Some(10);
         let error = assembler().assemble(&request).await.unwrap_err();
-        assert!(matches!(error, AssemblyError::Budget(BudgetExceeded(id)) if id == "main"), "{error:?}");
+        assert!(matches!(&error, AssemblyError::Budget(BudgetExceeded(id)) if id == "main"), "{error:?}");
         request.max_context = Some(18);
         let error = assembler().assemble(&request).await.unwrap_err();
-        assert!(matches!(error, AssemblyError::Budget(BudgetExceeded(id)) if id == "worldInfoBefore"), "{error:?}");
+        assert!(matches!(&error, AssemblyError::Budget(BudgetExceeded(id)) if id == "worldInfoBefore"), "{error:?}");
     }
 
     #[tokio::test]
