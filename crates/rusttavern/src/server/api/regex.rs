@@ -297,6 +297,8 @@ pub async fn apply(
 /// Lets the compiler prove the wire shapes.
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     #[test]
