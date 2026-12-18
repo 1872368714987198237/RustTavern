@@ -461,6 +461,8 @@ E 步读出来的要点（12-18，读了一半，接着读 `checkWorldInfoIntern
 - 扫描状态：INITIAL → RECURSION → NONE；`world_info_max_recursion_steps` 限制轮数；预算 = `world_info_budget% × maxContext`（有上限 `world_info_budget_cap`）。
 - `WorldInfoBuffer`：要扫描的文本（按 scanDepth 取最近的消息，加注入的提示词、角色卡字段），`getExternallyActivated`、`addInject`。`WorldInfoTimedEffects`：根据聊天历史里条目的出现与消息数算 sticky / cooldown / delay。两个类都在同一文件里，实现时对照。
 
+**E 步已在本地写完（12-18）**：`tt-domain/src/models/world_info_entry.rs`（条目模型、默认值、`WorldInfoSettings::from_document`），`tt-application/src/services/world_info_activation/`（`scan.rs` 是算法：定时效果、递归等级、每轮的筛选顺序、装饰器、主 / 次关键词与四种逻辑、正则关键词、分组（sticky 优先、评分、覆盖、权重）、概率、预算、递归、最少激活数、结果分桶与顺序；`mod.rs` 是书的来源与排序 `collect_entries`、扫描文本、token 估算），`POST /api/v1/worldinfo/activate`。与旧前端的两处差别：定时效果按 `书名.uid` 识别条目（旧前端用 JSON 哈希）；预算用估算的 token 数。**下一步 F**：用户的四种 Custom 格式都是 chat completion，所以 instruct / context 模板不做；范围是 chat completion 的 Prompt 组装——预设的 `prompts` + `prompt_order`（含按角色的顺序、`character_id` 100001 为默认）、消息收集与 token 截断、世界书的 before / after / depth 插入、思维链、Function Calling 循环放到 G。
+
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
 | 规范来源 | 行数 |
