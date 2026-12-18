@@ -156,7 +156,6 @@ pub enum VariableValue {
 }
 
 impl VariableValue {
-    /// How the legacy `normalize` printed it.
     /// JavaScript's idea of a falsy value: `0`, `''`, `null`, `false`.
     fn is_falsy(&self) -> bool {
         match self {
@@ -166,6 +165,7 @@ impl VariableValue {
         }
     }
 
+    /// How the legacy `normalize` printed it.
     pub fn to_display(&self) -> String {
         match self {
             VariableValue::Text(text) => text.clone(),
