@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(replace_match_alias(&script.replace_string), "$$ $& $<unclosed", "the alias pass leaves it alone");
         let parsed = js_regex::parse(&script.find_regex).expect("/b/ parses");
         assert_eq!((parsed.pattern.as_str(), parsed.flags.as_str()), ("b", ""), "the literal parses to b");
-        let flags = js_regex::regress_flags(&parsed.flags).ok().expect("no flags");
+        let flags = match js_regex::regress_flags(&parsed.flags) { Ok(flags) => flags, Err(_) => panic!("no flags") };
         let mut cache = RegexCache::new(4);
         let compiled = cache.get_or_compile(&parsed.pattern, &flags).expect("compiles");
         let ranges: Vec<(usize, usize)> = compiled.find_iter("abc").map(|m| (m.start(), m.end())).collect();
