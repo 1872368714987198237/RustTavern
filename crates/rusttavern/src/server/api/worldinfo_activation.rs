@@ -98,8 +98,8 @@ pub(crate) async fn activation(
     max_context: Option<f64>,
     dry_run: bool,
 ) -> Result<(Activation, WorldInfoSettings, usize), ApiError> {
-    let settings = WorldInfoSettings::from_document(&document);
-    let books = load_books(&state, &document, resolved.card.as_ref(), resolved.chat.as_ref()).await?;
+    let settings = WorldInfoSettings::from_document(document);
+    let books = load_books(state, document, resolved.card.as_ref(), resolved.chat.as_ref()).await?;
     let entries = Arc::new(collect_entries(&books, settings.character_strategy));
     let scripts: Arc<Vec<RegexScript>> = Arc::new(resolved.scripts.clone().into_scripts());
 
