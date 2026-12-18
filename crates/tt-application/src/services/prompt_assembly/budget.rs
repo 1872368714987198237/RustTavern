@@ -265,13 +265,16 @@ impl ChatCompletion {
         if !self.can_afford(tokens) {
             return Err(BudgetExceeded(collection.identifier));
         }
+        for message in &collection.messages {
+            self.counts.add(message.kind, message.tokens);
+        }
+        self.budget -= tokens as i64;
         match position {
             Some(index) => {
                 self.slots.insert(index, collection);
             }
             None => self.tail.push(collection),
         }
-        self.book(tokens, CountKind::Prompt);
         Ok(())
     }
 

@@ -103,9 +103,10 @@ pub struct ExtensionPrompt {
     pub position: i64,
     #[serde(default)]
     pub depth: Option<u32>,
-    /// 0 system, 1 user, 2 assistant; for the chat injections.
+    /// 0 system, 1 user, 2 assistant; for the chat injections. `None` fits
+    /// every role.
     #[serde(default)]
-    pub role: i64,
+    pub role: Option<i64>,
 }
 
 impl ExtensionPrompt {
@@ -121,10 +122,18 @@ impl ExtensionPrompt {
         }
     }
 
+    fn role_code(role: &str) -> i64 {
+        match role {
+            "user" => 1,
+            "assistant" => 2,
+            _ => 0,
+        }
+    }
+
     fn api_role(&self) -> &'static str {
         match self.role {
-            1 => "user",
-            2 => "assistant",
+            Some(1) => "user",
+            Some(2) => "assistant",
             _ => "system",
         }
     }
@@ -268,6 +277,7 @@ impl PromptAssembler {
                 definition: PromptDefinition {
                     identifier: identifier.to_string(),
                     role: role.to_string(),
+                    system_prompt: true,
                     ..Default::default()
                 },
                 content: self.expand(&content),
@@ -417,7 +427,7 @@ impl PromptAssembler {
                         let mut values: BTreeMap<&str, &ExtensionPrompt> = BTreeMap::new();
                         for prompt in extensions.iter().filter(|prompt| prompt.position == ExtensionPrompt::IN_CHAT && !prompt.value.is_empty()) {
                             let depth_matches = prompt.depth.is_none_or(|d| d == depth);
-                            let role_matches = prompt.role == 0 || prompt.api_role() == role;
+                            let role_matches = prompt.role.is_none_or(|code| code == ExtensionPrompt::role_code(role));
                             if depth_matches && role_matches {
                                 values.insert(prompt.identifier.as_str(), prompt);
                             }
@@ -814,7 +824,7 @@ mod tests {
             }
             _ => base,
         };
-        ChatCompletionSettings::from_documents(Some(&merged), &json!({}))
+        ChatCompletionSettings::from_documents(Some(&merged), &merged)
     }
 
     fn history(count: usize) -> Vec<SourceMessage> {
@@ -852,9 +862,9 @@ mod tests {
     async fn the_parts_stand_in_the_orders_slots_with_the_card_filled_in() {
         let prompt = assembler().assemble(&request(settings(json!({})), history(3))).await.unwrap();
         let sources: Vec<&str> = prompt.messages.iter().map(|message| message.source.as_str()).collect();
-        assert_eq!(sources, ["main", "worldInfoBefore", "personaDescription", "charDescription", "worldInfoAfter", "newMainChat", "chatHistory-3", "chatHistory-2", "chatHistory-1", "jailbreak"]);
+        assert_eq!(sources, ["main", "worldInfoBefore", "personaDescription", "charDescription", "worldInfoAfter", "newMainChat", "chatHistory-1", "chatHistory-2", "chatHistory-3", "jailbreak"], "the newest message carries the highest number");
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert_eq!(contents, ["MAIN", "[sword]", "Bob the user", "A doctor", "[shield]", "[Start a new Chat]", "m0", "m1", "m2", "JAIL"], "the default wi_format wraps {{0}}; empty parts vanish");
+        assert_eq!(contents, ["MAIN", "sword", "Bob the user", "A doctor", "shield", "[Start a new Chat]", "m0", "m1", "m2", "JAIL"], "the default wi_format is {0} itself; empty parts vanish");
         assert_eq!(prompt.parts, ["main", "worldInfoBefore", "personaDescription", "charDescription", "worldInfoAfter", "chatHistory", "jailbreak"]);
         assert_eq!(prompt.history_sent, 3);
         assert_eq!(prompt.token_counts.conversation, 3 * 6);
@@ -863,10 +873,10 @@ mod tests {
 
     #[tokio::test]
     async fn history_is_cut_at_the_budget_from_the_oldest_end() {
-        // Mandatory parts: 8 + 10 + 16 + 12 + 12 + 8 + 22 = 88, and 3 for priming. A message is 6.
-        // With 109 the three newest fit exactly and the fifth-newest does not.
+        // Mandatory parts: 8 + 9 + 16 + 12 + 10 + 8 + 22 = 85, and 3 for priming. A message is 6.
+        // With 106 the three newest fit exactly and the next one does not.
         let mut request = request(settings(json!({})), history(8));
-        request.max_context = Some(109);
+        request.max_context = Some(106);
         request.max_reply = Some(0);
         let prompt = assembler().assemble(&request).await.unwrap();
         assert_eq!(prompt.history_sent, 3, "{:?}", prompt.messages.iter().map(|m| &m.content).collect::<Vec<_>>());
@@ -880,12 +890,13 @@ mod tests {
     #[tokio::test]
     async fn mandatory_parts_that_do_not_fit_are_an_error() {
         let mut request = request(settings(json!({})), history(2));
-        request.max_context = Some(10);
-        let error = assembler().assemble(&request).await.unwrap_err();
-        assert!(matches!(&error, AssemblyError::Budget(BudgetExceeded(id)) if id == "main"), "{error:?}");
-        request.max_context = Some(18);
+        // The world info before the main prompt is placed first, so it is what fails first.
+        request.max_context = Some(11);
         let error = assembler().assemble(&request).await.unwrap_err();
         assert!(matches!(&error, AssemblyError::Budget(BudgetExceeded(id)) if id == "worldInfoBefore"), "{error:?}");
+        request.max_context = Some(19);
+        let error = assembler().assemble(&request).await.unwrap_err();
+        assert!(matches!(&error, AssemblyError::Budget(BudgetExceeded(id)) if id == "main"), "{error:?}");
     }
 
     #[tokio::test]
@@ -905,8 +916,8 @@ mod tests {
         let mut request = request(base.clone(), history(4));
         request.inputs = PromptInputs::default();
         request.extension_prompts = vec![
-            ExtensionPrompt { identifier: "customDepthWI_1_system".to_string(), value: "WI".to_string(), position: 1, depth: Some(1), role: 0 },
-            ExtensionPrompt { identifier: "customDepthWI_0_user".to_string(), value: "AT END".to_string(), position: 1, depth: Some(0), role: 1 },
+            ExtensionPrompt { identifier: "customDepthWI_1_system".to_string(), value: "WI".to_string(), position: 1, depth: Some(1), role: Some(0) },
+            ExtensionPrompt { identifier: "customDepthWI_0_user".to_string(), value: "AT END".to_string(), position: 1, depth: Some(0), role: Some(1) },
         ];
         base.prompt_order[0].order.retain(|entry| entry.identifier != "worldInfoBefore" && entry.identifier != "personaDescription" && entry.identifier != "charDescription");
         let prompt = assembler().assemble(&request).await.unwrap();
@@ -924,13 +935,13 @@ mod tests {
     async fn extension_prompts_go_into_main_and_the_author_note_into_the_chat() {
         let mut request = request(settings(json!({})), history(2));
         request.extension_prompts = vec![
-            ExtensionPrompt { identifier: "1_memory".to_string(), value: "SUMMARY".to_string(), position: 2, depth: None, role: 0 },
-            ExtensionPrompt { identifier: "custom_extra".to_string(), value: "EXTRA".to_string(), position: 0, depth: None, role: 0 },
-            ExtensionPrompt { identifier: "2_floating_prompt".to_string(), value: "NOTE".to_string(), position: 1, depth: Some(0), role: 0 },
+            ExtensionPrompt { identifier: "1_memory".to_string(), value: "SUMMARY".to_string(), position: 2, depth: None, role: Some(0) },
+            ExtensionPrompt { identifier: "custom_extra".to_string(), value: "EXTRA".to_string(), position: 0, depth: None, role: Some(0) },
+            ExtensionPrompt { identifier: "2_floating_prompt".to_string(), value: "NOTE".to_string(), position: 1, depth: Some(0), role: Some(0) },
         ];
         let prompt = assembler().assemble(&request).await.unwrap();
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert_eq!(contents, ["SUMMARY\nMAIN\nEXTRA", "[sword]", "Bob the user", "A doctor", "[shield]", "[Start a new Chat]", "m0", "m1", "NOTE", "JAIL"]);
+        assert_eq!(contents, ["SUMMARY", "MAIN", "EXTRA", "sword", "Bob the user", "A doctor", "shield", "[Start a new Chat]", "m0", "m1", "NOTE", "JAIL"], "extension prompts sit inside main's slot as messages of their own unless squashed");
     }
 
     #[tokio::test]
@@ -941,12 +952,12 @@ mod tests {
         let prompt = assembler().assemble(&request).await.unwrap();
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
         assert_eq!(&contents[5..9], ["[Example Chat]", "Hi.", "Hello.", "[Example Chat]"], "{contents:?}");
-        assert_eq!(contents[10], "Bob: m1", "names_behavior 2 puts the name in front");
+        assert_eq!(contents[11], "Bob: m1", "names_behavior 2 puts the name in front");
         assert_eq!(prompt.examples_sent, 2);
 
-        // The second dialogue costs 18 + 8 = 26; 25 short of room, it is left out whole.
+        // The second dialogue costs 18 + 8 = 26. With 25 tokens left when its turn comes it is left out whole.
         let mut tight = request.clone();
-        tight.max_context = Some(prompt.total_tokens - 20);
+        tight.max_context = Some(prompt.total_tokens + 102);
         let tight = assembler().assemble(&tight).await.unwrap();
         assert_eq!(tight.examples_sent, 1, "{:?}", tight.messages.iter().map(|m| &m.content).collect::<Vec<_>>());
     }
@@ -989,7 +1000,7 @@ mod tests {
         request.inputs.jailbreak_prompt_override = Some("POST".to_string());
         let prompt = assembler().assemble(&request).await.unwrap();
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert_eq!(contents, ["CUSTOM\n[sword]\nBob the user\nA doctor", "[Start a new Chat]", "m0", "m1", "POST"], "{contents:?}");
+        assert_eq!(contents, ["CUSTOM\nsword\nBob the user\nA doctor\nshield", "[Start a new Chat]", "m0", "m1", "POST"], "{contents:?}");
         assert_eq!(prompt.messages[0].source, "main", "the merged message keeps the first one's identifier");
     }
 

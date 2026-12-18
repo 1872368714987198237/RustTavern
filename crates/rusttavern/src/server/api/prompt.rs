@@ -263,7 +263,7 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
             value: entry.entries.join("\n"),
             position: ExtensionPrompt::IN_CHAT,
             depth: Some(entry.depth as u32),
-            role: role_code(&entry.role),
+            role: Some(role_code(&entry.role)),
         });
     }
     let note_value = match (persona_position, note.as_ref()) {
@@ -277,7 +277,7 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
             value: note_value.unwrap_or_default(),
             position: note.position,
             depth: note.depth,
-            role: note.role,
+            role: Some(note.role),
         });
     }
     let persona_in_prompt = !persona.is_empty() && persona_position == 0;
@@ -287,7 +287,7 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
             value: persona.clone(),
             position: ExtensionPrompt::IN_CHAT,
             depth: Some(persona_depth),
-            role: 0,
+            role: Some(0),
         });
     }
 

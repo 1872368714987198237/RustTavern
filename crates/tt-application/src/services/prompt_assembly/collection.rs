@@ -159,7 +159,7 @@ mod tests {
     fn the_order_is_kept_with_a_disabled_main_as_an_empty_placeholder() {
         let collection = PromptCollection::from_settings(&settings(), GenerationType::Normal, &|text| text.replace("{{x}}", "there"));
         let ids: Vec<&str> = collection.collection.iter().map(Prompt::identifier).collect();
-        assert_eq!(ids, ["main", "hist", "user1", "swipeOnly", "deep"], "a prompt the list lacks is dropped");
+        assert_eq!(ids, ["main", "hist", "user1", "deep"], "a prompt the list lacks is dropped, and one for other generation types too");
         assert_eq!(collection.get("main").unwrap().content, "", "disabled main stays in, empty");
         assert_eq!(collection.index("hist"), Some(1));
         assert_eq!(collection.user_relative().count(), 1);
@@ -170,10 +170,11 @@ mod tests {
     #[test]
     fn triggers_and_expansion_apply() {
         let collection = PromptCollection::from_settings(&settings(), GenerationType::Normal, &|text| format!("<{text}>"));
-        assert_eq!(collection.get("swipeOnly").unwrap().content, "<s>", "no trigger list means every type");
         assert_eq!(collection.get("user1").unwrap().content, "<u>");
+        assert_eq!(collection.get("deep").unwrap().content, "<d>");
         let swipe = PromptCollection::from_settings(&settings(), GenerationType::Swipe, &|text| text.to_string());
-        assert_eq!(swipe.get("user1").unwrap().content, "u");
+        assert_eq!(swipe.get("swipeOnly").unwrap().content, "s", "its trigger names this type");
+        assert_eq!(swipe.index("deep"), Some(4));
     }
 
     #[test]
@@ -191,6 +192,6 @@ mod tests {
             extension: false,
         };
         collection.set(extra);
-        assert_eq!(collection.index("worldInfoBefore"), Some(5));
+        assert_eq!(collection.index("worldInfoBefore"), Some(4));
     }
 }
