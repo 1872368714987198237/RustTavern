@@ -514,7 +514,7 @@ mod tests {
             "replaceString": "[$1|{{MATCH}}]",
             "trimStrings": ["remove"],
         }));
-        assert_eq!(run(&[groups], "a <x>keep remove</x> z").text, "a [keep |keep ] z");
+        assert_eq!(run(&[groups], "a <x>keep remove</x> z").text, "a [keep |<x>keep </x>] z", "trim strings reach the whole match too");
 
         let named = script(serde_json::json!({ "findRegex": "(?<first>\\w+)\\s+(?<second>\\w+)", "replaceString": "$<second> $<first>" }));
         assert_eq!(run(&[named], "hello world").text, "world hello");

@@ -443,7 +443,9 @@ mod tests {
     #[test]
     fn the_hash_flag_keeps_a_blocks_whitespace() {
         let mut env = env();
+        env.variables.set(Scope::Local, "a", crate::macros::env::VariableValue::Number(1.0));
         assert_eq!(expand("a{{#if .a}}  x  {{/if}}b", &mut env), "a  x  b");
+        assert_eq!(expand("a{{if .a}}  x  {{/if}}b", &mut env), "axb", "without the flag the block is trimmed");
     }
 
     #[test]

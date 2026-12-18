@@ -59,8 +59,8 @@ pub fn format_moment(now: &NaiveDateTime, pattern: &str) -> String {
         }
         let run = chars[index..].iter().take_while(|&&c| c == ch).count();
         out.push_str(&token(now, ch, run, &chars[index + run..]));
-        // `Do` is one token: the `o` is consumed with the `d`.
-        let extra = usize::from(ch == 'd' && run == 1 && chars.get(index + run) == Some(&'o'));
+        // `Do` and `do` are one token each: the `o` is consumed with the `D`.
+        let extra = usize::from((ch == 'd' || ch == 'D') && run == 1 && chars.get(index + run) == Some(&'o'));
         index += run + extra;
     }
     out

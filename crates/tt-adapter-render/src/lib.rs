@@ -68,7 +68,7 @@ mod tests {
         let html = render("“curly” and 「corner」");
         assert!(html.contains("<q>“curly”</q>") && html.contains("<q>「corner」</q>"), "{html}");
         let html = render("`\"code\"`");
-        assert!(html.contains("<code>&quot;code&quot;</code>") && !html.contains("<q>"), "{html}");
+        assert!(html.contains("<code>\"code\"</code>") && !html.contains("<q>"), "{html}");
     }
 
     #[test]
