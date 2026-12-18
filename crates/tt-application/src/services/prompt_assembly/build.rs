@@ -883,13 +883,13 @@ mod tests {
         assert_eq!(prompt.history_dropped, 5);
         assert_eq!(prompt.budget_left, 0);
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert!(contents.ends_with(&["[Start a new Chat]", "m5", "m6", "m7", "JAIL"]), "{contents:?}");
-        assert_eq!(contents[contents.len() - 6], "[Start a new Chat]", "the new-chat marker leads the history");
+        assert!(contents.ends_with(&["[Start a new Chat]", "m5", "m6", "m7", "JAIL"]), "the new-chat marker leads what fits: {contents:?}");
     }
 
     #[tokio::test]
     async fn mandatory_parts_that_do_not_fit_are_an_error() {
         let mut request = request(settings(json!({})), history(2));
+        request.max_reply = Some(0);
         // The world info before the main prompt is placed first, so it is what fails first.
         request.max_context = Some(11);
         let error = assembler().assemble(&request).await.unwrap_err();
@@ -926,7 +926,7 @@ mod tests {
         // Depth 0 goes after the newest message; depth 1 before it. The higher order goes first,
         // and each (order, role) pair is its own message; the extension prompt joins order 100.
         assert_eq!(contents, ["MAIN", "[Start a new Chat]", "m0", "m1", "m2", "DEEP", "DEEP2", "WI", "m3", "AT END", "JAIL"], "{contents:?}");
-        assert_eq!(roles, ["system", "system", "assistant", "user", "assistant", "system", "user", "system", "assistant", "user", "system"]);
+        assert_eq!(roles, ["system", "system", "assistant", "user", "assistant", "system", "user", "system", "user", "user", "system"]);
         assert_eq!(prompt.history_sent, 4, "injections do not count as history");
         assert_eq!(prompt.history_dropped, 0);
     }
