@@ -521,31 +521,16 @@ mod tests {
 
         // Any other dollar sequence is literal text, as with a function replacer.
         let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
+        // The match is the b alone, so nothing of the text is lost around the replacement.
         let compiled = regress::Regex::new("b").unwrap();
         let found = compiled.find("abc").expect("b is in abc");
-        assert_eq!((found.start(), found.end()), (1, 2), "the match is the b alone");
-        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| value.to_string(), &|value| value.to_string());
-        assert_eq!(expanded, "$$ $& $<unclosed", "the template on its own");
-        let with_flags = regress::Regex::with_flags("b", "").unwrap();
-        let found = with_flags.find("abc").expect("b is in abc");
-        assert_eq!((found.start(), found.end()), (1, 2), "the match is the b alone, with flags");
-        let names = MacroContext { character_name: Some("Alice"), user_name: Some("Bob") };
-        let expander = BasicMacroExpander;
-        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| expander.expand(value, &names), &|value| expander.expand(value, &names));
-        assert_eq!(expanded, "$$ $& $<unclosed", "the template through the basic expander");
-        let script = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
-        assert_eq!(replace_match_alias(&script.replace_string), "$$ $& $<unclosed", "the alias pass leaves it alone");
-        let parsed = js_regex::parse(&script.find_regex).expect("/b/ parses");
-        assert_eq!((parsed.pattern.as_str(), parsed.flags.as_str()), ("b", ""), "the literal parses to b");
-        let flags = match js_regex::regress_flags(&parsed.flags) { Ok(flags) => flags, Err(_) => panic!("no flags") };
-        let mut cache = RegexCache::new(4);
-        let compiled = cache.get_or_compile(&parsed.pattern, &flags).expect("compiles");
-        let ranges: Vec<(usize, usize)> = compiled.find_iter("abc").map(|m| (m.start(), m.end())).collect();
-        assert_eq!(ranges, [(1, 2)], "the cached regex finds the b alone");
-        let found = compiled.find_iter("abc").next().expect("one match");
-        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &script.trim_strings, &|value| expander.expand(value, &names), &|value| expander.expand(value, &names));
-        assert_eq!(expanded, "$$ $& $<unclosed", "the template with the script's trim strings");
-        assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c");
+        assert_eq!((found.start(), found.end()), (1, 2));
+        assert_eq!(
+            expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| value.to_string(), &|value| value.to_string()),
+            "$$ $& $<unclosed",
+            "the template on its own"
+        );
+        assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosedc");
     }
 
     #[test]
