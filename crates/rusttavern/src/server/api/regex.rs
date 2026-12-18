@@ -16,6 +16,8 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tt_application::dto::character_dto::CharacterDto;
+use tt_application::dto::chat_dto::ChatDto;
 use tt_application::services::macro_service::{MacroService, SettingsFacts, SharedMacros, SystemExtras};
 use tt_application::services::regex_service::{
     CharacterRegex, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
@@ -125,6 +127,10 @@ pub(crate) struct Resolved {
     pub malformed: usize,
     /// The macro environment, shared so that variable changes add up.
     pub macros: Arc<SharedMacros>,
+    /// The open character's card, when the scope names one.
+    pub card: Option<CharacterDto>,
+    /// The chat, when the scope names one.
+    pub chat: Option<ChatDto>,
 }
 
 /// Resolves the scope of a request: which rules apply, and the macro
@@ -215,6 +221,8 @@ pub(crate) async fn resolve(state: &AppState, scope: &ChatScope) -> Result<Resol
         scripts: set,
         malformed: settings.malformed,
         macros: MacroService::shared(environment),
+        card,
+        chat,
     })
 }
 

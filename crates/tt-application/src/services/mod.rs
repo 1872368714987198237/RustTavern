@@ -27,4 +27,5 @@ pub mod theme_service;
 pub mod tokenization_service;
 pub mod user_directory_service;
 pub mod user_media_service;
+pub mod world_info_activation;
 pub mod world_info_service;

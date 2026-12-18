@@ -15,3 +15,4 @@ pub mod theme;
 pub mod upstream_failure;
 pub mod user_directory;
 pub mod world_info;
+pub mod world_info_entry;

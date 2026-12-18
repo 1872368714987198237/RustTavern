@@ -260,6 +260,21 @@ async function main() {
         `${Object.keys(variables.json?.global ?? {}).length} global`,
     );
 
+    const activation = await request('/api/v1/worldinfo/activate', {
+        method: 'POST',
+        body: JSON.stringify({ messages: ['A sword and a shield.'], dry_run: true, ...scope }),
+    });
+    report(
+        'POST /worldinfo/activate answers with buckets and a report',
+        activation.status === 200 &&
+            Array.isArray(activation.json?.before) &&
+            Array.isArray(activation.json?.after) &&
+            Array.isArray(activation.json?.activated) &&
+            activation.json?.settings?.depth !== undefined &&
+            typeof activation.json?.entries_in_scope === 'number',
+        `${activation.json?.entries_in_scope ?? '?'} entries in scope, ${activation.json?.activated?.length ?? '?'} activated`,
+    );
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 

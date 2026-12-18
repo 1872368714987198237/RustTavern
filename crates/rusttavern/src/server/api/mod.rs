@@ -25,6 +25,7 @@ pub mod settings;
 pub mod stream;
 pub mod variables;
 pub mod worldinfo;
+pub mod worldinfo_activation;
 
 use std::sync::Arc;
 
@@ -83,6 +84,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::post(macros::expand),
         )
         .route("/api/v1/variables", axum::routing::get(variables::get))
+        .route(
+            "/api/v1/worldinfo/activate",
+            axum::routing::post(worldinfo_activation::activate_world_info),
+        )
         .route("/api/v1/events", axum::routing::get(stream::events))
         .route(
             "/api/v1/stream/{stream_id}",
@@ -164,7 +169,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 18] = [
+    const DATA_ROUTES: [(&Method, &str); 19] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -182,6 +187,7 @@ mod tests {
         (&Method::POST, "/api/v1/render"),
         (&Method::POST, "/api/v1/macros/expand"),
         (&Method::GET, "/api/v1/variables"),
+        (&Method::POST, "/api/v1/worldinfo/activate"),
         (&Method::GET, "/api/v1/health"),
     ];
 
