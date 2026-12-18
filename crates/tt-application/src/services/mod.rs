@@ -18,6 +18,7 @@ pub mod message_renderer;
 pub mod native_regex_service;
 pub mod preset_service;
 pub mod quick_reply_service;
+pub mod prompt_assembly;
 pub mod regex_service;
 pub mod runtime_paths_service;
 pub mod secret_service;

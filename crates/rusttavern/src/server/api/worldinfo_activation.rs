@@ -20,7 +20,7 @@ use tt_domain::models::regex_script::{RegexContext, RegexPlacement, RegexScript}
 use tt_domain::models::world_info::WorldInfo;
 use tt_domain::models::world_info_entry::WorldInfoSettings;
 
-use super::regex::{ChatScope, body_error, resolve};
+use super::regex::{ChatScope, Resolved, body_error, resolve};
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -75,6 +75,29 @@ pub async fn activate_world_info(
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
 
+    let (activation, settings, entries_in_scope) =
+        activation(&state, &resolved, &document, request.messages.as_deref(), &request.trigger, request.max_context, request.dry_run).await?;
+
+    Ok(Json(ActivateResponse {
+        activation,
+        settings,
+        entries_in_scope,
+    }))
+}
+
+/// Runs the world info scan for a chat: what fires, and where it goes.
+///
+/// Shared by the activation endpoint and prompt assembly. `messages` scans
+/// texts of the caller's choosing instead of the chat's own.
+pub(crate) async fn activation(
+    state: &crate::app::AppState,
+    resolved: &super::regex::Resolved,
+    document: &Value,
+    messages: Option<&[String]>,
+    trigger: &str,
+    max_context: Option<f64>,
+    dry_run: bool,
+) -> Result<(Activation, WorldInfoSettings, usize), ApiError> {
     let settings = WorldInfoSettings::from_document(&document);
     let books = load_books(&state, &document, resolved.card.as_ref(), resolved.chat.as_ref()).await?;
     let entries = Arc::new(collect_entries(&books, settings.character_strategy));
@@ -95,11 +118,11 @@ pub async fn activate_world_info(
             .to_string(),
         scenario: resolved.card.as_ref().map(|card| card.scenario.clone()).unwrap_or_default(),
         creator_notes: resolved.card.as_ref().map(|card| card.creator_notes.clone()).unwrap_or_default(),
-        trigger: request.trigger.clone(),
+        trigger: trigger.to_string(),
     };
 
-    let messages: Vec<String> = match (&request.messages, resolved.chat.as_ref()) {
-        (Some(given), _) => given.clone(),
+    let messages: Vec<String> = match (messages, resolved.chat.as_ref()) {
+        (Some(given), _) => given.to_vec(),
         (None, Some(chat)) => {
             let lines: Vec<ChatLine<'_>> = chat
                 .messages
@@ -123,7 +146,7 @@ pub async fn activate_world_info(
         .unwrap_or_default();
     let character_file_name = resolved.card.as_ref().map(|card| card.avatar.clone());
     let character_tags: Vec<String> = resolved.card.as_ref().map(|card| card.tags.clone()).unwrap_or_default();
-    let max_context = request.max_context.unwrap_or(DEFAULT_CONTEXT);
+    let max_context = max_context.unwrap_or(DEFAULT_CONTEXT);
 
     let scan_request = ScanRequest {
         messages: &messages,
@@ -136,7 +159,7 @@ pub async fn activate_world_info(
         character_tags: &character_tags,
         injects: &[],
         max_context,
-        dry_run: request.dry_run,
+        dry_run,
     };
 
     let macros = Arc::clone(&resolved.macros);
@@ -172,12 +195,7 @@ pub async fn activate_world_info(
     };
     let entries_in_scope = entries.len();
     let activation = activate(&scan_request, &mut hooks);
-
-    Ok(Json(ActivateResponse {
-        activation,
-        settings,
-        entries_in_scope,
-    }))
+    Ok((activation, settings, entries_in_scope))
 }
 
 /// The books in scope: the globally selected ones, the character's, the

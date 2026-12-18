@@ -19,6 +19,7 @@ pub mod groups;
 pub mod macros;
 pub mod personas;
 pub mod presets;
+pub mod prompt;
 pub mod regex;
 pub mod render;
 pub mod settings;
@@ -84,6 +85,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::post(macros::expand),
         )
         .route("/api/v1/variables", axum::routing::get(variables::get))
+        .route("/api/v1/prompt/assemble", axum::routing::post(prompt::assemble))
         .route(
             "/api/v1/worldinfo/activate",
             axum::routing::post(worldinfo_activation::activate_world_info),
@@ -169,7 +171,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 19] = [
+    const DATA_ROUTES: [(&Method, &str); 20] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -188,6 +190,7 @@ mod tests {
         (&Method::POST, "/api/v1/macros/expand"),
         (&Method::GET, "/api/v1/variables"),
         (&Method::POST, "/api/v1/worldinfo/activate"),
+        (&Method::POST, "/api/v1/prompt/assemble"),
         (&Method::GET, "/api/v1/health"),
     ];
 

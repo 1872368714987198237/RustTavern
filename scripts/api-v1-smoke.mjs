@@ -275,6 +275,20 @@ async function main() {
         `${activation.json?.entries_in_scope ?? '?'} entries in scope, ${activation.json?.activated?.length ?? '?'} activated`,
     );
 
+    const assembled = await request('/api/v1/prompt/assemble', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Hello there.' }], max_context: 8000, ...scope }),
+    });
+    report(
+        'POST /prompt/assemble answers with the message list and its sources',
+        assembled.status === 200 &&
+            Array.isArray(assembled.json?.messages) &&
+            typeof assembled.json?.total_tokens === 'number' &&
+            typeof assembled.json?.history_sent === 'number' &&
+            ['tokenizer', 'estimate'].includes(assembled.json?.counting),
+        `${assembled.json?.messages?.length ?? '?'} messages, ${assembled.json?.total_tokens ?? '?'} tokens, counting by ${assembled.json?.counting ?? '?'}`,
+    );
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 
