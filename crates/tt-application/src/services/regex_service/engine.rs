@@ -535,6 +535,16 @@ mod tests {
         assert_eq!(expanded, "$$ $& $<unclosed", "the template through the basic expander");
         let script = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
         assert_eq!(replace_match_alias(&script.replace_string), "$$ $& $<unclosed", "the alias pass leaves it alone");
+        let parsed = js_regex::parse(&script.find_regex).expect("/b/ parses");
+        assert_eq!((parsed.pattern.as_str(), parsed.flags.as_str()), ("b", ""), "the literal parses to b");
+        let flags = js_regex::regress_flags(&parsed.flags).ok().expect("no flags");
+        let mut cache = RegexCache::new(4);
+        let compiled = cache.get_or_compile(&parsed.pattern, &flags).expect("compiles");
+        let ranges: Vec<(usize, usize)> = compiled.find_iter("abc").map(|m| (m.start(), m.end())).collect();
+        assert_eq!(ranges, [(1, 2)], "the cached regex finds the b alone");
+        let found = compiled.find_iter("abc").next().expect("one match");
+        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &script.trim_strings, &|value| expander.expand(value, &names), &|value| expander.expand(value, &names));
+        assert_eq!(expanded, "$$ $& $<unclosed", "the template with the script's trim strings");
         assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c");
     }
 
