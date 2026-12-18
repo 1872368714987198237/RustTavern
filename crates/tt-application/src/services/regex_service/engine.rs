@@ -526,6 +526,15 @@ mod tests {
         assert_eq!((found.start(), found.end()), (1, 2), "the match is the b alone");
         let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| value.to_string(), &|value| value.to_string());
         assert_eq!(expanded, "$$ $& $<unclosed", "the template on its own");
+        let with_flags = regress::Regex::with_flags("b", "").unwrap();
+        let found = with_flags.find("abc").expect("b is in abc");
+        assert_eq!((found.start(), found.end()), (1, 2), "the match is the b alone, with flags");
+        let names = MacroContext { character_name: Some("Alice"), user_name: Some("Bob") };
+        let expander = BasicMacroExpander;
+        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| expander.expand(value, &names), &|value| expander.expand(value, &names));
+        assert_eq!(expanded, "$$ $& $<unclosed", "the template through the basic expander");
+        let script = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
+        assert_eq!(replace_match_alias(&script.replace_string), "$$ $& $<unclosed", "the alias pass leaves it alone");
         assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c");
     }
 
