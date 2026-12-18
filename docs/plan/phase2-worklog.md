@@ -4,7 +4,7 @@
 
 ## 一句话现状
 
-Phase 2 的 A 到 E 五步（REST 门面、正则、渲染、宏、世界书）**已推送，CI 全绿**：全部 crate 编译、clippy 零警告、所有测试通过（run 50219290314，提交 `0cc05d6`）。F（Prompt 组装）刚开工，还没有写代码。推送规则 12-18 晚改了：步骤本地写完、本地检查通过就推，CI 失败的邮件对用户是"还在干活"的信号（见文末）。
+Phase 2 的 A 到 F 六步（REST 门面、正则、渲染、宏、世界书、Prompt 组装）**已推送，CI 全绿**：全部 crate 编译、clippy 零警告、所有测试通过（F 的绿：run 50227542217，提交 `fbdb7ec`）。G（生成状态机与 SSE）还没开工。推送规则 12-18 晚改了：步骤本地写完、本地检查通过就推，CI 失败的邮件对用户是"还在干活"的信号（见文末）。
 
 ## 怎么确认现状
 
@@ -66,9 +66,13 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - 与旧前端的差别：定时效果按 `书名.uid` 识别条目；预算用估算 token。
 - 写这一步时我覆盖了 A 步的 `server/api/worldinfo.rs`，本地检查当场报出，已从 git 恢复。
 
-### F 步：Prompt 组装 — 未写代码
+### F 步：Prompt 组装 — 已推送，CI 绿（12-18，run 50227542217）
 
-范围、入口、调用链都在 `rewrite.md` §11.2 末尾。下一步从那里开始。
+- 代码：`tt-application/src/services/prompt_assembly/`：`settings.rs`（从预设 + 设置文档读 `prompts` / `prompt_order` 和 oai 字段，默认值照 ST）、`collection.rs`（按 `prompt_order` 排好的 prompt 集合，`main` 关闭时留空位）、`budget.rs`（token 预算与消息树：每个 prompt 一个槽位，历史按预算截断，必需要件放不下报错，squash）、`build.rs`（组装链：`preparePromptsForChatCompletion` → `populateChatCompletion` → 深度注入 → `populateChatHistory` / `populateDialogueExamples` → 控制 prompt；外加 `parse_examples`）。
+- 端点：`POST /api/v1/prompt/assemble`（`server/api/prompt.rs`）：把聊天先过 prompt 正则规则，跑世界书激活（E 的函数抽成了 `activation()` 共用），作者注按 `note_interval` 判断，人设按位置，示例从角色卡解析，token 用 `TokenizationService` 的 Claude 分词器数（分词器加载失败时退回估算并在响应里标 `counting: "estimate"`）。
+- 规格是 `openai.js` 的无头入口 `assembleOpenAIChatCompletionPrompt` 那条链（行号见 §11.2 末尾）。不做的：instruct / context 模板、向量、Summary、群聊、附件到消息的 prompt 在 UI 上还没有入口。
+- 首轮：编译 5 轮（`use super::GenerationType` 重复、`#[test]` 和 `#[tokio::test]` 叠在一起、格式串里的 `{0}`、迭代器在循环里被移动、clippy 的 `needless_borrow`），然后 12 个测试失败：3 个真 bug（内置 prompt 被当作用户 prompt 加进去、扩展 prompt 的角色 0 被当成"任意角色"、按槽位加的集合把 token 全记到 `prompt` 名下），其余是期望写错（`wi_format` 默认就是 `{0}` 不带方括号、`chatHistory-N` 的编号方向、扩展 prompt 不 squash 时是独立消息、角色写反、预算算错）。再 2 轮到绿。
+- 测试用字符计数器代替分词器，所以预算数字都是确定的。
 
 ## 首轮编译的记录（12-18，13 轮，约 45 分钟）
 
@@ -112,6 +116,6 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 
 ## 下一步
 
-1. 读 `rewrite.md` §11.2 末尾 F 步的入口，顺着 `assembleOpenAIChatCompletionPrompt` 的调用链读 `openai.js`。
-2. 写 `tt-application/src/services/prompt_assembly/`，端点 `POST /api/v1/prompt/assemble`。
-3. 然后 G（生成状态机与 SSE，含变量保存、usage 校准、真实 token 计数）、H（Slash 首批）、I（收尾：5 个忽略测试、ts-rs、推送、按 Actions 修）。
+1. G：生成状态机 + SSE 协议。先读 `rewrite.md` §11.2 里 G 的设计（事件 `delta` / `html` / `tool_call` / `done` / `error`；swipe / regenerate / continue / impersonate / branch），再读旧前端 `sendOpenAIRequest`（openai.js 4610）与流式解析。F 的 `assemble_for()` 就是 G 要调的组装函数；变量保存的端口方法（改写聊天头）也在这步加。
+2. H：首批 17 个 slash 命令。
+3. I：收尾（5 个忽略测试、ts-rs 导出）。
