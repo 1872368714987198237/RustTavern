@@ -157,6 +157,15 @@ pub enum VariableValue {
 
 impl VariableValue {
     /// How the legacy `normalize` printed it.
+    /// JavaScript's idea of a falsy value: `0`, `''`, `null`, `false`.
+    fn is_falsy(&self) -> bool {
+        match self {
+            VariableValue::Number(number) => *number == 0.0 || number.is_nan(),
+            VariableValue::Text(text) => text.is_empty(),
+            VariableValue::Json(value) => value.is_null() || value == &Value::Bool(false),
+        }
+    }
+
     pub fn to_display(&self) -> String {
         match self {
             VariableValue::Text(text) => text.clone(),
@@ -205,15 +214,6 @@ impl Variables {
             Some(Value::Number(number)) => VariableValue::Number(number.as_f64().unwrap_or(f64::NAN)),
             Some(Value::Bool(value)) => VariableValue::Number(if *value { 1.0 } else { 0.0 }),
             Some(other) => VariableValue::Json(other.clone()),
-        }
-    }
-
-    /// JavaScript's idea of a falsy value: `0`, `''`, `null`, `false`.
-    fn is_falsy(&self) -> bool {
-        match self {
-            VariableValue::Number(number) => *number == 0.0 || number.is_nan(),
-            VariableValue::Text(text) => text.is_empty(),
-            VariableValue::Json(value) => value.is_null() || value == &Value::Bool(false),
         }
     }
 
