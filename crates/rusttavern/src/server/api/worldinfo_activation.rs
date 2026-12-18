@@ -20,7 +20,7 @@ use tt_domain::models::regex_script::{RegexContext, RegexPlacement, RegexScript}
 use tt_domain::models::world_info::WorldInfo;
 use tt_domain::models::world_info_entry::WorldInfoSettings;
 
-use super::regex::{ChatScope, Resolved, body_error, resolve};
+use super::regex::{ChatScope, body_error, resolve};
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 

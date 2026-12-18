@@ -297,6 +297,7 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
         scenario: card.map(|card| card.scenario.clone()).unwrap_or_default(),
         world_info_before: world.before.join("\n"),
         world_info_after: world.after.join("\n"),
+        bias: None,
         quiet_prompt: None,
         cycle_prompt: None,
         system_prompt_override: card.map(|card| card.system_prompt.trim()).filter(|text| !text.is_empty()).map(str::to_string),
