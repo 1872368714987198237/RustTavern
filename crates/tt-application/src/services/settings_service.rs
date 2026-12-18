@@ -1286,7 +1286,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "pre-existing failure, never exercised in CI before the rewrite; triage after the backend slimming: settings aggregate is not reloaded after the signature changes"]
     async fn sillytavern_settings_aggregate_uses_cache_until_signature_changes() {
         let repository = Arc::new(TestSettingsRepository::default());
         repository
@@ -1326,6 +1325,7 @@ mod tests {
             .await;
         repository.store_signature(test_signature("two")).await;
 
+        expire_settings_signature_window(&service).await;
         let third = service
             .get_sillytavern_settings()
             .await
@@ -1788,6 +1788,20 @@ mod tests {
 
     fn test_signature(label: &str) -> SettingsAggregateSignature {
         SettingsAggregateSignature::from_revision(label)
+    }
+
+    /// `current_sillytavern_settings_signature` reuses a signature read within
+    /// its reuse window, so a change made outside the service is only seen
+    /// afterwards. Backdate the read so the next aggregate consults the
+    /// repository again and compares signatures.
+    async fn expire_settings_signature_window(service: &SettingsService) {
+        let mut cache = service.sillytavern_settings_cache.lock().await;
+        let entry = cache
+            .as_mut()
+            .expect("settings aggregate should be cached before its window is expired");
+        entry.signature_checked_at = Instant::now()
+            .checked_sub(Duration::from_secs(10))
+            .expect("old timestamp should be representable");
     }
 
     fn settings_value(response: &SillyTavernSettingsResponseDto) -> Value {
