@@ -32,10 +32,12 @@ mod tests {
 
     /// A scene with a little of everything.
     fn scene() -> MacroEnv {
-        let mut env = MacroEnv::default();
-        env.names = MacroNames {
-            user: "Bob".to_string(),
-            character: "Alice".to_string(),
+        let mut env = MacroEnv {
+            names: MacroNames {
+                user: "Bob".to_string(),
+                character: "Alice".to_string(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         env.character.description = "a doctor".to_string();

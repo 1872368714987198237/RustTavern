@@ -7,7 +7,7 @@
 //! - `{{//}}` opens a comment, `{{///}}` closes one;
 //! - `{{/name}}` closes the scoped block `{{name …}}` opened earlier;
 //! - then the name — a letter, then letters, digits, `_` and `-` — and what
-//! follows: nothing, `::`-separated arguments, or (legacy) one argument
+//!   follows: nothing, `::`-separated arguments, or (legacy) one argument
 //!   written with spaces, as in `{{roll 1d20}}`.
 
 /// One call as written.
@@ -98,8 +98,8 @@ fn parse(text: &str, start: usize, end: usize) -> MacroCall<'_> {
     // `{{///}}` closes the comment block `{{//}}` opened earlier.
     let (name, is_closer, rest): (&str, bool, &str) = if after_flags.starts_with("///") {
         ("//", true, "")
-    } else if after_flags.starts_with("//") {
-        ("//", false, strip_separator(&after_flags[2..]))
+    } else if let Some(after_two) = after_flags.strip_prefix("//") {
+        ("//", false, strip_separator(after_two))
     } else if let Some(after_slash) = after_flags.strip_prefix('/') {
         let (name, rest) = split_name(after_slash);
         (name, true, rest)
