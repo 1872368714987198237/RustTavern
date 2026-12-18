@@ -114,6 +114,15 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - **不加"静默编译检查"工作流。** 推 `dev` 让 Actions 编译；CI 失败的邮件是"还在干活"的信号，用户接受。
 - **按地基检查点推送。** 步骤本地写完、本地检查通过就推。AGENTS.md 和 `rewrite.md` §0 已改。
 
+## 正在跑的 swarm（12-18 下午，工作流 wf_8500cd0da842）
+
+用户要求用 swarm 并行做 G、H、I。脚本在 `~/.tmp-esl/phase2-ghi-swarm.workflow.js`。协议：
+
+- 三个 builder 代理各自 `git worktree add $HOME/.tmp-esl/wt-<g|h|i> -b agent/<g|h|i> origin/dev`，只在各自的 worktree 和分支上干活，只推自己的分支；`ci.yml` 已加 `agent/*` 到 push 触发分支，所以每个代理有自己的 CI 循环（只跑快检查）。
+- 三个都返回后，整合代理在 `~/RustTavern` 的 `dev` 上按 I → H → G 合并、解冲突、把 H 的 `GenerationControl` 端口接到 G 的服务、推 dev、按 Actions 修到绿、出 Termux 包、更新本文件和计划。
+- 工作流结束后要做的事：`gh run list --branch dev --limit 3` 看是否绿；`git -C ~/RustTavern worktree list` 应只剩主检出；`node scripts/local-rust-check.mjs` hard=0；`node --test tests/api-v1-routes-contract.test.mjs`。三个远端分支 `agent/g` `agent/h` `agent/i` 合完后可以删。
+- 如果工作流中途死了：看 `git -C ~/RustTavern worktree list` 和 `gh run list --branch agent/g` 等判断各分支到了哪一步，再决定是接着用代理还是自己收尾。
+
 ## 下一步
 
 1. G：生成状态机 + SSE 协议。先读 `rewrite.md` §11.2 里 G 的设计（事件 `delta` / `html` / `tool_call` / `done` / `error`；swipe / regenerate / continue / impersonate / branch），再读旧前端 `sendOpenAIRequest`（openai.js 4610）与流式解析。F 的 `assemble_for()` 就是 G 要调的组装函数；变量保存的端口方法（改写聊天头）也在这步加。
