@@ -13,6 +13,7 @@ pub mod group_chat_service;
 pub mod group_service;
 mod hashing;
 pub mod host_resource_service;
+pub mod macro_service;
 pub mod message_renderer;
 pub mod native_regex_service;
 pub mod preset_service;
