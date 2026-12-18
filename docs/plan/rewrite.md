@@ -450,6 +450,8 @@ C 步留给后面的：渲染结果缓存与流式节流放到 G 步（按 SSE �
 - **聊天宏**：`lastMessage`、`lastUserMessage`、`lastCharMessage` 取对应消息的 `mes`；`lastMessageId` 等取下标；`lastSwipeId` / `currentSwipeId` 是 1 起的 swipe 序号。具体取哪条（是否排除系统消息）实现时对照 `script.js` 的 `getLastMessage()` 等四个函数。
 
 
+**E 步的入口（12-18，刚开工）**：核心算法是 `src/scripts/world-info.js` 的 `checkWorldInfoInternal`（4970–5662 行，约 700 行），入口 `getWorldInfoPrompt`（996）和 `checkWorldInfo`（4966）；条目排序 `getSortedEntries`（4865）；分组包含/互斥 `filterByInclusionGroups`（5663）及之后的 constraint groups；条目字段看 ST 的 `newWorldInfoEntry` 模板（文件里搜 `keysecondary`）。Rust 侧目前只有 `tt_domain::models::world_info::WorldInfo { name, data }` 这个薄包装，需要在 `tt-domain` 新建条目模型（key / keysecondary / content / constant / selective / order / position / probability / depth / group / scanDepth / caseSensitive / matchWholeWords / excludeRecursion / preventRecursion / delayUntilRecursion / sticky / cooldown / delay / role / automationId 等），再在 `tt-application` 写激活服务（扫描深度、递归、预算、分组、顺序），端点 `POST /api/v1/worldinfo/activate`（调试用，输入聊天文本，返回被激活的条目与最终拼接的文本）。向量的部分（`vectorized`）已随 G5 删除，不做。
+
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
 | 规范来源 | 行数 |
