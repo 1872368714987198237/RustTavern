@@ -16,12 +16,14 @@ pub mod characters;
 pub mod chats;
 pub mod error;
 pub mod groups;
+pub mod macros;
 pub mod personas;
 pub mod presets;
 pub mod regex;
 pub mod render;
 pub mod settings;
 pub mod stream;
+pub mod variables;
 pub mod worldinfo;
 
 use std::sync::Arc;
@@ -76,6 +78,11 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::post(regex::apply),
         )
         .route("/api/v1/render", axum::routing::post(render::render))
+        .route(
+            "/api/v1/macros/expand",
+            axum::routing::post(macros::expand),
+        )
+        .route("/api/v1/variables", axum::routing::get(variables::get))
         .route("/api/v1/events", axum::routing::get(stream::events))
         .route(
             "/api/v1/stream/{stream_id}",
@@ -157,7 +164,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 16] = [
+    const DATA_ROUTES: [(&Method, &str); 18] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -173,6 +180,8 @@ mod tests {
         (&Method::GET, "/api/v1/settings"),
         (&Method::POST, "/api/v1/regex/apply"),
         (&Method::POST, "/api/v1/render"),
+        (&Method::POST, "/api/v1/macros/expand"),
+        (&Method::GET, "/api/v1/variables"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -183,7 +192,7 @@ mod tests {
             if path == "/api/v1/health" {
                 continue;
             }
-            // The two POST routes parse their body before they look at the
+            // The POST routes parse their body before they look at the
             // backend; a valid body lets them get as far as the 503.
             let body = if *method == Method::POST {
                 Body::from(r#"{"text":"x","placement":"ai_output"}"#)

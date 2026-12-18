@@ -49,6 +49,9 @@ pub struct RegexRequest {
     /// Whose text this is. In a group chat it differs from the open
     /// character; it only reaches trim strings, as in the legacy frontend.
     pub author_name: Option<String>,
+    /// The macros of this operation (the full engine, with variables);
+    /// `None` falls back to the engine's two names.
+    pub macros: Option<Arc<dyn MacroExpander>>,
 }
 
 impl RegexRequest {
@@ -66,6 +69,7 @@ impl RegexRequest {
             character_name: None,
             user_name: None,
             author_name: None,
+            macros: None,
         }
     }
 
@@ -82,6 +86,7 @@ impl RegexRequest {
             character_name: None,
             user_name: None,
             author_name: None,
+            macros: None,
         }
     }
 
@@ -107,6 +112,12 @@ impl RegexRequest {
     /// Runs display rules on the rendered HTML instead of the raw text.
     pub fn at_stage(mut self, stage: RegexStage) -> Self {
         self.stage = stage;
+        self
+    }
+
+    /// Expands macros with the engine of one operation.
+    pub fn with_macros(mut self, macros: Option<Arc<dyn MacroExpander>>) -> Self {
+        self.macros = macros;
         self
     }
 }
@@ -146,7 +157,14 @@ impl RegexService {
                 character_name: request.character_name.as_deref(),
                 user_name: request.user_name.as_deref(),
             };
-            engine.apply(&scripts, &request.text, &context, names)
+            let default = engine.default_macros();
+            engine.apply_with(
+                &scripts,
+                &request.text,
+                &context,
+                names,
+                request.macros.as_deref().unwrap_or(default),
+            )
         });
 
         match tokio::time::timeout(RUN_TIME_BUDGET, job).await {

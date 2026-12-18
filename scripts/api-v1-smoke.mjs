@@ -242,6 +242,24 @@ async function main() {
         console.log(`snapshot written to ${target}`);
     }
 
+    const scope = firstChat ? { character: firstChat.character_name, chat: firstChat.file_name } : characterList.length > 0 ? { character: characterList[0].name } : {};
+    const expanded = await request('/api/v1/macros/expand', {
+        method: 'POST',
+        body: JSON.stringify({ text: '{{char}} / {{user}} / {{setvar::probe::1}}{{getvar::probe}}', ...scope }),
+    });
+    report(
+        'POST /macros/expand expands names and variables',
+        expanded.status === 200 && typeof expanded.json?.text === 'string' && !expanded.json.text.includes('{{') && expanded.json?.variables?.global !== undefined,
+        JSON.stringify(expanded.json?.text ?? expanded.text).slice(0, 60),
+    );
+
+    const variables = await request('/api/v1/variables');
+    report(
+        'GET /variables returns the stored variables',
+        variables.status === 200 && variables.json?.global !== undefined && variables.json?.local !== undefined,
+        `${Object.keys(variables.json?.global ?? {}).length} global`,
+    );
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 

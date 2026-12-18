@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tt_application::services::message_renderer::{RenderRequest, RenderedMessage};
 use tt_application::services::regex_service::ScriptRun;
 
-use super::regex::{ChatScope, RegexPlacementName, RegexSourceCounts, body_error, changed, collect_scripts};
+use super::regex::{ChatScope, RegexPlacementName, RegexSourceCounts, body_error, changed, resolve};
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -79,14 +79,14 @@ pub async fn render(
     log_api("render_message");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    let (set, malformed) = collect_scripts(&state, &request.scope).await?;
-    let sources = RegexSourceCounts::of(&set);
+    let resolved = resolve(&state, &request.scope).await?;
+    let sources = RegexSourceCounts::of(&resolved.scripts);
 
     let rendered = state
         .services
         .message_renderer
         .render(
-            Arc::new(set.into_scripts()),
+            Arc::new(resolved.scripts.into_scripts()),
             RenderRequest {
                 text: request.text,
                 placement: request.placement.into(),
@@ -97,12 +97,13 @@ pub async fn render(
                 character_name: request.scope.character,
                 user_name: request.scope.user_name,
                 author_name: request.author_name,
+                macros: Some(Arc::clone(&resolved.macros)),
             },
         )
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(RenderResponse::new(rendered, sources, malformed)))
+    Ok(Json(RenderResponse::new(rendered, sources, resolved.malformed)))
 }
 
 #[cfg(test)]

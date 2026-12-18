@@ -188,6 +188,11 @@ impl RegexEngine {
         }
     }
 
+    /// The expander this engine was built with: the two names and nothing else.
+    pub fn default_macros(&self) -> &dyn MacroExpander {
+        self.macros.as_ref()
+    }
+
     /// Runs `scripts` over `text` in the given context and reports each one.
     pub fn apply(
         &self,
@@ -196,11 +201,24 @@ impl RegexEngine {
         context: &RegexContext<'_>,
         names: MacroContext<'_>,
     ) -> RegexOutcome {
+        self.apply_with(scripts, text, context, names, self.macros.as_ref())
+    }
+
+    /// Like [`RegexEngine::apply`], with the macros of one operation — the
+    /// full engine with its variables — instead of the default names.
+    pub fn apply_with(
+        &self,
+        scripts: &[RegexScript],
+        text: &str,
+        context: &RegexContext<'_>,
+        names: MacroContext<'_>,
+        macros: &dyn MacroExpander,
+    ) -> RegexOutcome {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut current = text.to_string();
         let mut runs = Vec::with_capacity(scripts.len());
         for script in scripts {
-            let result = self.run_script(&mut cache, script, &current, context, names);
+            let result = self.run_script(&mut cache, script, &current, context, names, macros);
             runs.push(ScriptRun {
                 id: script.id.clone(),
                 name: script.script_name.clone(),
@@ -225,6 +243,7 @@ impl RegexEngine {
         text: &str,
         context: &RegexContext<'_>,
         names: MacroContext<'_>,
+        macros: &dyn MacroExpander,
     ) -> ScriptResult {
         if let Some(reason) = script.inactive_reason(context) {
             return ScriptResult::State(RunState::NotActive { reason });
@@ -242,9 +261,9 @@ impl RegexEngine {
 
         let pattern_source = match script.substitute_regex {
             FindSubstitution::None => script.find_regex.clone(),
-            FindSubstitution::Raw => self.macros.expand(&script.find_regex, &current),
+            FindSubstitution::Raw => macros.expand(&script.find_regex, &current),
             FindSubstitution::Escaped => {
-                self.macros.expand_sanitized(&script.find_regex, &current, &escape_macro_value)
+                macros.expand_sanitized(&script.find_regex, &current, &escape_macro_value)
             }
         };
         let Some(parsed) = js_regex::parse(&pattern_source) else {
@@ -293,8 +312,8 @@ impl RegexEngine {
                 text,
                 &found,
                 &script.trim_strings,
-                &|value| self.macros.expand(value, &with_override),
-                &|value| self.macros.expand(value, &current),
+                &|value| macros.expand(value, &with_override),
+                &|value| macros.expand(value, &current),
             );
             output.push_str(&replacement);
             last_end = found.end();

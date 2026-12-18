@@ -3,10 +3,12 @@
 //!
 //! [`regex::apply`] runs the rules over a text and reports every rule (the
 //! editor's live test). [`render`] (in `render.rs`) is the same with Markdown
-//! and sanitising on top. [`collect_scripts`] resolves which rules apply:
-//! the settings document's global rules, the open character's card, and the
-//! selected preset, each gated by the settings allow-lists. Nothing here
-//! writes: rules and messages are read as they are stored.
+//! and sanitising on top. [`resolve`] reads the scope of a request: the
+//! settings document's global rules, the open character's card, and the
+//! selected preset, each gated by the settings allow-lists — and builds the
+//! macro environment (names, card, chat, variables) the rules and the
+//! renderer share. Nothing here writes: rules and messages are read as they
+//! are stored.
 
 use std::sync::Arc;
 
@@ -14,12 +16,14 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tt_application::services::macro_service::{MacroService, SettingsFacts, SharedMacros, SystemExtras};
 use tt_application::services::regex_service::{
     CharacterRegex, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
 };
 use tt_domain::models::preset::PresetType;
 use tt_domain::models::regex_script::{RegexPlacement, RegexStage, RegexTarget};
 
+use super::variables::VariablesResponse;
 use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
@@ -77,6 +81,9 @@ pub struct ChatScope {
     pub user_name: Option<String>,
     /// The selected chat-completion preset, by file name.
     pub preset: Option<String>,
+    /// A chat of the character, by file name: its messages feed the chat
+    /// macros and `chat_metadata.variables` are the local variables.
+    pub chat: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,12 +118,18 @@ pub struct RegexApplyResponse {
     pub malformed: usize,
 }
 
-/// The rules that apply to the chat the request describes, plus how many
-/// stored entries had to be skipped.
-pub(crate) async fn collect_scripts(
-    state: &AppState,
-    scope: &ChatScope,
-) -> Result<(ScriptSet, usize), ApiError> {
+/// The rules and the macros that apply to the chat a request describes.
+pub(crate) struct Resolved {
+    pub scripts: ScriptSet,
+    /// Stored rule entries that could not be read and were skipped.
+    pub malformed: usize,
+    /// The macro environment, shared so that variable changes add up.
+    pub macros: Arc<SharedMacros>,
+}
+
+/// Resolves the scope of a request: which rules apply, and the macro
+/// environment they and the renderer expand with.
+pub(crate) async fn resolve(state: &AppState, scope: &ChatScope) -> Result<Resolved, ApiError> {
     let document = state
         .services
         .settings_service
@@ -124,10 +137,12 @@ pub(crate) async fn collect_scripts(
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
     let settings = RegexSettings::from_document(&document);
+    let facts = SettingsFacts::from_document(&document);
 
-    let mut character = None;
+    let mut card = None;
+    let mut card_json = None;
     if let Some(name) = scope.character.as_deref() {
-        let card = state
+        let loaded = state
             .services
             .character_service
             .get_character(name)
@@ -135,7 +150,25 @@ pub(crate) async fn collect_scripts(
             .map_err(|error| {
                 ApiError::from(error).with_context(&format!("Failed to load character {name}"))
             })?;
-        character = Some((card.avatar, json!({ "data": { "extensions": card.extensions } })));
+        card_json = Some((
+            loaded.avatar.clone(),
+            json!({ "data": { "extensions": loaded.extensions } }),
+        ));
+        card = Some(loaded);
+    }
+
+    let mut chat = None;
+    if let (Some(character), Some(file)) = (scope.character.as_deref(), scope.chat.as_deref()) {
+        chat = Some(
+            state
+                .services
+                .chat_service
+                .get_chat(character, file)
+                .await
+                .map_err(|error| {
+                    ApiError::from(error).with_context(&format!("Failed to load chat {character}/{file}"))
+                })?,
+        );
     }
 
     let mut preset = None;
@@ -151,7 +184,7 @@ pub(crate) async fn collect_scripts(
 
     let set = ScriptSet::collect(
         &settings,
-        character
+        card_json
             .as_ref()
             .map(|(avatar, card)| CharacterRegex {
                 avatar: avatar.as_str(),
@@ -163,7 +196,35 @@ pub(crate) async fn collect_scripts(
             preset: data,
         }),
     );
-    Ok((set, settings.malformed))
+
+    let mut environment = MacroService::environment(
+        &facts,
+        card.as_ref(),
+        chat.as_ref(),
+        MacroService::now(),
+        SystemExtras::default(),
+    );
+    // The request may name the user itself.
+    if let Some(user) = scope.user_name.as_deref()
+        && !user.is_empty()
+    {
+        environment.names.user = user.to_string();
+    }
+
+    Ok(Resolved {
+        scripts: set,
+        malformed: settings.malformed,
+        macros: MacroService::shared(environment),
+    })
+}
+
+/// The variables of a resolved scope, as they stand after any expansion ran.
+pub(crate) fn variables_of(macros: &SharedMacros) -> VariablesResponse {
+    let variables = macros.environment().variables;
+    VariablesResponse {
+        local: variables.local,
+        global: variables.global,
+    }
 }
 
 impl RegexSourceCounts {
@@ -194,8 +255,8 @@ pub async fn apply(
     log_api("regex_apply");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    let (set, malformed) = collect_scripts(&state, &request.scope).await?;
-    let sources = RegexSourceCounts::of(&set);
+    let resolved = resolve(&state, &request.scope).await?;
+    let sources = RegexSourceCounts::of(&resolved.scripts);
 
     let regex_request = RegexRequest {
         text: request.text,
@@ -207,11 +268,12 @@ pub async fn apply(
         character_name: request.scope.character,
         user_name: request.scope.user_name,
         author_name: None,
+        macros: Some(Arc::clone(&resolved.macros)),
     };
     let outcome = state
         .services
         .regex_service
-        .apply(Arc::new(set.into_scripts()), regex_request)
+        .apply(Arc::new(resolved.scripts.into_scripts()), regex_request)
         .await
         .map_err(ApiError::from)?;
 
@@ -220,7 +282,7 @@ pub async fn apply(
         runs: outcome.runs,
         text: outcome.text,
         sources,
-        malformed,
+        malformed: resolved.malformed,
     }))
 }
 
@@ -253,6 +315,7 @@ mod tests {
             character: Some("Alice".to_string()),
             user_name: None,
             preset: Some("Default".to_string()),
+            chat: None,
         });
     }
 

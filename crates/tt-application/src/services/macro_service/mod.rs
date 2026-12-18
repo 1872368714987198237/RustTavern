@@ -89,6 +89,11 @@ pub struct SystemExtras {
 pub struct MacroService;
 
 impl MacroService {
+    /// Now, in the device's zone — what the time macros read.
+    pub fn now() -> DateTime<Local> {
+        Local::now()
+    }
+
     /// The environment of one operation. `chat` supplies the local
     /// variables; `character` the card; `settings` the names and limits.
     pub fn environment(

@@ -18,7 +18,7 @@ use tt_domain::models::regex_script::{RegexPlacement, RegexScript, RegexStage, R
 use tt_ports::rendering::MessageHtmlRenderer;
 
 use crate::errors::ApplicationError;
-use crate::services::regex_service::{RegexRequest, RegexService, ScriptRun};
+use crate::services::regex_service::{MacroExpander, RegexRequest, RegexService, ScriptRun};
 
 pub struct MessageRenderer {
     regex: Arc<RegexService>,
@@ -45,6 +45,8 @@ pub struct RenderRequest {
     pub user_name: Option<String>,
     /// Who wrote this message; only trim strings may name them.
     pub author_name: Option<String>,
+    /// The macros of this operation, shared with the regex rules.
+    pub macros: Option<Arc<dyn MacroExpander>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -61,11 +63,12 @@ pub struct RenderedMessage {
     pub rules_applied: bool,
 }
 
-/// The names both passes of the rules share.
+/// What both passes of the rules share.
 struct Names {
     character_name: Option<String>,
     user_name: Option<String>,
     author_name: Option<String>,
+    macros: Option<Arc<dyn MacroExpander>>,
 }
 
 impl Names {
@@ -80,6 +83,7 @@ impl Names {
             character_name: self.character_name.clone(),
             user_name: self.user_name.clone(),
             author_name: self.author_name.clone(),
+            macros: self.macros.clone(),
         }
     }
 }
@@ -123,11 +127,13 @@ impl MessageRenderer {
             character_name,
             user_name,
             author_name,
+            macros,
         } = request;
         let names = Names {
             character_name,
             user_name,
             author_name,
+            macros,
         };
         let shape = RequestShape {
             placement,
@@ -212,6 +218,7 @@ mod tests {
             character_name: None,
             user_name: None,
             author_name: None,
+            macros: None,
         }
     }
 
@@ -274,6 +281,7 @@ mod tests {
             character_name: Some("Alice".to_string()),
             user_name: Some("Bob".to_string()),
             author_name: None,
+            macros: None,
         };
         let shape = RequestShape {
             placement: RegexPlacement::UserInput,
