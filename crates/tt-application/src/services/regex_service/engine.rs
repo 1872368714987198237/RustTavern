@@ -79,6 +79,20 @@ pub trait MacroExpander: Send + Sync {
         sanitize: &dyn Fn(&str) -> String,
     ) -> String;
 }
+/// Requests carrying a macro expander derive `Debug` and `PartialEq`;
+/// two expanders are the same expander when they are the same object.
+impl std::fmt::Debug for dyn MacroExpander {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MacroExpander")
+    }
+}
+
+impl PartialEq for dyn MacroExpander {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self as *const Self, other as *const Self)
+    }
+}
+
 
 /// The two names every script may use: `{{user}}` / `<USER>` and `{{char}}` /
 /// `<BOT>` / `<CHAR>`, in any letter case.
@@ -423,7 +437,7 @@ fn expand_template(
 fn named_group_range(found: &regress::Match, name: &str) -> Option<std::ops::Range<usize>> {
     found
         .named_groups()
-        .find_map(|(group_name, range)| (group_name == Some(name)).then_some(range).flatten())
+        .find_map(|(group_name, range)| (group_name == name).then_some(range).flatten())
 }
 
 /// Removes every trim string (itself macro-expanded) from a captured value.
@@ -503,10 +517,8 @@ mod tests {
         assert_eq!(run(&[named], "hello world").text, "world hello");
 
         // Any other dollar sequence is literal text, as with a function replacer.
-        let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$         let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
-        assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c".replace("$<unclosed c", "$<unclosedc")); $<unclosed" }));
-        assert_eq!(run(&[literal], "abc").text, "a$         let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
-        assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c".replace("$<unclosed c", "$<unclosedc")); $<unclosedc");
+        let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
+        assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c");
     }
 
     #[test]

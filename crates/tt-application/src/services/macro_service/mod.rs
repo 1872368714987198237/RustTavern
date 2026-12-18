@@ -14,7 +14,7 @@ use serde_json::Value;
 use tt_domain::macros::{
     CharacterFacts, ChatFacts, ChatMessageFacts, MacroEnv, MacroNames, PersonaFacts, SystemFacts,
     Variables, expand_with,
-}
+};
 
 use crate::dto::character_dto::CharacterDto;
 use crate::dto::chat_dto::ChatDto;

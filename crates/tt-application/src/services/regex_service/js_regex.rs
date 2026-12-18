@@ -38,9 +38,9 @@ pub fn parse(input: &str) -> Option<JsRegex> {
                 .chars()
                 .take_while(|ch| ch.is_ascii_lowercase())
                 .collect();
-            (pattern, flags)
+            (pattern.to_string(), flags)
         }
-        None => (input, ""),
+        None => (input.to_string(), String::new()),
     };
     // `.+` needs at least one character of pattern.
     if pattern.is_empty() {
@@ -48,10 +48,7 @@ pub fn parse(input: &str) -> Option<JsRegex> {
     }
 
     if flags_valid(&flags) {
-        Some(JsRegex {
-            pattern: pattern.to_string(),
-            flags,
-        })
+        Some(JsRegex { pattern, flags })
     } else {
         Some(JsRegex {
             pattern: input.to_string(),

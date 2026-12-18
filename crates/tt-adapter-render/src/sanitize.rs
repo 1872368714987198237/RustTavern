@@ -154,7 +154,7 @@ pub fn sanitize(html: &str) -> String {
     let (without_styles, styles) = lift_styles(html);
     let cleaned = builder()
         .clean(&without_styles)
-        .unwrap_or_default();
+        .to_string();
     restore_styles(&cleaned, &styles)
 }
 

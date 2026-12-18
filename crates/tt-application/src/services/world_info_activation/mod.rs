@@ -113,8 +113,8 @@ pub struct ChatLine<'a> {
 /// A token count good enough for a budget: a token per CJK character, one
 /// per four other characters.
 pub fn estimate_tokens(text: &str) -> f64 {
-    let mut cjk = 0.0;
-    let mut other = 0.0;
+    let mut cjk = 0.0_f64;
+    let mut other = 0.0_f64;
     for ch in text.chars() {
         if ('\u{3000}'..='\u{9fff}').contains(&ch) || ('\u{ac00}'..='\u{d7af}').contains(&ch) || ('\u{ff00}'..='\u{ffef}').contains(&ch) {
             cjk += 1.0;

@@ -8,7 +8,7 @@ use crate::models::filename::sanitize_filename;
 pub const WORLD_INFO_EXTENSION: &str = "json";
 
 /// World Info (Lorebook) document.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldInfo {
     /// Logical lorebook name (filename stem).
     pub name: String,

@@ -64,7 +64,7 @@ fn holds_html<'a>(tag: &'a str, block: &'a str) -> bool {
 }
 
 /// `name="value"` inside one tag.
-fn attribute(tag: &str, name: &str) -> Option<&str> {
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let needle = format!("{name}=\"");
     let start = tag.find(&needle)? + needle.len();
     let value = &tag[start..];

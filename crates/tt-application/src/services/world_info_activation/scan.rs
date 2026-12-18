@@ -111,7 +111,7 @@ fn number(effect: &serde_json::Value, key: &str) -> f64 {
 }
 
 /// What the scan may read.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ScanRequest<'a> {
     /// The messages to scan, newest first, already `Name: message` when the
     /// settings say so.
@@ -392,7 +392,7 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
                 continue;
             }
             let text = buffer.text_for(entry, settings, state);
-            let matches = |key: &str| {
+            let mut matches = |key: &str| {
                 let expanded = expand(key);
                 !expanded.trim().is_empty() && key_matches(&mut cache, &text, expanded.trim(), entry, settings)
             };
@@ -636,7 +636,9 @@ impl Buffer<'_> {
     /// occur, plus the secondary ones when the logic rewards them.
     fn score(&self, entry: &WorldInfoEntry, settings: &WorldInfoSettings, state: ScanState, cache: &mut RegexCache) -> usize {
         let text = self.text_for(entry, settings, state);
-        let count = |keys: &[String]| keys.iter().filter(|key| key_matches(cache, &text, key.trim(), entry, settings)).count();
+        let mut count = |keys: &[String]| {
+            keys.iter().filter(|key| key_matches(cache, &text, key.trim(), entry, settings)).count()
+        };
         let primary = count(&entry.key);
         if primary == 0 {
             return 0;
@@ -697,10 +699,14 @@ fn key_matches(cache: &mut RegexCache, haystack: &str, needle: &str, entry: &Wor
     }
     let case_sensitive = entry.case_sensitive.unwrap_or(settings.case_sensitive);
     let whole_words = entry.match_whole_words.unwrap_or(settings.match_whole_words);
+    let lower_haystack;
+    let lower_needle;
     let (haystack, needle) = if case_sensitive {
         (haystack, needle)
     } else {
-        (&haystack.to_lowercase(), &needle.to_lowercase())
+        lower_haystack = haystack.to_lowercase();
+        lower_needle = needle.to_lowercase();
+        (&lower_haystack, &lower_needle)
     };
     if whole_words && needle.split_whitespace().count() == 1 {
         return contains_whole_word(haystack, needle);
@@ -791,7 +797,7 @@ impl GroupContext<'_> {
             }
             let (buffer, entries, settings, state) = (self.buffer, self.entries, self.settings, self.state);
             let scores: Vec<usize> = group
-                .iter
+                .iter()
                 .map(|index| buffer.score(&entries[*index], settings, state, self.cache))
                 .collect();
             let best = scores.iter().copied().max().unwrap_or(0);
@@ -837,10 +843,10 @@ impl GroupContext<'_> {
             let roll = random() * total;
             let mut current = 0.0;
             let mut winner = None;
-            for &index in group {
+            for index in group {
                 current += self.entries[*index].group_weight;
                 if roll <= current {
-                    winner = Some(index);
+                    winner = Some(*index);
                     break;
                 }
             }
