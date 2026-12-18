@@ -452,6 +452,15 @@ C 步留给后面的：渲染结果缓存与流式节流放到 G 步（按 SSE �
 
 **E 步的入口（12-18，刚开工）**：核心算法是 `src/scripts/world-info.js` 的 `checkWorldInfoInternal`（4970–5662 行，约 700 行），入口 `getWorldInfoPrompt`（996）和 `checkWorldInfo`（4966）；条目排序 `getSortedEntries`（4865）；分组包含/互斥 `filterByInclusionGroups`（5663）及之后的 constraint groups；条目字段看 ST 的 `newWorldInfoEntry` 模板（文件里搜 `keysecondary`）。Rust 侧目前只有 `tt_domain::models::world_info::WorldInfo { name, data }` 这个薄包装，需要在 `tt-domain` 新建条目模型（key / keysecondary / content / constant / selective / order / position / probability / depth / group / scanDepth / caseSensitive / matchWholeWords / excludeRecursion / preventRecursion / delayUntilRecursion / sticky / cooldown / delay / role / automationId 等），再在 `tt-application` 写激活服务（扫描深度、递归、预算、分组、顺序），端点 `POST /api/v1/worldinfo/activate`（调试用，输入聊天文本，返回被激活的条目与最终拼接的文本）。向量的部分（`vectorized`）已随 G5 删除，不做。
 
+
+
+E 步读出来的要点（12-18，读了一半，接着读 `checkWorldInfoInternal` 的后半 5215–5662 行）：
+
+- **条目字段**（`newWorldInfoEntryDefinition`，括号里是默认值）：`key` []、`keysecondary` []、`comment` ''、`content` ''、`constant` false、`selective` true、`selectiveLogic` 0（AND_ANY）、`order` 100、`position` 0（before；1 after、2 ANTop、3 ANBottom、4 atDepth、5 EMTop、6 EMBottom）、`disable` false、`ignoreBudget` false、`excludeRecursion` false、`preventRecursion` false、`matchPersonaDescription` / `matchCharacterDescription` / `matchCharacterPersonality` / `matchCharacterDepthPrompt` / `matchScenario` / `matchCreatorNotes` 均 false、`delayUntilRecursion` 0、`probability` 100、`useProbability` true、`depth` 4、`group` ''、`groupOverride` false、`groupWeight` 100、`scanDepth` null、`caseSensitive` null、`matchWholeWords` null、`useGroupScoring` null、`automationId` ''、`role` 0、`sticky` / `cooldown` / `delay` null、`triggers` []、`characterFilter` { names, tags, isExclude }。`vectorized` 不做。
+- **主循环的顺序**（每一轮对排序后的条目）：已在失败的概率集合里或已激活 → 跳过；`disable` → 跳过；`triggers` 不含本次生成类型 → 跳过；`characterFilter` 按名字 / 标签过滤；定时效果：`delay` 中 → 跳过，`cooldown` 中且不在 `sticky` → 跳过；非递归轮：`delayUntilRecursion` 且不在 sticky → 跳过；递归轮：延迟等级不够、或 `excludeRecursion` → 跳过；装饰器 `@@activate` 直接激活、`@@dont_activate` 直接跳过；`constant` 直接激活；sticky 中直接激活；没有 key → 跳过；然后按主关键词匹配（先 `substituteParams`，再 `buffer.matchKeys`，受 scanDepth / 大小写 / 全词设置影响）……后面还有次关键词逻辑、概率、分组、预算与拼接，**还没读**。
+- 扫描状态：INITIAL → RECURSION → NONE；`world_info_max_recursion_steps` 限制轮数；预算 = `world_info_budget% × maxContext`（有上限 `world_info_budget_cap`）。
+- `WorldInfoBuffer`：要扫描的文本（按 scanDepth 取最近的消息，加注入的提示词、角色卡字段），`getExternallyActivated`、`addInject`。`WorldInfoTimedEffects`：根据聊天历史里条目的出现与消息数算 sticky / cooldown / delay。两个类都在同一文件里，实现时对照。
+
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
 | 规范来源 | 行数 |
