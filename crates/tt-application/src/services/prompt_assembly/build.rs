@@ -864,7 +864,7 @@ mod tests {
         let sources: Vec<&str> = prompt.messages.iter().map(|message| message.source.as_str()).collect();
         assert_eq!(sources, ["main", "worldInfoBefore", "personaDescription", "charDescription", "worldInfoAfter", "newMainChat", "chatHistory-1", "chatHistory-2", "chatHistory-3", "jailbreak"], "the newest message carries the highest number");
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
-        assert_eq!(contents, ["MAIN", "sword", "Bob the user", "A doctor", "shield", "[Start a new Chat]", "m0", "m1", "m2", "JAIL"], "the default wi_format is {0} itself; empty parts vanish");
+        assert_eq!(contents, ["MAIN", "sword", "Bob the user", "A doctor", "shield", "[Start a new Chat]", "m0", "m1", "m2", "JAIL"], "the default wi_format is {{0}} itself; empty parts vanish");
         assert_eq!(prompt.parts, ["main", "worldInfoBefore", "personaDescription", "charDescription", "worldInfoAfter", "chatHistory", "jailbreak"]);
         assert_eq!(prompt.history_sent, 3);
         assert_eq!(prompt.token_counts.conversation, 3 * 6);
