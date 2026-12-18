@@ -198,7 +198,7 @@ enum ScanState {
 }
 
 /// The decorators of an entry's content, and the content without them.
-fn prepare(content: &str) -> (Vec<String>, String) {
+pub(super) fn prepare(content: &str) -> (Vec<String>, String) {
     if !content.starts_with("@@") {
         return (Vec::new(), content.to_string());
     }
@@ -706,7 +706,7 @@ fn key_matches(cache: &mut RegexCache, haystack: &str, needle: &str, entry: &Wor
     } else {
         lower_haystack = haystack.to_lowercase();
         lower_needle = needle.to_lowercase();
-        (&lower_haystack, &lower_needle)
+        (lower_haystack.as_str(), lower_needle.as_str())
     };
     if whole_words && needle.split_whitespace().count() == 1 {
         return contains_whole_word(haystack, needle);

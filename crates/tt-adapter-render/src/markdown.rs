@@ -1,7 +1,5 @@
 //! Markdown through comrak, with the conventions the legacy converter had.
 
-use std::fmt::Write;
-
 use comrak::{Arena, ComrakOptions, format_html, parse_document};
 
 /// Renders Markdown to HTML. Raw HTML in the source passes through; the

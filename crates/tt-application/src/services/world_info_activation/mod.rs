@@ -134,13 +134,13 @@ mod tests {
 
     use super::*;
 
-    fn book(name: &str, entries: &[(u64, f64, &str)]) -> (String, WorldInfo) {
+    fn book(name: &str, entries: &[(u64, i64, &str)]) -> (String, WorldInfo) {
         let entries: serde_json::Map<String, serde_json::Value> = entries
             .iter()
             .map(|(uid, order, key)| {
                 (
                     uid.to_string(),
-                    json!({ "key": [key], "content": format!("{name}-{uid}"), "order": order }),
+                    json!({ "key": [key], "content": format!("{name}-{uid}"), "order": *order }),
                 )
             })
             .collect();

@@ -207,8 +207,8 @@ mod tests {
 
     #[test]
     fn a_document_without_regex_settings_is_empty_not_an_error() {
-        let settings = settings(json!({}));
-        assert_eq!(settings, RegexSettings::default());
+        let empty = settings(json!({}));
+        assert_eq!(empty, RegexSettings::default());
 
         let disabled = settings(json!({ "extension_settings": { "disabledExtensions": ["regex"] } }));
         assert!(disabled.disabled);
