@@ -16,6 +16,10 @@ on:
       - "docs/**"
       - "**.md"
       - "LICENSE"
+  # Manual runs: a push whose head commit only touched ignored paths
+  # (docs, markdown) creates no run, even when earlier commits in the same
+  # push changed code. Start it by hand then.
+  workflow_dispatch:
 
 permissions:
   contents: read
