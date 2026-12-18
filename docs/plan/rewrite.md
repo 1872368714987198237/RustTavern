@@ -409,6 +409,10 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 
 C 步留给后面的：渲染结果缓存与流式节流放到 G 步（按 SSE 需要来设计）；`<style>` 块要不要加作用域前缀留给 Phase 3（旧前端把选择器加上 `.mes_text `；新前端可以用 Shadow DOM 隔离，届时决定，现在原样输出）；旧 showdown 的下划线、`:emoji:`、`![](img =100x200)` 没有搬（RP 里少见，需要再加）。**未编译验证**：comrak / ammonia 的 API 用法按记忆写的，首次编译最可能在这里出错。
 
+**D 步的第一批已在本地写完（12-18）**：`tt-domain/src/macros/`（`syntax.rs` 找调用与拆参数、`eval.rs` 求值（先内后外、作用域块只走选中的分支、嵌套上限 48、预处理与后处理）、`builtin.rs` 宏清单、`env.rs` `MacroEnv` 与变量语义、`time_format.rs` moment 格式、`roll.rs` 骰子）；`tt-application/src/services/macro_service/`（`SettingsFacts::from_document`、`CharacterFacts`/`ChatFacts` 的转换、`parse_send_date`、`SharedMacros` 实现 `MacroExpander`）；`RegexRequest`/`RenderRequest` 多了 `macros: Option<Arc<dyn MacroExpander>>`，一次操作的规则与渲染共用同一个环境；`POST /api/v1/macros/expand`、`GET /api/v1/variables?character=&chat=`。下面这些是当初的现场笔记，留作参考。
+
+**D 步留给后面的**：过滤器（`>` 加 `|`）、变量简写的运算符、`pick` 的重掷、`{{timeDiff}}` 的短格式——用到再做。时间宏的星期、月份是英文，24 小时制。**变量的保存**还没有做：`ChatRepository` 只有整份保存和 `chat_metadata.extensions[namespace]` 的头部改写，需要在 G 步加一个改写 `chat_metadata.variables` 的端口方法；全局变量的保存走 `SettingsService::save_user_settings_patch`。
+
 **D 步的现场笔记（12-18，做到一半，还没有写代码）**。这个 fork 的宏系统不是上游那套简易替换，而是一门小语言，引擎在 `src/scripts/macros/engine/`（Lexer 393 行、Parser 227、MacroEngine 416、MacroCstWalker 1364、MacroEnvBuilder 211、MacroFlags 228、MacroRegistry 829），定义在 `src/scripts/macros/definitions/`。已确认的语法事实：
 
 - 宏写作 `{{名字}}`、`{{名字::参数}}`、`{{名字::参数1::参数2}}`；宏名是字母开头的 `[\w-]*`；参数里可以再套宏。
