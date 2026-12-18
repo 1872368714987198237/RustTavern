@@ -9,10 +9,10 @@ Phase 2 的 A 到 E 五步已在本地写完并提交，**一行都没有编译�
 ## 怎么确认现状
 
 ```sh
-cd ~/RustTavern && git status --short && git log --oneline -16
+cd ~/RustTavern && git status --short && git log --oneline -18
 ```
 
-工作区应当干净；`cac941f` 之后应当有 15 个提交。
+工作区应当干净；`cac941f` 之后应当有 17 个提交。
 
 ## 本地检查（每次提交前都跑，目前全绿）
 
