@@ -521,6 +521,11 @@ mod tests {
 
         // Any other dollar sequence is literal text, as with a function replacer.
         let literal = script(serde_json::json!({ "findRegex": "/b/", "replaceString": "$$ $& $<unclosed" }));
+        let compiled = regress::Regex::new("b").unwrap();
+        let found = compiled.find("abc").expect("b is in abc");
+        assert_eq!((found.start(), found.end()), (1, 2), "the match is the b alone");
+        let expanded = expand_template("$$ $& $<unclosed", "abc", &found, &[], &|value| value.to_string(), &|value| value.to_string());
+        assert_eq!(expanded, "$$ $& $<unclosed", "the template on its own");
         assert_eq!(run(&[literal], "abc").text, "a$$ $& $<unclosed c");
     }
 
