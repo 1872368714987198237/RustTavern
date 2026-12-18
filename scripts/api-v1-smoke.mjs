@@ -197,6 +197,19 @@ async function main() {
         `settings hash ${String(settings.json?.revision?.settings_hash ?? '').slice(0, 12)}, ${Object.keys(silly ?? {}).length} top-level keys`,
     );
 
+    const regex = await request('/api/v1/regex/apply', {
+        method: 'POST',
+        body: JSON.stringify({ text: 'Nothing to replace here.', placement: 'ai_output', depth: 0 }),
+    });
+    report(
+        'POST /regex/apply answers with the text and a per-script report',
+        regex.status === 200 && typeof regex.json?.text === 'string' && Array.isArray(regex.json?.runs) && regex.json?.sources !== undefined,
+        `${regex.json?.runs?.length ?? '?'} scripts considered`,
+    );
+    const badRegex = await request('/api/v1/regex/apply', { method: 'POST', body: JSON.stringify({ text: 'x', placement: 'nowhere' }) });
+    const badRegexProblem = expectError(badRegex, 400, 'bad_request');
+    report('POST /regex/apply with an unknown placement → 400 bad_request', !badRegexProblem, badRegexProblem ?? '');
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 

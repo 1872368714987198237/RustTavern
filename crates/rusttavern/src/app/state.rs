@@ -17,6 +17,7 @@ use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::native_regex_service::NativeRegexService;
 use tt_application::services::preset_service::PresetService;
+use tt_application::services::regex_service::RegexService;
 use tt_application::services::quick_reply_service::QuickReplyService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::SettingsService;
@@ -59,6 +60,9 @@ pub(crate) struct AppServices {
     pub(crate) group_chat_service: Arc<GroupChatService>,
     pub(crate) group_service: Arc<GroupService>,
     pub(crate) native_regex_service: Arc<NativeRegexService>,
+    /// The regex feature of the new frontend: whose scripts apply, and
+    /// running them over display or prompt text.
+    pub(crate) regex_service: Arc<RegexService>,
     pub(crate) preset_service: Arc<PresetService>,
     pub(crate) quick_reply_service: Arc<QuickReplyService>,
     pub(crate) secret_service: Arc<SecretService>,

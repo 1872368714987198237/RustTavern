@@ -15,6 +15,7 @@ use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::native_regex_service::NativeRegexService;
 use tt_application::services::preset_service::PresetService;
+use tt_application::services::regex_service::{BasicMacroExpander, RegexService};
 use tt_application::services::quick_reply_service::QuickReplyService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::{RequestProxyRuntime, SettingsService};
@@ -65,6 +66,8 @@ pub(super) async fn build(
         repositories.tokenizer_repository.clone(),
     ));
     let native_regex_service = Arc::new(NativeRegexService::new());
+    // Macros know the two names for now; prompt assembly brings the full set.
+    let regex_service = Arc::new(RegexService::new(Arc::new(BasicMacroExpander)));
     let world_info_service = Arc::new(WorldInfoService::new(
         repositories.world_info_repository.clone(),
     ));
@@ -130,5 +133,6 @@ pub(super) async fn build(
         tokenization_service,
         world_info_service,
         native_regex_service,
+        regex_service,
     })
 }

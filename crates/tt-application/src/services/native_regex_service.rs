@@ -12,7 +12,7 @@ use crate::dto::native_regex_dto::{
 };
 use crate::errors::ApplicationError;
 
-const CACHE_LIMIT: usize = 1024;
+pub(crate) const CACHE_LIMIT: usize = 1024;
 const MAX_CONCURRENT_JOBS: usize = 2;
 /// Wall-clock budget for one batch. `regress` is a backtracking engine and the
 /// patterns come from imported character cards and presets, so a crafted
@@ -22,9 +22,9 @@ const BATCH_TIME_BUDGET: Duration = Duration::from_secs(5);
 /// Input caps applied before compiling anything. They reject the shapes that
 /// make catastrophic backtracking reachable at all, which is cheaper and more
 /// legible than trying to interrupt the engine mid-match.
-const MAX_PATTERN_CHARS: usize = 4096;
-const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MATCHES_PER_SCRIPT: usize = 100_000;
+pub(crate) const MAX_PATTERN_CHARS: usize = 4096;
+pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_MATCHES_PER_SCRIPT: usize = 100_000;
 
 type RegexCacheHandle = Arc<Mutex<RegexCache>>;
 
@@ -276,14 +276,14 @@ fn script_error(script: &NativeRegexScriptDto, message: impl Into<String>) -> Ap
     ))
 }
 
-struct RegexCache {
+pub(crate) struct RegexCache {
     entries: HashMap<String, Regex>,
     order: VecDeque<String>,
     limit: usize,
 }
 
 impl RegexCache {
-    fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
@@ -291,7 +291,7 @@ impl RegexCache {
         }
     }
 
-    fn get_or_compile(&mut self, pattern: &str, flags: &str) -> Result<Regex, regress::Error> {
+    pub(crate) fn get_or_compile(&mut self, pattern: &str, flags: &str) -> Result<Regex, regress::Error> {
         let key = cache_key(pattern, flags);
         if let Some(regex) = self.entries.get(&key).cloned() {
             self.touch(&key);

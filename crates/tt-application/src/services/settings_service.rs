@@ -40,6 +40,9 @@ pub const USER_SETTINGS_HASH_ALGORITHM: &str = "tt-user-settings-stable-sha256-v
 struct SettingsAggregateCacheEntry {
     signature: SettingsAggregateSignature,
     response: SillyTavernSettingsResponseDto,
+    /// The same settings as a parsed document, for the backend features that
+    /// read the settings on a hot path (regex sources, prompt assembly).
+    document: Arc<Value>,
     /// When `signature` was last read from disk; see
     /// `current_sillytavern_settings_signature`.
     signature_checked_at: Instant,
@@ -754,28 +757,48 @@ impl SettingsService {
     ) -> Result<SillyTavernSettingsResponseDto, ApplicationError> {
         tracing::info!("Getting SillyTavern settings");
 
+        let (response, _) = self.cached_sillytavern_aggregate().await?;
+        Ok(response)
+    }
+
+    /// The SillyTavern settings document, parsed once per file revision.
+    ///
+    /// The file is half a megabyte of JSON; features that read it per message
+    /// (which scripts apply, which macros exist) go through here instead of
+    /// parsing it again.
+    pub async fn sillytavern_document(&self) -> Result<Arc<Value>, ApplicationError> {
+        let (_, document) = self.cached_sillytavern_aggregate().await?;
+        Ok(document)
+    }
+
+    /// The cached aggregate for the current file revision, rebuilt when the
+    /// file changed.
+    async fn cached_sillytavern_aggregate(
+        &self,
+    ) -> Result<(SillyTavernSettingsResponseDto, Arc<Value>), ApplicationError> {
         let signature = self.current_sillytavern_settings_signature().await?;
         let mut cache = self.sillytavern_settings_cache.lock().await;
         if let Some(entry) = cache.as_ref()
             && entry.signature == signature
         {
             tracing::debug!("Using cached SillyTavern settings aggregate");
-            return Ok(entry.response.clone());
+            return Ok((entry.response.clone(), Arc::clone(&entry.document)));
         }
 
-        let response = self.build_sillytavern_settings_response().await?;
+        let (response, document) = self.build_sillytavern_settings_response().await?;
         *cache = Some(SettingsAggregateCacheEntry {
             signature,
             response: response.clone(),
+            document: Arc::clone(&document),
             signature_checked_at: Instant::now(),
         });
 
-        Ok(response)
+        Ok((response, document))
     }
 
     async fn build_sillytavern_settings_response(
         &self,
-    ) -> Result<SillyTavernSettingsResponseDto, ApplicationError> {
+    ) -> Result<(SillyTavernSettingsResponseDto, Arc<Value>), ApplicationError> {
         let settings_json = async {
             let mut user_settings = self.settings_repository.load_user_settings().await?;
             let repair_report = repair_sillytavern_prompt_manager_settings(&mut user_settings);
@@ -814,7 +837,7 @@ impl SettingsService {
                 ApplicationError::InternalError(format!("Failed to serialize settings: {}", error))
             })?;
 
-            Ok::<_, ApplicationError>((settings_json, revision))
+            Ok::<_, ApplicationError>((settings_json, revision, user_settings.data))
         };
 
         let ai_settings = async {
@@ -862,7 +885,7 @@ impl SettingsService {
             async { Ok::<_, ApplicationError>(self.settings_repository.get_world_names().await?) };
 
         let (
-            (settings_json, rusttavern_settings_revision),
+            (settings_json, rusttavern_settings_revision, document),
             (
                 (koboldai_settings, koboldai_setting_names),
                 (novelai_settings, novelai_setting_names),
@@ -913,7 +936,7 @@ impl SettingsService {
             enable_accounts: false,
         };
 
-        Ok(response)
+        Ok((response, Arc::new(document)))
     }
 
     fn settings_values(settings: Vec<UserSettings>) -> Vec<Value> {

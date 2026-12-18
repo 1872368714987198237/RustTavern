@@ -397,6 +397,13 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 | H | Slash 首批 17 个（§4） | `tt-application` |
 | I | 排查 5 个忽略测试；清理 | 各 crate |
 
+**B 步已在本地写完（12-18）**：`tt-domain/src/models/regex_script.rs`（ST 脚本模型 + 何时生效的规则）、`tt-application/src/services/regex_service/`（`js_regex.rs` 解析 JS 正则字面量、`engine.rs` 引擎、`sources.rs` 三个来源与允许名单、`mod.rs` 带时间预算的服务）、`POST /api/v1/regex/apply`、`SettingsService::sillytavern_document()`（设置文档按文件修订缓存，热路径用）。宏目前只有 `{{user}}` / `{{char}}`（`BasicMacroExpander`），D 步做完后在 `app/composition/services/mod.rs` 换成完整实现。
+
+**C、F 两步接线时要照搬的旧前端规则（从 `src/script.js` 读出来的）**：
+
+- 显示侧（`messageFormatting` + `regex-refresh-coordinator.js`）：跳过第 0 条消息和系统消息；文本取 `extra.display_text ?? mes`；placement 按作者：用户 → `USER_INPUT`，`extra.type === "narrator"` → `SLASH_COMMAND`，思维链 → `REASONING`，其余 → `AI_OUTPUT`；`depth` 是**非系统消息**里从最新往前数的位置（系统消息没有 depth → 不设窗口）；`characterOverride` = 该条消息的 `name`（只影响 trim 字符串）；`isMarkdown: true`。
+- prompt 侧（`script.js` ~5420）：`coreChat` 去掉系统消息（swipe 时再去掉最后一条）；每条 `mes` 按 `is_user` 选 placement；`depth = coreChat.length - index - (isContinue ? 2 : 1)`；不带 `characterOverride`；`isPrompt: true`。思维链 `extra.reasoning` 单独跑一遍：placement `REASONING`，同样的 depth。
+
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
 | 规范来源 | 行数 |

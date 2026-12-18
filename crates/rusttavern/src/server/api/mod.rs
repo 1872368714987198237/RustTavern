@@ -18,6 +18,7 @@ pub mod error;
 pub mod groups;
 pub mod personas;
 pub mod presets;
+pub mod regex;
 pub mod settings;
 pub mod stream;
 pub mod worldinfo;
@@ -69,6 +70,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(presets::get),
         )
         .route("/api/v1/settings", axum::routing::get(settings::get))
+        .route(
+            "/api/v1/regex/apply",
+            axum::routing::post(regex::apply),
+        )
         .route("/api/v1/events", axum::routing::get(stream::events))
         .route(
             "/api/v1/stream/{stream_id}",
@@ -150,7 +155,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 14] = [
+    const DATA_ROUTES: [(&Method, &str); 15] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -164,6 +169,7 @@ mod tests {
         (&Method::GET, "/api/v1/presets/chat_completion"),
         (&Method::GET, "/api/v1/presets/chat_completion/Default"),
         (&Method::GET, "/api/v1/settings"),
+        (&Method::POST, "/api/v1/regex/apply"),
         (&Method::GET, "/api/v1/health"),
     ];
 
