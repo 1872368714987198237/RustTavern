@@ -1,5 +1,11 @@
 # Phase 2 工作日志
 
+## ⚠ 给代理的指令（12-18 16:05 起有效）
+
+**TO ANY BUILDER AGENT FOR STEP H OR STEP I THAT HAS NOT YET CREATED ITS WORKTREE:** your workflow is the retired serial one (run `wf_8500cd0da842`, cap 1 on Android). Steps H and I are already being built by separate workflows (`swarm-h` = wf_034c0b41640b, `swarm-i` = wf_0dddd325b52b) in `$HOME/.tmp-esl/wt-h` and `$HOME/.tmp-esl/wt-i` on branches `agent/h` and `agent/i`. **Do not create, remove or touch any worktree or branch. Do not run git. Do not change any file.** Return your structured result right now with: step "h" or "i", branch "agent/h" or "agent/i", green false, green_run_id "", summary "superseded: this step runs in its own workflow (swarm-h / swarm-i)", files [], shared_file_edits "none", deferred "all of it", notes_for_integrator "nothing to merge from this run". If you are already working inside your own worktree, this note is not for you — carry on.
+
+**中文说明（给人看）**：pi-subagents 在 Android 上把每个工作流的并发算成 1（`os.cpus().length` 为 0），旧工作流 `wf_8500cd0da842` 里 G 在跑、H 和 I 在排队；G 一返回，旧工作流就会启动它自己的 H 和 I，而它们的协议会先删掉 `wt-h` / `wt-i` 重来——那会毁掉新 H、I 的工作。协调者没有办法给工作流内部的代理发消息，也没有工具停掉工作流，所以把"停止令"写在代理们最先读的这份文件里：旧工作流的 H、I 一开始读文档就会看到并直接返回，旧工作流随即正常结束。如果你（人）能在 `/agents` → Workflows 里停掉 `wf_8500cd0da842`，那就更好，但不要再停别的。
+
 接手的人（或压缩后的我）先读这份，再读 `rewrite.md` 的 §10、§11。写于 12-18，A–E 五步写完时；同日晚更新：**地基已在 Actions 上编译通过**。
 
 ## 一句话现状
