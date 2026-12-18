@@ -4,6 +4,7 @@ use crc32fast::Hasher;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use rand::random;
@@ -126,6 +127,20 @@ fn shallow_index_path(root: &Path) -> PathBuf {
     root.join("user")
         .join("cache")
         .join("character_shallow_index_v1.json")
+}
+
+/// `load_shallow_character_index` serves a list confirmed within its
+/// revalidation window without touching the filesystem, so an external change
+/// is only seen afterwards. Backdate the confirmation so the next
+/// `find_all(true)` rescans and compares signatures again.
+async fn expire_shallow_index_revalidation_window(repository: &FileCharacterRepository) {
+    let mut cache = repository.shallow_index_cache.lock().await;
+    let cache = cache
+        .as_mut()
+        .expect("shallow index should be cached before its window is expired");
+    cache.validated_at = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .expect("old timestamp should be representable");
 }
 
 fn chat_summary_index_path(root: &Path) -> PathBuf {
@@ -2008,7 +2023,6 @@ async fn find_by_name_promotes_cached_shallow_character_to_full() {
 }
 
 #[tokio::test]
-#[ignore = "pre-existing failure, never exercised in CI before the rewrite; triage after the backend slimming: signature does not change after chat stats change"]
 async fn shallow_index_signature_tracks_chat_stats_changes() {
     let (repository, root) = setup_repository().await;
 
@@ -2042,6 +2056,7 @@ async fn shallow_index_signature_tracks_chat_stats_changes() {
     let expected_chat_date = DateTime::parse_from_rfc3339("2026-01-02T03:04:05.000Z")
         .expect("parse chat timestamp")
         .timestamp_millis();
+    expire_shallow_index_revalidation_window(&repository).await;
     let second = repository
         .find_all(true)
         .await
@@ -2283,7 +2298,6 @@ async fn shallow_index_does_not_cache_partial_failures() {
 }
 
 #[tokio::test]
-#[ignore = "pre-existing failure, never exercised in CI before the rewrite; triage after the backend slimming: partial refresh returns only the good entries instead of the stale cache"]
 async fn shallow_index_returns_stale_cache_when_refresh_partially_fails() {
     let (repository, root) = setup_repository().await;
 
@@ -2308,6 +2322,7 @@ async fn shallow_index_returns_stale_cache_when_refresh_partially_fails() {
         .await
         .expect("write broken character");
 
+    expire_shallow_index_revalidation_window(&repository).await;
     let stale = repository
         .find_all(true)
         .await
@@ -2341,6 +2356,7 @@ async fn shallow_index_returns_stale_cache_when_refresh_partially_fails() {
         .await
         .expect("replace broken character");
 
+    expire_shallow_index_revalidation_window(&repository).await;
     let mut names: Vec<String> = repository
         .find_all(true)
         .await
