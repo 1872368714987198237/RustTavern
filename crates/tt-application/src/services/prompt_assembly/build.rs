@@ -674,8 +674,10 @@ impl PromptAssembler {
         }
         let oldest_first = self.population_injections(absolute, newest_first, &request.extension_prompts);
 
-        let mut stats = HistoryStats::default();
-        stats.total = oldest_first.iter().filter(|slot| !slot.injected).count();
+        let mut stats = HistoryStats {
+            total: oldest_first.iter().filter(|slot| !slot.injected).count(),
+            ..Default::default()
+        };
         // Pinned examples are paid for before the history; otherwise the history wins.
         let examples_sent = if settings.pin_examples {
             let sent = self.populate_examples(&mut completion, &prompts, settings, &request.examples).await?;

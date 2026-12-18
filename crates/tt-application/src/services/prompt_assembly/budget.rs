@@ -423,7 +423,8 @@ mod tests {
         completion
             .add(MessageCollection::with("control", message("user", "c", "impersonate", 1)), None)
             .unwrap();
-        let sources: Vec<&str> = completion.chat().iter().map(|message| message.source.as_str()).collect();
+        let chat = completion.chat();
+        let sources: Vec<&str> = chat.iter().map(|message| message.source.as_str()).collect();
         assert_eq!(sources, ["main", "chatHistory-1", "impersonate"]);
         assert_eq!(completion.total_tokens(), 3);
         assert_eq!(completion.counts.impersonate, 1);
