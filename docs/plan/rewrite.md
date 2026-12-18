@@ -329,7 +329,8 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 
 ### 10.1 现在的状态
 
-- 分支 `dev`（以 `git log --oneline -5` 为准），已推送，工作区干净；`main` 原样未动。Phase 0、Phase 1 完成（见 §8）。下一个要开始的是 Phase 2。**设计已定稿、没有待确认项**（§9）：读完 §10、§11 就从 §11.2 的 A 步开工。
+- 分支 `dev`。**Phase 2 写到 D 步（宏与变量）**：A、B、C 三步已在本地完成并提交，**没有推送**（12-18 起的规则：整个 Phase 2 本地写完才推一次）。GitHub 上的 `dev` 停在 `cac941f`，那一次 CI 是红的（已知的两个小错，本地早已修好）。以 `git log --oneline -8` 和 `git status` 为准；工作区干净。`main` 原样未动。
+- 接下来按顺序：D（宏与变量，现场笔记在 §11.2）→ E → F → G → H → I（最后统一本地检查、推送、按 Actions 修）。每次开工先把对应 todo 标成进行中。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
 - **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
 
@@ -407,6 +408,32 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 **C 步已在本地写完（12-18）**：新 crate `tt-adapter-render`（`comrak` 0.39 + `ammonia` 4；端口 `tt-ports/src/rendering.rs` 的 `MessageHtmlRenderer`），流水线 = 准备（场景分隔线 `---` 前补空行、LaTeX align → `$`、引号包 `<q>`）→ Markdown（表格、删除线、自动链接、换行即 `<br>`、`github_pre_lang`、原生 HTML 透传）→ 代码块打 `data-render="html"`（围栏语言是 html，或无语言且内容像文档：`<html` / doctype / `<script>`）→ 净化（ammonia：脚本和事件属性删除；保留 `style` 属性、内联 SVG、音视频标签；`<style>` 块先用 `custom-style` 占位绕过净化再放回——与旧前端同一个办法，CSS 不净化）。`tt-application` 的 `MessageRenderer`（`services/message_renderer/`）把显示规则（text 阶段）→ 渲染 → 显示规则（html 阶段）串起来，第 0 条和系统消息跳过规则。端点 `POST /api/v1/render`；冒烟脚本 `--snapshot <目录>` 导出 HTML 快照供人用浏览器看。工作区、`check-rust-crate-boundaries.mjs`、host crate 依赖都已加上新 crate。
 
 C 步留给后面的：渲染结果缓存与流式节流放到 G 步（按 SSE 需要来设计）；`<style>` 块要不要加作用域前缀留给 Phase 3（旧前端把选择器加上 `.mes_text `；新前端可以用 Shadow DOM 隔离，届时决定，现在原样输出）；旧 showdown 的下划线、`:emoji:`、`![](img =100x200)` 没有搬（RP 里少见，需要再加）。**未编译验证**：comrak / ammonia 的 API 用法按记忆写的，首次编译最可能在这里出错。
+
+**D 步的现场笔记（12-18，做到一半，还没有写代码）**。这个 fork 的宏系统不是上游那套简易替换，而是一门小语言，引擎在 `src/scripts/macros/engine/`（Lexer 393 行、Parser 227、MacroEngine 416、MacroCstWalker 1364、MacroEnvBuilder 211、MacroFlags 228、MacroRegistry 829），定义在 `src/scripts/macros/definitions/`。已确认的语法事实：
+
+- 宏写作 `{{名字}}`、`{{名字::参数}}`、`{{名字::参数1::参数2}}`；宏名是字母开头的 `[\w-]*`；参数里可以再套宏。
+- 标志位紧跟在 `{{` 后：`/` 是作用域宏的结束块（`{{if 条件}}…{{/if}}`），`#` 保留空白，`!` `?` `~` 保留未实现；`>` 之后 `|` 当作过滤器管道。
+- `{{//}}` 是注释（别名 `comment`），多行注释用 `{{//}}…{{///}}`。`{{if 条件}}…{{else}}…{{/if}}`：条件前加 `!` 取反，可以是宏名、变量简写或值。
+- 变量简写：`.名字` 是聊天（局部）变量，`$名字` 是全局变量，支持 `++ -- ?? ??= || ||= -= += = == != > >= < <=` 这些运算符。
+- 定义都是接收一个 `MacroEnv`（names / character / system / functions / chat …，见 `MacroEnv.types.js`）的纯函数——Rust 侧照这个结构做 `MacroEnv` + 处理函数表即可。
+
+宏清单（按定义文件；别名在前一条后面）：
+
+| 文件 | 宏 |
+| --- | --- |
+| core-macros | `space` `newline` `noop` `trim` `if` `else` `input` `maxPrompt`(=`maxPromptTokens`) `maxContext`(=`maxContextTokens`) `maxResponse`(=`maxResponseTokens`) `reverse` `//`(=`comment`) `roll` `random` `pick` `banned` `outlet` |
+| variable-macros | `setvar` `addvar` `incvar` `decvar` `getvar` `hasvar`(=`varexists`) `deletevar`(=`flushvar`) 及对应的 `setglobalvar` `addglobalvar` `incglobalvar` `decglobalvar` `getglobalvar` `hasglobalvar`(=`globalvarexists`) `deleteglobalvar`(=`flushglobalvar`) |
+| chat-macros | `lastMessage` `lastMessageId` `lastUserMessage` `lastCharMessage` `firstIncludedMessageId` `firstDisplayedMessageId` `lastSwipeId` `currentSwipeId` `allChatRange` |
+| time-macros | `time` `date` `weekday` `isotime` `isodate` `datetimeformat` `idleDuration`(=`idle_duration`) `timeDiff` |
+| env-macros | `user` `char` `group` `groupNotMuted` `notChar` `charPrompt` `charInstruction` `charDescription`(=`description`) `charPersonality`(=`personality`) `charScenario`(=`scenario`) `persona` `mesExamplesRaw` `mesExamples` `charDepthPrompt` `charCreatorNotes`(=`creatorNotes`) `charFirstMessage`(=`greeting`) `charVersion`(=`version` `char_version`) `model` `original` `isMobile` |
+| state / instruct | `lastGenerationType` `hasExtension`；`systemPrompt` |
+
+**建议的做法（下次会话从这里开始）**：先读 `MacroEngine.js` 和 `definitions/*.js` 的处理函数（不必读 CST walker 全文），然后在 Rust 里分两步：
+
+1. 第一批（覆盖社区预设和角色卡的绝大多数用法）：名字与角色卡字段、聊天文本宏、时间宏、`random` / `roll`、变量宏（聊天级 / 全局，带类型的值）、`{{//}}`、`{{if}}/{{else}}/{{/if}}`、嵌套与 `::` 参数。落在 `tt-domain/src/macros/`（纯函数，时间与随机数由调用方注入）+ `tt-application` 的 `MacroEngine`（实现 `regex_service::MacroExpander`，并给 Prompt 组装用）。变量存储：聊天级在 `chat_metadata.variables`，全局在设置文档的 `extension_settings.variables`（具体键名实现时对照 `variables.js`），消息级在 `message.extra.variables`。
+2. 第二批（用到再做）：过滤器 `>` `|`、变量简写与运算符、`pick` 的稳定随机、其余作用域宏。
+
+端点：`POST /api/v1/macros/expand`（调试）、`GET/PUT /api/v1/chats/{character}/{file}/variables`、`GET/PUT /api/v1/variables`。做完后在 `app/composition/services/mod.rs` 把 `BasicMacroExpander` 换成完整实现。
 
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
