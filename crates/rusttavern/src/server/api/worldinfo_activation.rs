@@ -11,12 +11,12 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tt_application::services::regex_service::{MacroContext, RegexScript};
+use tt_application::services::regex_service::MacroContext;
 use tt_application::services::world_info_activation::{
     Activation, ChatLine, GlobalScanData, Hooks, LoreBooks, ScanRequest, TimedEffectsState,
     activate, collect_entries, estimate_tokens, scan_messages,
 };
-use tt_domain::models::regex_script::{RegexContext, RegexPlacement};
+use tt_domain::models::regex_script::{RegexContext, RegexPlacement, RegexScript};
 use tt_domain::models::world_info::WorldInfo;
 use tt_domain::models::world_info_entry::WorldInfoSettings;
 
@@ -238,7 +238,7 @@ async fn load_books(
                 let data = state.services.world_info_service.get_world_info(name).await?;
                 Ok(Some((name.to_string(), WorldInfo { name: name.to_string(), data })))
             }
-            None => Ok(None),
+            None => Ok::<_, ApiError>(None),
         }
     }
     .await?;
@@ -251,7 +251,7 @@ async fn load_books(
                 let data = state.services.world_info_service.get_world_info(name).await?;
                 Ok(Some((name.to_string(), WorldInfo { name: name.to_string(), data })))
             }
-            None => Ok(None),
+            None => Ok::<_, ApiError>(None),
         }
     }
     .await?;

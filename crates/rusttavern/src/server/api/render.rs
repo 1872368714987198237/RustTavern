@@ -12,7 +12,7 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use tt_application::services::message_renderer::{RenderRequest, RenderedMessage};
-use tt_application::services::regex_service::ScriptRun;
+use tt_application::services::regex_service::{MacroExpander, ScriptRun};
 
 use super::regex::{ChatScope, RegexPlacementName, RegexSourceCounts, body_error, changed, resolve};
 use crate::server::api::{app_state, log_api, ApiError};
@@ -97,7 +97,7 @@ pub async fn render(
                 character_name: request.scope.character,
                 user_name: request.scope.user_name,
                 author_name: request.author_name,
-                macros: Some(Arc::clone(&resolved.macros)),
+                macros: Some(Arc::clone(&resolved.macros) as Arc<dyn MacroExpander>),
             },
         )
         .await

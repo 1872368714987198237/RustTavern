@@ -15,12 +15,12 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tt_application::dto::character_dto::CharacterDto;
 use tt_application::dto::chat_dto::ChatDto;
 use tt_application::services::macro_service::{MacroService, SettingsFacts, SharedMacros, SystemExtras};
 use tt_application::services::regex_service::{
-    CharacterRegex, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
+    CharacterRegex, MacroExpander, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
 };
 use tt_domain::models::preset::PresetType;
 use tt_domain::models::regex_script::{RegexPlacement, RegexStage, RegexTarget};
@@ -276,7 +276,7 @@ pub async fn apply(
         character_name: request.scope.character,
         user_name: request.scope.user_name,
         author_name: None,
-        macros: Some(Arc::clone(&resolved.macros)),
+        macros: Some(Arc::clone(&resolved.macros) as Arc<dyn MacroExpander>),
     };
     let outcome = state
         .services

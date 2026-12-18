@@ -642,7 +642,7 @@ mod tests {
         // Nothing to fill in: the macros stay visible instead of vanishing.
         assert_eq!(outcome.text, "{{char}} {{user}}");
         let named = engine.apply(
-            std::slice::from_ref(&script),
+            std::slice::from_ref(&names),
             "x",
             &anonymous,
             MacroContext {
