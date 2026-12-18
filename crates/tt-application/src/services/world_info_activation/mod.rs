@@ -133,6 +133,7 @@ mod tests {
     use tt_domain::models::world_info_entry::{EntryPosition, SelectiveLogic, WorldInfoSettings};
 
     use super::*;
+    use super::scan::prepare;
 
     fn book(name: &str, entries: &[(u64, i64, &str)]) -> (String, WorldInfo) {
         let entries: serde_json::Map<String, serde_json::Value> = entries

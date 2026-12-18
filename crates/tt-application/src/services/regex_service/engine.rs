@@ -122,7 +122,7 @@ fn expand_names(
 ) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(|ch| ch == '{' || ch == '<') {
+    while let Some(at) = rest.find(['{', '<']) {
         let (before, from) = rest.split_at(at);
         output.push_str(before);
         match replace_one(from, context) {
@@ -506,12 +506,12 @@ mod tests {
 
     #[test]
     fn groups_match_alias_and_trim_strings_follow_the_legacy_syntax() {
-        let script = script(serde_json::json!({
+        let groups = script(serde_json::json!({
             "findRegex": "<x>([\\s\\S]*?)</x>",
             "replaceString": "[$1|{{MATCH}}]",
             "trimStrings": ["remove"],
         }));
-        assert_eq!(run(&[script], "a <x>keep remove</x> z").text, "a [keep |keep ] z");
+        assert_eq!(run(&[groups], "a <x>keep remove</x> z").text, "a [keep |keep ] z");
 
         let named = script(serde_json::json!({ "findRegex": "(?<first>\\w+)\\s+(?<second>\\w+)", "replaceString": "$<second> $<first>" }));
         assert_eq!(run(&[named], "hello world").text, "world hello");
@@ -554,7 +554,7 @@ mod tests {
         let escaped = script(serde_json::json!({ "findRegex": "/{{char}}/", "replaceString": "x", "substituteRegex": 2 }));
         let engine = engine();
         assert_eq!(engine.apply(&[raw], "AxB", &display(Some(0)), dotted).text, "x");
-        assert_eq!(engine.apply(&[escaped], "AxB", &display(Some(0)), dotted).text, "AxB");
+        assert_eq!(engine.apply(std::slice::from_ref(&escaped), "AxB", &display(Some(0)), dotted).text, "AxB");
         assert_eq!(engine.apply(&[escaped], "A.B", &display(Some(0)), dotted).text, "x");
 
         // Without substitution the braces are just characters to match.
@@ -592,8 +592,8 @@ mod tests {
 
     #[test]
     fn an_unmatched_script_is_reported_as_such_and_leaves_the_text_alone() {
-        let script = script(serde_json::json!({ "scriptName": "nothing", "findRegex": "/q/", "replaceString": "x" }));
-        let outcome = run(&[script], "abc");
+        let nothing = script(serde_json::json!({ "scriptName": "nothing", "findRegex": "/q/", "replaceString": "x" }));
+        let outcome = run(&[nothing], "abc");
         assert_eq!(outcome.text, "abc");
         assert_eq!(states(&outcome), [RunState::Unmatched]);
     }
@@ -635,10 +635,10 @@ mod tests {
 
     #[test]
     fn context_names_flow_into_the_macros() {
-        let script = script(serde_json::json!({ "findRegex": "/x/", "replaceString": "{{char}} {{user}}" }));
+        let names = script(serde_json::json!({ "findRegex": "/x/", "replaceString": "{{char}} {{user}}" }));
         let engine = engine();
         let anonymous = RegexContext::display(RegexPlacement::AiOutput, Some(0), None);
-        let outcome = engine.apply(std::slice::from_ref(&script), "x", &anonymous, MacroContext::default());
+        let outcome = engine.apply(std::slice::from_ref(&names), "x", &anonymous, MacroContext::default());
         // Nothing to fill in: the macros stay visible instead of vanishing.
         assert_eq!(outcome.text, "{{char}} {{user}}");
         let named = engine.apply(
@@ -655,9 +655,9 @@ mod tests {
 
     #[test]
     fn matches_are_capped() {
-        let script = script(serde_json::json!({ "findRegex": "/a/g", "replaceString": "b" }));
+        let looping = script(serde_json::json!({ "findRegex": "/a/g", "replaceString": "b" }));
         let text = "a".repeat(MAX_MATCHES_PER_SCRIPT + 1);
-        let outcome = run(&[script], &text);
+        let outcome = run(&[looping], &text);
         assert_eq!(outcome.text, text, "a script that overruns is dropped, not half applied");
         assert!(matches!(&states(&outcome)[0], RunState::Failed { message } if message.contains("matches")));
     }

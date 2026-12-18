@@ -20,11 +20,12 @@ pub fn to_html(markdown: &str) -> String {
     options.render.unsafe_ = true;
 
     let root = parse_document(&arena, markdown, &options);
-    let mut html = String::with_capacity(markdown.len() * 2);
+    // comrak writes bytes; the output is HTML, which is UTF-8 by construction.
+    let mut html = Vec::with_capacity(markdown.len() * 2);
     if format_html(root, &options, &mut html).is_err() {
         return String::new();
     }
-    html
+    String::from_utf8(html).unwrap_or_default()
 }
 
 #[cfg(test)]
