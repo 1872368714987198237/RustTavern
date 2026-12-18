@@ -36,6 +36,9 @@ pub struct RegexRequest {
     pub text: String,
     pub placement: RegexPlacement,
     pub target: RegexTarget,
+    /// Display rules run before Markdown (`Text`) or on the rendered HTML
+    /// (`Html`); the other targets ignore it.
+    pub stage: RegexStage,
     pub depth: Option<usize>,
     /// `true` while a reply is streaming into its final place.
     pub streaming: bool,
@@ -57,6 +60,7 @@ impl RegexRequest {
             text: text.into(),
             placement,
             target: RegexTarget::Display,
+            stage: RegexStage::Text,
             depth,
             streaming: false,
             character_name: None,
@@ -72,6 +76,7 @@ impl RegexRequest {
             text: text.into(),
             placement,
             target: RegexTarget::Prompt,
+            stage: RegexStage::Text,
             depth: Some(depth),
             streaming: false,
             character_name: None,
@@ -96,6 +101,12 @@ impl RegexRequest {
     /// Runs while a reply streams; scripts held back until it completes stay out.
     pub fn while_streaming(mut self) -> Self {
         self.streaming = true;
+        self
+    }
+
+    /// Runs display rules on the rendered HTML instead of the raw text.
+    pub fn at_stage(mut self, stage: RegexStage) -> Self {
+        self.stage = stage;
         self
     }
 }
@@ -126,7 +137,7 @@ impl RegexService {
             let context = RegexContext {
                 placement: request.placement,
                 target: request.target,
-                stage: RegexStage::Text,
+                stage: request.stage,
                 depth: request.depth,
                 streaming: request.streaming,
                 character_name: request.author_name.as_deref(),

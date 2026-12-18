@@ -13,6 +13,7 @@ use tt_application::services::chat_service::ChatService;
 use tt_application::services::content_service::ContentService;
 use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
+use tt_application::services::message_renderer::MessageRenderer;
 use tt_application::services::native_regex_service::NativeRegexService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::{BasicMacroExpander, RegexService};
@@ -68,6 +69,11 @@ pub(super) async fn build(
     let native_regex_service = Arc::new(NativeRegexService::new());
     // Macros know the two names for now; prompt assembly brings the full set.
     let regex_service = Arc::new(RegexService::new(Arc::new(BasicMacroExpander)));
+    // Markdown and HTML sanitising live behind a port in their own adapter crate.
+    let message_renderer = Arc::new(MessageRenderer::new(
+        Arc::clone(&regex_service),
+        Arc::new(tt_adapter_render::MessageRenderer),
+    ));
     let world_info_service = Arc::new(WorldInfoService::new(
         repositories.world_info_repository.clone(),
     ));
@@ -134,5 +140,6 @@ pub(super) async fn build(
         world_info_service,
         native_regex_service,
         regex_service,
+        message_renderer,
     })
 }

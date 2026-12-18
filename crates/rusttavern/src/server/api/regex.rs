@@ -1,10 +1,12 @@
-//! `/api/v1/regex/apply` — run the scripts that apply to a chat over one
-//! text, and say what each of them did.
+//! `/api/v1/regex/*` — the regex rules that apply to a chat, for the editor
+//! and for the view behind a message.
 //!
-//! This is the regex editor's live test and the debug view behind a message.
-//! Chat messages take the same path inside rendering and prompt assembly; the
-//! endpoint only exposes it. Nothing is written: scripts and messages are read
-//! as they are stored.
+//! [`regex::apply`] runs the rules over a text and reports every rule (the
+//! editor's live test). [`render`] (in `render.rs`) is the same with Markdown
+//! and sanitising on top. [`collect_scripts`] resolves which rules apply:
+//! the settings document's global rules, the open character's card, and the
+//! selected preset, each gated by the settings allow-lists. Nothing here
+//! writes: rules and messages are read as they are stored.
 
 use std::sync::Arc;
 
@@ -16,13 +18,14 @@ use tt_application::services::regex_service::{
     CharacterRegex, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
 };
 use tt_domain::models::preset::PresetType;
-use tt_domain::models::regex_script::{RegexPlacement, RegexTarget};
+use tt_domain::models::regex_script::{RegexPlacement, RegexStage, RegexTarget};
 
+use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
 /// The chat-completion preset kind, as the settings allow-list keys it.
-const CHAT_COMPLETION_API_ID: &str = "openai";
+pub(crate) const CHAT_COMPLETION_API_ID: &str = "openai";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,27 +67,30 @@ impl From<RegexTargetName> for RegexTarget {
     }
 }
 
+/// The parts of a request that say whose chat the text belongs to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatScope {
+    /// The open character: loads its card rules and fills `{{char}}`.
+    pub character: Option<String>,
+    /// The user; fills `{{user}}`.
+    pub user_name: Option<String>,
+    /// The selected chat-completion preset, by file name.
+    pub preset: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RegexApplyRequest {
     pub text: String,
     pub placement: RegexPlacementName,
     /// `display` when omitted.
-    #[serde(default)]
     pub target: Option<RegexTargetName>,
     /// Distance from the newest message; omitted means no depth window.
-    #[serde(default)]
     pub depth: Option<usize>,
     #[serde(default)]
     pub streaming: bool,
-    /// The open character: loads its card scripts and fills `{{char}}`.
-    #[serde(default)]
-    pub character: Option<String>,
-    #[serde(default)]
-    pub user_name: Option<String>,
-    /// The selected chat-completion preset, by file name.
-    #[serde(default)]
-    pub preset: Option<String>,
+    #[serde(flatten)]
+    pub scope: ChatScope,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -97,7 +103,7 @@ pub struct RegexSourceCounts {
 #[derive(Debug, Serialize)]
 pub struct RegexApplyResponse {
     pub text: String,
-    /// Whether at least one script replaced something.
+    /// Whether at least one rule replaced something.
     pub changed: bool,
     pub runs: Vec<ScriptRun>,
     pub sources: RegexSourceCounts,
@@ -105,16 +111,12 @@ pub struct RegexApplyResponse {
     pub malformed: usize,
 }
 
-/// `POST /api/v1/regex/apply`
-pub async fn apply(
-    State(server): State<Arc<ServerState>>,
-    payload: Result<Json<RegexApplyRequest>, JsonRejection>,
-) -> Result<Json<RegexApplyResponse>, ApiError> {
-    log_api("regex_apply");
-    let Json(request) = payload
-        .map_err(|rejection| ApiError::bad_request(format!("Invalid request body: {rejection}")))?;
-    let state = app_state(&server).await?;
-
+/// The rules that apply to the chat the request describes, plus how many
+/// stored entries had to be skipped.
+pub(crate) async fn collect_scripts(
+    state: &AppState,
+    scope: &ChatScope,
+) -> Result<(ScriptSet, usize), ApiError> {
     let document = state
         .services
         .settings_service
@@ -124,21 +126,20 @@ pub async fn apply(
     let settings = RegexSettings::from_document(&document);
 
     let mut character = None;
-    if let Some(name) = request.character.as_deref() {
+    if let Some(name) = scope.character.as_deref() {
         let card = state
             .services
             .character_service
             .get_character(name)
             .await
-            .map_err(|error| ApiError::from(error).with_context(&format!("Failed to load character {name}")))?;
-        character = Some((
-            card.avatar.clone(),
-            json!({ "data": { "extensions": card.extensions } }),
-        ));
+            .map_err(|error| {
+                ApiError::from(error).with_context(&format!("Failed to load character {name}"))
+            })?;
+        character = Some((card.avatar, json!({ "data": { "extensions": card.extensions } })));
     }
 
     let mut preset = None;
-    if let Some(name) = request.preset.as_deref() {
+    if let Some(name) = scope.preset.as_deref() {
         preset = state
             .services
             .preset_service
@@ -158,48 +159,72 @@ pub async fn apply(
             }),
         preset.as_ref().map(|data| PresetRegex {
             api_id: CHAT_COMPLETION_API_ID,
-            name: request.preset.as_deref().unwrap_or_default(),
+            name: scope.preset.as_deref().unwrap_or_default(),
             preset: data,
         }),
     );
-    let sources = RegexSourceCounts {
-        global: set.global.len(),
-        preset: set.preset.len(),
-        character: set.character.len(),
-    };
-    let scripts = Arc::new(set.into_scripts());
+    Ok((set, settings.malformed))
+}
+
+impl RegexSourceCounts {
+    pub(crate) fn of(set: &ScriptSet) -> Self {
+        Self {
+            global: set.global.len(),
+            preset: set.preset.len(),
+            character: set.character.len(),
+        }
+    }
+}
+
+/// A request body that did not parse becomes the API's own error shape.
+pub(crate) fn body_error(rejection: JsonRejection) -> ApiError {
+    ApiError::bad_request(format!("Invalid request body: {rejection}"))
+}
+
+pub(crate) fn changed(runs: &[ScriptRun]) -> bool {
+    runs.iter()
+        .any(|run| matches!(&run.state, RunState::Applied { replacements } if *replacements > 0))
+}
+
+/// `POST /api/v1/regex/apply`
+pub async fn apply(
+    State(server): State<Arc<ServerState>>,
+    payload: Result<Json<RegexApplyRequest>, JsonRejection>,
+) -> Result<Json<RegexApplyResponse>, ApiError> {
+    log_api("regex_apply");
+    let Json(request) = payload.map_err(body_error)?;
+    let state = app_state(&server).await?;
+    let (set, malformed) = collect_scripts(&state, &request.scope).await?;
+    let sources = RegexSourceCounts::of(&set);
 
     let regex_request = RegexRequest {
         text: request.text,
         placement: request.placement.into(),
         target: request.target.map(RegexTarget::from).unwrap_or(RegexTarget::Display),
+        stage: RegexStage::Text,
         depth: request.depth,
         streaming: request.streaming,
-        character_name: request.character,
-        user_name: request.user_name,
+        character_name: request.scope.character,
+        user_name: request.scope.user_name,
         author_name: None,
     };
     let outcome = state
         .services
         .regex_service
-        .apply(scripts, regex_request)
+        .apply(Arc::new(set.into_scripts()), regex_request)
         .await
         .map_err(ApiError::from)?;
 
-    let changed = outcome
-        .runs
-        .iter()
-        .any(|run| matches!(&run.state, RunState::Applied { replacements } if *replacements > 0));
     Ok(Json(RegexApplyResponse {
-        text: outcome.text,
-        changed,
+        changed: changed(&outcome.runs),
         runs: outcome.runs,
+        text: outcome.text,
         sources,
-        malformed: settings.malformed,
+        malformed,
     }))
 }
 
-/// Lets the compiler prove the response is the shape the reference documents.
+/// Lets the compiler prove the wire shapes.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,26 +234,35 @@ mod tests {
         assert_eq!(RegexPlacement::from(RegexPlacementName::AiOutput), RegexPlacement::AiOutput);
         assert_eq!(RegexPlacement::from(RegexPlacementName::UserInput).code(), 1);
         assert_eq!(RegexTarget::from(RegexTargetName::Prompt), RegexTarget::Prompt);
+    }
 
+    #[test]
+    fn a_request_reads_its_scope_and_defaults() {
         let request: RegexApplyRequest = serde_json::from_value(json!({
             "text": "hi",
             "placement": "ai_output",
-            "depth": 3
+            "depth": 3,
+            "character": "Alice",
+            "preset": "Default"
         }))
         .unwrap();
         assert_eq!(request.target, None);
         assert_eq!(request.depth, Some(3));
         assert!(!request.streaming);
+        assert_eq!(request.scope, ChatScope {
+            character: Some("Alice".to_string()),
+            user_name: None,
+            preset: Some("Default".to_string()),
+        });
     }
 
     #[test]
-    fn unknown_fields_and_names_are_rejected() {
-        assert!(serde_json::from_value::<RegexApplyRequest>(json!({ "text": "hi", "placement": "ai_output", "extra": 1 })).is_err());
+    fn unknown_names_are_rejected() {
         assert!(serde_json::from_value::<RegexApplyRequest>(json!({ "text": "hi", "placement": "display" })).is_err());
     }
 
     #[test]
-    fn the_response_serializes_with_every_script() {
+    fn the_response_serializes_with_every_rule() {
         let response = RegexApplyResponse {
             text: "b".to_string(),
             changed: true,
@@ -248,5 +282,11 @@ mod tests {
         assert_eq!(value["changed"], json!(true));
         assert_eq!(value["runs"][0]["state"], json!("applied"));
         assert_eq!(value["sources"]["global"], json!(1));
+        assert!(changed(&response.runs));
+        assert!(!changed(&[ScriptRun {
+            id: None,
+            name: "x".to_string(),
+            state: RunState::Unmatched
+        }]));
     }
 }

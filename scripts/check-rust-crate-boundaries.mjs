@@ -102,6 +102,7 @@ const APPLICATION_FORBIDDEN_PACKAGES = new Set([
     'tt-adapter-http',
     'tt-adapter-media',
     'tt-adapter-provider-http',
+    'tt-adapter-render',
     'tt-adapter-storage-core',
     'tt-adapter-storage-userdata',
     'tt-adapter-sync',
@@ -127,6 +128,7 @@ const APPLICATION_FORBIDDEN_SOURCE_PATTERNS = [
     ['tt-adapter-http', /\btt_adapter_http::/],
     ['tt-adapter-media', /\btt_adapter_media::/],
     ['tt-adapter-provider-http', /\btt_adapter_provider_http::/],
+    ['tt-adapter-render', /\btt_adapter_render::/],
     ['tt-adapter-storage-core', /\btt_adapter_storage_core::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
     ['tt-adapter-sync', /\btt_adapter_sync::/],
@@ -216,6 +218,27 @@ const ADAPTER_PROVIDER_HTTP_FORBIDDEN_SOURCE_PATTERNS = [
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
     ['ttsync-core', /\bttsync_core::/],
+    ['zip', /\bzip::/],
+];
+
+// Markdown and HTML sanitising: library adapters behind a port, nothing else.
+const ADAPTER_RENDER_FORBIDDEN_PACKAGES = new Set([
+    'axum',
+    'image',
+    'reqwest',
+    'rusttavern',
+    'tt-adapter-storage-userdata',
+    'tt-application',
+    'ttsync-core',
+    'zip',
+]);
+
+const ADAPTER_RENDER_FORBIDDEN_SOURCE_PATTERNS = [
+    ...ADAPTER_FORBIDDEN_SOURCE_PATTERNS,
+    ['axum', /\baxum::/],
+    ['image', /\bimage::/],
+    ['reqwest', /\breqwest::/],
+    ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
     ['zip', /\bzip::/],
 ];
 
@@ -340,6 +363,7 @@ const CRATES = [
     crateConfig('tt-adapter-http', ADAPTER_HTTP_FORBIDDEN_PACKAGES, ADAPTER_FORBIDDEN_SOURCE_PATTERNS),
     crateConfig('tt-adapter-tokenization', ADAPTER_TOKENIZATION_FORBIDDEN_PACKAGES, ADAPTER_TOKENIZATION_FORBIDDEN_SOURCE_PATTERNS),
     crateConfig('tt-adapter-provider-http', ADAPTER_PROVIDER_HTTP_FORBIDDEN_PACKAGES, ADAPTER_PROVIDER_HTTP_FORBIDDEN_SOURCE_PATTERNS),
+    crateConfig('tt-adapter-render', ADAPTER_RENDER_FORBIDDEN_PACKAGES, ADAPTER_RENDER_FORBIDDEN_SOURCE_PATTERNS),
     crateConfig('tt-adapter-storage-core', ADAPTER_STORAGE_CORE_FORBIDDEN_PACKAGES, ADAPTER_STORAGE_CORE_FORBIDDEN_SOURCE_PATTERNS),
     crateConfig('tt-adapter-storage-userdata', ADAPTER_STORAGE_USERDATA_FORBIDDEN_PACKAGES, ADAPTER_STORAGE_USERDATA_FORBIDDEN_SOURCE_PATTERNS),
     crateConfig('tt-adapter-media', ADAPTER_MEDIA_FORBIDDEN_PACKAGES, ADAPTER_MEDIA_FORBIDDEN_SOURCE_PATTERNS),

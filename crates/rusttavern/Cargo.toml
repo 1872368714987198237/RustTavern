@@ -56,6 +56,7 @@ tt-contracts = { path = "../tt-contracts" }
 tt-ports = { path = "../tt-ports" }
 tt-application = { path = "../tt-application" }
 tt-adapter-http = { path = "../tt-adapter-http" }
+tt-adapter-render = { path = "../tt-adapter-render" }
 tt-adapter-tokenization = { path = "../tt-adapter-tokenization" }
 tt-adapter-provider-http = { path = "../tt-adapter-provider-http" }
 tt-adapter-storage-core = { path = "../tt-adapter-storage-core" }

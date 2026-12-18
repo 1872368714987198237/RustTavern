@@ -8,10 +8,12 @@
 //
 //   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010
 //   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010 --basic admin:secret --json out.json
+//   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010 --snapshot ~/rt-snapshots   (HTML to open in a browser)
 //
 // Exit code 0 only when every check passes. Nothing here writes to the data
 // directory: the only non-GET request is one that is expected to be refused.
 import fs from 'node:fs';
+import path from 'node:path';
 
 const args = parseArgs(process.argv.slice(2));
 const BASE = (args.base ?? process.env.RUSTTAVERN_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, '');
@@ -113,6 +115,7 @@ async function main() {
     );
 
     let firstChat = null;
+    let greeting = null;
     if (characterList.length > 0) {
         const name = characterList[0].name;
         const card = await request(`/api/v1/characters/${encode(name)}`);
@@ -145,6 +148,7 @@ async function main() {
             chat.status === 200 && Array.isArray(chat.json?.messages) && chat.json.messages.every((m) => typeof m.mes === 'string'),
             `${chat.json?.messages?.length ?? 0} messages`,
         );
+        greeting = chat.json?.messages?.find((message) => !message.is_system && !message.is_user)?.mes ?? chat.json?.messages?.[0]?.mes ?? null;
     }
 
     const worldInfo = await request('/api/v1/worldinfo');
@@ -209,6 +213,34 @@ async function main() {
     const badRegex = await request('/api/v1/regex/apply', { method: 'POST', body: JSON.stringify({ text: 'x', placement: 'nowhere' }) });
     const badRegexProblem = expectError(badRegex, 400, 'bad_request');
     report('POST /regex/apply with an unknown placement → 400 bad_request', !badRegexProblem, badRegexProblem ?? '');
+
+    const render = await request('/api/v1/render', {
+        method: 'POST',
+        body: JSON.stringify({ text: 'Hello **world** — "quoted"\n\n```html\n<html><body>card</body></html>\n```', placement: 'ai_output', depth: 0 }),
+    });
+    report(
+        'POST /render answers with safe HTML',
+        render.status === 200 &&
+            render.json?.html?.includes('<strong>world</strong>') &&
+            render.json?.html?.includes('data-render="html"') &&
+            Array.isArray(render.json?.runs) &&
+            render.json?.rules_applied === true,
+        `${render.json?.html?.length ?? 0} chars of HTML`,
+    );
+    if (args.snapshot && render.json?.html) {
+        const greetingRender = greeting
+            ? await request('/api/v1/render', { method: 'POST', body: JSON.stringify({ text: greeting, placement: 'ai_output', is_first: true }) })
+            : null;
+        fs.mkdirSync(args.snapshot, { recursive: true });
+        const target = path.join(args.snapshot, 'render-snapshot.html');
+        fs.writeFileSync(
+            target,
+            '<!doctype html><meta charset="utf-8"><title>render snapshot</title><body style="background:#141414;color:#eee;font:16px/1.6 sans-serif;max-width:720px;margin:24px auto">' +
+                `<h3>sample</h3><div class="mes_text">${render.json.html}</div>` +
+                (greetingRender?.json?.html ? `<h3>greeting</h3><div class="mes_text">${greetingRender.json.html}</div>` : ''),
+        );
+        console.log(`snapshot written to ${target}`);
+    }
 
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);

@@ -15,6 +15,7 @@ use tt_application::services::chat_service::ChatService;
 use tt_application::services::content_service::ContentService;
 use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
+use tt_application::services::message_renderer::MessageRenderer;
 use tt_application::services::native_regex_service::NativeRegexService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::RegexService;
@@ -63,6 +64,8 @@ pub(crate) struct AppServices {
     /// The regex feature of the new frontend: whose scripts apply, and
     /// running them over display or prompt text.
     pub(crate) regex_service: Arc<RegexService>,
+    /// Stored message to display HTML: display rules, Markdown, sanitising.
+    pub(crate) message_renderer: Arc<MessageRenderer>,
     pub(crate) preset_service: Arc<PresetService>,
     pub(crate) quick_reply_service: Arc<QuickReplyService>,
     pub(crate) secret_service: Arc<SecretService>,

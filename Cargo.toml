@@ -8,6 +8,7 @@ members = [
     "crates/tt-adapter-http",
     "crates/tt-adapter-tokenization",
     "crates/tt-adapter-provider-http",
+    "crates/tt-adapter-render",
     "crates/tt-adapter-storage-core",
     "crates/tt-adapter-storage-userdata",
     "crates/tt-adapter-media",

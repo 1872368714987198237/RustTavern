@@ -404,6 +404,10 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 - 显示侧（`messageFormatting` + `regex-refresh-coordinator.js`）：跳过第 0 条消息和系统消息；文本取 `extra.display_text ?? mes`；placement 按作者：用户 → `USER_INPUT`，`extra.type === "narrator"` → `SLASH_COMMAND`，思维链 → `REASONING`，其余 → `AI_OUTPUT`；`depth` 是**非系统消息**里从最新往前数的位置（系统消息没有 depth → 不设窗口）；`characterOverride` = 该条消息的 `name`（只影响 trim 字符串）；`isMarkdown: true`。
 - prompt 侧（`script.js` ~5420）：`coreChat` 去掉系统消息（swipe 时再去掉最后一条）；每条 `mes` 按 `is_user` 选 placement；`depth = coreChat.length - index - (isContinue ? 2 : 1)`；不带 `characterOverride`；`isPrompt: true`。思维链 `extra.reasoning` 单独跑一遍：placement `REASONING`，同样的 depth。
 
+**C 步已在本地写完（12-18）**：新 crate `tt-adapter-render`（`comrak` 0.39 + `ammonia` 4；端口 `tt-ports/src/rendering.rs` 的 `MessageHtmlRenderer`），流水线 = 准备（场景分隔线 `---` 前补空行、LaTeX align → `$`、引号包 `<q>`）→ Markdown（表格、删除线、自动链接、换行即 `<br>`、`github_pre_lang`、原生 HTML 透传）→ 代码块打 `data-render="html"`（围栏语言是 html，或无语言且内容像文档：`<html` / doctype / `<script>`）→ 净化（ammonia：脚本和事件属性删除；保留 `style` 属性、内联 SVG、音视频标签；`<style>` 块先用 `custom-style` 占位绕过净化再放回——与旧前端同一个办法，CSS 不净化）。`tt-application` 的 `MessageRenderer`（`services/message_renderer/`）把显示规则（text 阶段）→ 渲染 → 显示规则（html 阶段）串起来，第 0 条和系统消息跳过规则。端点 `POST /api/v1/render`；冒烟脚本 `--snapshot <目录>` 导出 HTML 快照供人用浏览器看。工作区、`check-rust-crate-boundaries.mjs`、host crate 依赖都已加上新 crate。
+
+C 步留给后面的：渲染结果缓存与流式节流放到 G 步（按 SSE 需要来设计）；`<style>` 块要不要加作用域前缀留给 Phase 3（旧前端把选择器加上 `.mes_text `；新前端可以用 Shadow DOM 隔离，届时决定，现在原样输出）；旧 showdown 的下划线、`:emoji:`、`![](img =100x200)` 没有搬（RP 里少见，需要再加）。**未编译验证**：comrak / ammonia 的 API 用法按记忆写的，首次编译最可能在这里出错。
+
 A 先做是因为后面每一步都能用它的端点验证。D–F 是把上游 JS 的行为搬成 Rust，**上游 JS 文件就是行为规范**（都还在 `src/scripts/` 里，Phase 3 之前不删）：
 
 | 规范来源 | 行数 |

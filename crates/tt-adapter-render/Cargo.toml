@@ -1,0 +1,10 @@
+[package]
+name = "tt-adapter-render"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ammonia = "4"
+comrak = "0.39"
+tt-ports = { path = "../tt-ports" }
