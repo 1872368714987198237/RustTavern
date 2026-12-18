@@ -430,7 +430,6 @@ mod tests {
         assert_eq!(completion.counts.conversation, 1);
     }
 
-    #[test]
     #[tokio::test]
     async fn squashing_merges_neighbouring_system_messages_and_recounts() {
         let mut completion = ChatCompletion::new(100, 0);

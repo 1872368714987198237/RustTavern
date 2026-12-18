@@ -8,7 +8,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::GenerationType;
 
 /// The id the prompt order is kept under for every character alike
 /// (the manager's `dummyId`; its strategy is `global`).
