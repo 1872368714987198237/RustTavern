@@ -94,7 +94,7 @@ impl EntryRole {
 }
 
 /// Which characters an entry is for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CharacterFilter {
     pub names: Vec<String>,
     pub tags: Vec<String>,
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(entry.scan_depth, Some(7.0));
         assert_eq!(entry.case_sensitive, Some(true));
         assert_eq!(entry.triggers, ["swipe"], "unknown triggers are dropped");
-        let filter = entry.character_filter.unwrap();
+        let filter = entry.character_filter.clone().unwrap();
         assert!(filter.is_exclude && filter.names == ["Alice"]);
         assert_eq!(entry.display_index.as_deref(), Some("A1"));
         assert_eq!(entry.key(), "book.1");

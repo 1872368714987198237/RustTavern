@@ -21,13 +21,13 @@ pub fn format_moment(now: &NaiveDateTime, pattern: &str) -> String {
     match pattern {
         "LT" => return two(now.hour()) + ":" + &two(now.minute()),
         "L" => return format!("{}/{}{}", two(now.month()), two(now.day()), now.year()),
-        "LL" => return format!("{} {}, {}", MONTHS[now.month0()], now.day(), now.year()),
-        "LLL" => return format!("{} {}, {} {}:{}", MONTHS[now.month0()], now.day(), now.year(), two(now.hour()), two(now.minute())),
+        "LL" => return format!("{} {}, {}", MONTHS[now.month0() as usize], now.day(), now.year()),
+        "LLL" => return format!("{} {}, {} {}:{}", MONTHS[now.month0() as usize], now.day(), now.year(), two(now.hour()), two(now.minute())),
         "LLLL" => {
             return format!(
                 "{}, {} {}, {} {}:{}",
                 WEEKDAYS[now.weekday().num_days_from_monday() as usize],
-                MONTHS[now.month0()],
+                MONTHS[now.month0() as usize],
                 now.day(),
                 now.year(),
                 two(now.hour()),
@@ -76,8 +76,8 @@ fn token(now: &NaiveDateTime, ch: char, run: usize, next: &[char]) -> String {
         ('Y', n) if n >= 3 => pad_year(now.year(), n),
         ('M', 1) => now.month().to_string(),
         ('M', 2) => two(now.month()),
-        ('M', 3) => MONTHS_SHORT[now.month0()].to_string(),
-        ('M', _) => MONTHS[now.month0()].to_string(),
+        ('M', 3) => MONTHS_SHORT[now.month0() as usize].to_string(),
+        ('M', _) => MONTHS[now.month0() as usize].to_string(),
         ('D', 1) => now.day().to_string(),
         ('D', _) => two(now.day()),
         ('d', 1) if next.first() == Some(&'o') => ordinal(now.day()),

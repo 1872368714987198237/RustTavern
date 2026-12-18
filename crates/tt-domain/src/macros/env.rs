@@ -365,7 +365,7 @@ mod tests {
         let mixed = variables.add(Scope::Local, "s", &text("1"));
         assert_eq!(mixed, text("ab1"), "the current value decides: text stays text");
 
-        variables.set(Scope::Local, "list", &VariableValue::Json(json!(["x"])));
+        variables.set(Scope::Local, "list", VariableValue::Json(json!(["x"])));
         let pushed = variables.add(Scope::Local, "list", &text("y"));
         assert_eq!(pushed, VariableValue::Json(json!(["x", "y"])));
         assert_eq!(pushed.to_display(), "[\"x\",\"y\"]");

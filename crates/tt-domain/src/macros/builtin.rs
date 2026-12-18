@@ -130,7 +130,7 @@ pub fn run(name: &str, args: &[String], env: &mut MacroEnv, offset: usize) -> Op
             if items.is_empty() {
                 String::new()
             } else {
-                items[rand::random::<usize>() % items.len()].clone()
+                items[(rand::random::<u64>() as usize) % items.len()].clone()
             }
         }
         "pick" => {
