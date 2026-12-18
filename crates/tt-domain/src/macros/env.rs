@@ -208,6 +208,15 @@ impl Variables {
         }
     }
 
+    /// JavaScript's idea of a falsy value: `0`, `''`, `null`, `false`.
+    fn is_falsy(&self) -> bool {
+        match self {
+            VariableValue::Number(number) => *number == 0.0 || number.is_nan(),
+            VariableValue::Text(text) => text.is_empty(),
+            VariableValue::Json(value) => value.is_null() || value == &Value::Bool(false),
+        }
+    }
+
     /// Stores a value as given; `setvar` and friends.
     pub fn set(&mut self, scope: Scope, name: &str, value: VariableValue) {
         let store = match scope {
@@ -264,7 +273,9 @@ impl Variables {
                 sum
             }
             _ => {
-                let appended = VariableValue::Text(format!("{}{}", current.to_display(), value.to_display()));
+                // `String(currentValue || '')`: a falsy current value adds nothing.
+                let prefix = if current.is_falsy() { String::new() } else { current.to_display() };
+                let appended = VariableValue::Text(format!("{prefix}{}", value.to_display()));
                 self.set(scope, name, appended.clone());
                 appended
             }

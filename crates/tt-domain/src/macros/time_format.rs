@@ -20,7 +20,7 @@ pub fn format_moment(now: &NaiveDateTime, pattern: &str) -> String {
     // The locale keys the legacy macros used, resolved first.
     match pattern {
         "LT" => return two(now.hour()) + ":" + &two(now.minute()),
-        "L" => return format!("{}/{}{}", two(now.month()), two(now.day()), now.year()),
+        "L" => return format!("{}/{}/{}", two(now.month()), two(now.day()), now.year()),
         "LL" => return format!("{} {}, {}", MONTHS[now.month0() as usize], now.day(), now.year()),
         "LLL" => return format!("{} {}, {} {}:{}", MONTHS[now.month0() as usize], now.day(), now.year(), two(now.hour()), two(now.minute())),
         "LLLL" => {
@@ -78,9 +78,11 @@ fn token(now: &NaiveDateTime, ch: char, run: usize, next: &[char]) -> String {
         ('M', 2) => two(now.month()),
         ('M', 3) => MONTHS_SHORT[now.month0() as usize].to_string(),
         ('M', _) => MONTHS[now.month0() as usize].to_string(),
+        // `Do` is the day with its ordinal, `do` the weekday's (1-based, as moment prints it).
+        ('D', 1) if next.first() == Some(&'o') => ordinal(now.day()),
         ('D', 1) => now.day().to_string(),
         ('D', _) => two(now.day()),
-        ('d', 1) if next.first() == Some(&'o') => ordinal(now.day()),
+        ('d', 1) if next.first() == Some(&'o') => ordinal(now.weekday().num_days_from_sunday() + 1),
         ('d', 1) => now.weekday().num_days_from_sunday().to_string(),
         ('d', 2) | ('d', 3) => WEEKDAYS_SHORT[now.weekday().num_days_from_monday() as usize].to_string(),
         ('d', _) => WEEKDAYS[now.weekday().num_days_from_monday() as usize].to_string(),

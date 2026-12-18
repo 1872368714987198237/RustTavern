@@ -348,7 +348,7 @@ impl RegexScript {
 
     /// The legacy depth window, resolved: `-1` and `null` mean "no limit".
     pub fn depth_window(&self) -> (Option<i64>, Option<i64>) {
-        let min = self.min_depth.filter(|depth| *depth >= -1);
+        let min = self.min_depth.filter(|depth| *depth >= 0);
         let max = self.max_depth.filter(|depth| *depth >= 0);
         (min, max)
     }

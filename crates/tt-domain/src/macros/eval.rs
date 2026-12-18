@@ -200,7 +200,7 @@ fn eval_if(
     }
 
     let falsy = resolved.is_empty() || is_false_boolean(&resolved);
-    let truthy = falsy != inverted;
+    let truthy = falsy == inverted;
 
     let (then_branch, else_branch) = split_on_else(content);
     let chosen = if truthy {

@@ -46,6 +46,7 @@ pub struct ScriptRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub name: String,
+    #[serde(flatten)]
     pub state: RunState,
 }
 
@@ -152,8 +153,10 @@ fn replace_one(text: &str, context: &MacroContext<'_>) -> Option<(String, usize)
         (context.character_name, 8)
     } else if lower.starts_with("<user>") {
         (context.user_name, 6)
-    } else if lower.starts_with("<bot>") || lower.starts_with("<char>") {
+    } else if lower.starts_with("<bot>") {
         (context.character_name, 5)
+    } else if lower.starts_with("<char>") {
+        (context.character_name, 6)
     } else {
         return None;
     };
@@ -360,9 +363,9 @@ fn replace_match_alias(replace_string: &str) -> String {
     while let Some(at) = rest.find('{') {
         let (before, from) = rest.split_at(at);
         template.push_str(before);
-        if from.get(..8).is_some_and(|head| head.eq_ignore_ascii_case("{{match}}")) {
+        if from.get(..9).is_some_and(|head| head.eq_ignore_ascii_case("{{match}}")) {
             template.push_str("$0");
-            rest = &from[8..];
+            rest = &from[9..];
         } else {
             template.push('{');
             rest = &from[1..];
@@ -524,7 +527,7 @@ mod tests {
     #[test]
     fn a_missing_group_becomes_empty_and_an_unclosed_reference_stays() {
         let optional = script(serde_json::json!({ "findRegex": "/a(x)?/", "replaceString": "<$1|$2|$<nope>" }));
-        assert_eq!(run(&[optional], "a").text, "<||>");
+        assert_eq!(run(&[optional], "a").text, "<||");
 
         let unclosed = script(serde_json::json!({ "findRegex": "/a/", "replaceString": "$<x" }));
         assert_eq!(run(&[unclosed], "a").text, "$<x");

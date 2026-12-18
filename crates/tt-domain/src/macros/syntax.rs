@@ -66,6 +66,12 @@ fn closing_braces(text: &str, start: usize) -> Option<usize> {
             depth += 1;
             index += 2;
         } else if bytes[index] == b'}' && bytes[index + 1] == b'}' {
+            // `}}}`: the legacy lexer's text token is greedy, so a `}` that
+            // closes a single brace just before belongs to the content.
+            if depth == 1 && bytes.get(index + 2) == Some(&b'}') {
+                index += 1;
+                continue;
+            }
             depth -= 1;
             if depth == 0 {
                 return Some(index + 2);
@@ -217,7 +223,7 @@ mod tests {
     fn a_call_holds_other_calls_and_single_braces_are_text() {
         // The call ends at the `}}` that balances it; what follows is text.
         let call = first("{{if::{{getvar::x}}::yes {not a call}}}");
-        assert_eq!(call.raw, "{{if::{{getvar::x}}::yes {not a call}}");
+        assert_eq!(call.raw, "{{if::{{getvar::x}}::yes {not a call}}}");
         assert_eq!(call.arguments(), ["{{getvar::x}}", "yes {not a call}"]);
         assert_eq!(next_call("{{if::{{getvar::x}}::yes {not a call}}}", call.end), None);
     }

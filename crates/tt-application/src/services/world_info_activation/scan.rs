@@ -202,10 +202,7 @@ pub(super) fn prepare(content: &str) -> (Vec<String>, String) {
     if !content.starts_with("@@") {
         return (Vec::new(), content.to_string());
     }
-    let known = |line: &str| {
-        let line = line.strip_prefix('@').unwrap_or(line);
-        line.starts_with(ACTIVATE) || line.starts_with(DONT_ACTIVATE)
-    };
+    let known = |line: &str| line.starts_with(ACTIVATE) || line.starts_with(DONT_ACTIVATE);
     let lines: Vec<&str> = content.split('\n').collect();
     let mut decorators = Vec::new();
     // A `@@@` line is skipped; an unknown `@@` line is kept and ends the
@@ -219,7 +216,7 @@ pub(super) fn prepare(content: &str) -> (Vec<String>, String) {
             continue;
         }
         if known(line) {
-            decorators.push(line.strip_prefix('@').unwrap_or(line).to_string());
+            decorators.push(line.to_string());
             fallback = false;
         } else {
             fallback = true;

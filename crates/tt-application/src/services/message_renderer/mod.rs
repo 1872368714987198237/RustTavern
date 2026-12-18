@@ -141,9 +141,16 @@ impl MessageRenderer {
             streaming,
         };
 
+        // Rules written for the text stage; the HTML-stage ones wait for the
+        // rendered fragment below, and are reported once, there.
+        let text_scripts: Vec<RegexScript> = scripts
+            .iter()
+            .filter(|script| script.x_tauritavern.stage == RegexStage::Text)
+            .cloned()
+            .collect();
         let outcome = self
             .regex
-            .apply(Arc::clone(&scripts), names.request(text, RegexStage::Text, shape))
+            .apply(Arc::new(text_scripts), names.request(text, RegexStage::Text, shape))
             .await?;
         let mut html = self.html.render(&outcome.text);
 

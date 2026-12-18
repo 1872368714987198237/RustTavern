@@ -281,7 +281,8 @@ mod tests {
 
         let activation = run_with(&entries, &["A sword!"], settings(true), TimedEffectsState::default(), 1, &|text, _depth| text.to_string());
         assert_eq!(activation.activated.iter().map(|entry| entry.uid).collect::<Vec<_>>(), [0, 1], "the fired content is scanned again");
-        assert_eq!(activation.loops, 2);
+        // Three loops, as the legacy frontend counted them: the first finds the sword, the second the blade it mentions, the third nothing new.
+        assert_eq!(activation.loops, 3);
 
         // An entry that keeps its content out of recursion stops it there.
         entries[0].prevent_recursion = true;

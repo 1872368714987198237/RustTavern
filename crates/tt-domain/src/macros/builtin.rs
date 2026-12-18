@@ -13,6 +13,7 @@ use crate::macros::time_format;
 /// Whether `{{name}}` makes sense on its own, which is what `{{if name}}`
 /// needs to know.
 pub fn takes_no_argument(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
     const STANDALONE: &[&str] = &[
         "user",
         "char",
@@ -28,8 +29,8 @@ pub fn takes_no_argument(name: &str) -> bool {
         "charscenario",
         "scenario",
         "persona",
-        "msexamplesraw",
-        "msexamples",
+        "mesexamplesraw",
+        "mesexamples",
         "chardepthprompt",
         "charcreatornotes",
         "creatornotes",
@@ -68,11 +69,14 @@ pub fn takes_no_argument(name: &str) -> bool {
         "charfirstmessage",
         "greeting",
     ];
-    STANDALONE.contains(&name)
+    STANDALONE.contains(&name.as_str())
 }
 
 /// Runs one macro. `None` when the name is not a macro of this engine.
 pub fn run(name: &str, args: &[String], env: &mut MacroEnv, offset: usize) -> Option<String> {
+    // Names match without regard to letter case, as the legacy registry resolved them.
+    let name = name.to_ascii_lowercase();
+    let name = name.as_str();
     // The first argument, or nothing.
     let arg = |index: usize| args.get(index).map(String::as_str).unwrap_or("");
     let text = |value: &str| VariableValue::Text(value.to_string());
@@ -92,8 +96,8 @@ pub fn run(name: &str, args: &[String], env: &mut MacroEnv, offset: usize) -> Op
         "charpersonality" | "personality" => env.character.personality.clone(),
         "charscenario" | "scenario" => env.character.scenario.clone(),
         "persona" => env.persona.description.clone(),
-        "msexamplesraw" => env.character.mes_examples_raw.clone(),
-        "msexamples" => format_examples(&env.character.mes_examples_raw),
+        "mesexamplesraw" => env.character.mes_examples_raw.clone(),
+        "mesexamples" => format_examples(&env.character.mes_examples_raw),
         "chardepthprompt" => env.character.char_depth_prompt.clone(),
         "charcreatornotes" | "creatornotes" => env.character.creator_notes.clone(),
         "charfirstmessage" | "greeting" => {

@@ -72,8 +72,6 @@ const GENERIC_ATTRIBUTES: &[&str] = &[
     "hidden",
     "role",
     "tabindex",
-    "data-*",
-    "aria-*",
     "viewbox",
     "viewBox",
     "d",
@@ -123,6 +121,10 @@ const GENERIC_ATTRIBUTES: &[&str] = &[
     "xmlns",
 ];
 
+/// Every `data-*` and `aria-*` attribute is kept; ammonia takes these as
+/// prefixes, not as wildcards in the list above.
+const ATTRIBUTE_PREFIXES: &[&str] = &["data-", "aria-"];
+
 /// Attributes for elements whose own list misses what the legacy sanitiser kept.
 const TAG_ATTRIBUTES: &[(&str, &[&str])] = &[
     ("a", &["target", "download"]),
@@ -143,6 +145,9 @@ fn builder() -> Builder<'static> {
         builder.add_tag_attributes(tag, attributes.iter().copied());
     }
     builder.add_generic_attributes(GENERIC_ATTRIBUTES.iter().copied());
+    for prefix in ATTRIBUTE_PREFIXES {
+        builder.add_generic_attribute_prefix(prefix);
+    }
     builder.link_rel(Some("noopener noreferrer"));
     builder.strip_comments(true);
     builder.id_prefix(None);

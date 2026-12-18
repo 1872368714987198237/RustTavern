@@ -49,7 +49,7 @@ mod tests {
         let html = render("Hello **world**");
         assert!(html.contains("<strong>world</strong>"), "{html}");
         let html = render("a\nb");
-        assert!(html.contains("<br />"), "every newline is a line break, as the legacy frontend rendered it: {html}");
+        assert!(html.contains("<br>"), "every newline is a line break, as the legacy frontend rendered it: {html}");
         assert!(render("# Title").contains("<h1>Title</h1>"));
         let html = render("| a | b |\n| - | - |\n| 1 | 2 |");
         assert!(html.contains("<table>") && html.contains("<th>a</th>") && html.contains("<td>2</td>"), "{html}");
@@ -58,13 +58,13 @@ mod tests {
     #[test]
     fn a_scene_break_stays_a_rule() {
         let html = render("The end.\n---\nLater");
-        assert!(html.contains("<hr />") && !html.contains("<h2>"), "{html}");
+        assert!(html.contains("<hr>") && !html.contains("<h2>"), "{html}");
     }
 
     #[test]
     fn quoted_speech_is_marked_and_code_is_left_alone() {
         let html = render("She said \"hello\".");
-        assert!(html.contains("<q>&quot;hello&quot;</q>"), "{html}");
+        assert!(html.contains("<q>\"hello\"</q>"), "{html}");
         let html = render("“curly” and 「corner」");
         assert!(html.contains("<q>“curly”</q>") && html.contains("<q>「corner」</q>"), "{html}");
         let html = render("`\"code\"`");
