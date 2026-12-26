@@ -2887,3 +2887,117 @@ async fn rename_allocates_new_file_stem_even_when_base_matches_current() {
 
     let _ = fs::remove_dir_all(&root).await;
 }
+
+#[tokio::test]
+async fn find_by_name_resolves_card_name_avatar_and_file_stem() {
+    let (repository, root) = setup_repository().await;
+
+    let card_payload = json!({
+        "name": "Seraphina",
+        "description": "desc",
+        "first_mes": "hello",
+    });
+    let source_png = write_character_data_to_png(
+        &build_minimal_png(),
+        &serde_json::to_string(&card_payload).expect("serialize card"),
+    )
+    .expect("embed card in png");
+    let stored_path = root.join("characters").join("default_Seraphina.png");
+    fs::write(&stored_path, source_png)
+        .await
+        .expect("write character png");
+
+    for identifier in ["Seraphina", "default_Seraphina", "default_Seraphina.png"] {
+        let loaded = repository
+            .find_by_name(identifier)
+            .await
+            .unwrap_or_else(|error| panic!("{identifier}: {error}"));
+        assert_eq!(loaded.name, "Seraphina");
+        assert_eq!(loaded.file_name.as_deref(), Some("default_Seraphina"));
+        assert_eq!(loaded.avatar, "default_Seraphina.png");
+    }
+
+    let case_insensitive = repository
+        .find_by_name("seraphina")
+        .await
+        .expect("unique case-insensitive match");
+    assert_eq!(
+        case_insensitive.file_name.as_deref(),
+        Some("default_Seraphina")
+    );
+
+    let raw_json = repository
+        .read_character_card_json("Seraphina")
+        .await
+        .expect("read card by display name");
+    assert!(raw_json.contains("Seraphina"));
+
+    let updated = repository
+        .write_character_card_json(
+            "Seraphina",
+            r#"{"name":"Seraphina","description":"updated"}"#,
+            None,
+            None,
+        )
+        .await
+        .expect("update card by display name");
+    assert_eq!(updated.file_name.as_deref(), Some("default_Seraphina"));
+    assert!(!root.join("characters").join("Seraphina.png").exists());
+
+    repository
+        .delete("Seraphina", false)
+        .await
+        .expect("delete card by display name");
+    assert!(!stored_path.exists());
+
+    let missing = repository
+        .find_by_name("__no_such_character__")
+        .await
+        .expect_err("unknown character must fail");
+    assert!(matches!(missing, DomainError::NotFound(_)));
+
+    let traversal = repository
+        .find_by_name("../escape")
+        .await
+        .expect_err("path traversal must be rejected");
+    assert!(matches!(traversal, DomainError::InvalidData(_)));
+
+    let _ = fs::remove_dir_all(&root).await;
+}
+
+#[tokio::test]
+async fn find_by_name_rejects_ambiguous_case_insensitive_matches() {
+    let (repository, root) = setup_repository().await;
+
+    for (stem, name) in [("TwinA", "Twin"), ("TwinB", "twin")] {
+        let card_payload = json!({
+            "name": name,
+            "first_mes": "hello",
+        });
+        let source_png = write_character_data_to_png(
+            &build_minimal_png(),
+            &serde_json::to_string(&card_payload).expect("serialize card"),
+        )
+        .expect("embed card in png");
+        fs::write(
+            root.join("characters").join(format!("{stem}.png")),
+            source_png,
+        )
+        .await
+        .expect("write character png");
+    }
+
+    let error = repository
+        .find_by_name("TWIN")
+        .await
+        .expect_err("ambiguous case-insensitive matches must fail");
+    assert!(matches!(error, DomainError::InvalidData(_)));
+
+    let exact = repository
+        .find_by_name("Twin")
+        .await
+        .expect("exact match wins over ambiguous case-insensitive matches");
+    assert_eq!(exact.file_name.as_deref(), Some("TwinA"));
+
+    let _ = fs::remove_dir_all(&root).await;
+}

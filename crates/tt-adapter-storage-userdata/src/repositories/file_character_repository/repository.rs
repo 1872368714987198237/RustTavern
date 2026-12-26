@@ -543,9 +543,11 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn find_by_name(&self, name: &str) -> Result<Character, DomainError> {
+        let file_stem = self.resolve_character_identifier(name).await?;
+
         let cached = {
             let cache = self.memory_cache.lock().await;
-            cache.get(name)
+            cache.get(&file_stem)
         };
 
         if let Some(character) = cached
@@ -554,18 +556,11 @@ impl CharacterRepository for FileCharacterRepository {
             return Ok(character);
         }
 
-        let file_path = self.get_character_path(name);
-        if !file_path.exists() {
-            return Err(DomainError::NotFound(format!(
-                "Character not found: {}",
-                name
-            )));
-        }
-
+        let file_path = self.get_character_path(&file_stem);
         let character = self.read_character_from_file(&file_path).await?;
 
         let mut cache = self.memory_cache.lock().await;
-        cache.set(name.to_string(), character.clone());
+        cache.set(file_stem, character.clone());
 
         Ok(character)
     }
@@ -579,7 +574,8 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn delete(&self, name: &str, delete_chats: bool) -> Result<(), DomainError> {
-        let file_path = self.get_character_path(name);
+        let file_stem = self.resolve_character_identifier(name).await?;
+        let file_path = self.get_character_path(&file_stem);
         if !file_path.exists() {
             return Err(DomainError::NotFound(format!(
                 "Character not found: {}",
@@ -593,7 +589,7 @@ impl CharacterRepository for FileCharacterRepository {
         })?;
 
         if delete_chats {
-            let chat_dir = self.resolve_chat_directory(name).await?;
+            let chat_dir = self.resolve_chat_directory(&file_stem).await?;
             if chat_dir.exists() {
                 fs::remove_dir_all(&chat_dir).await.map_err(|e| {
                     tracing::error!("Failed to delete chat directory: {}", e);
@@ -608,7 +604,10 @@ impl CharacterRepository for FileCharacterRepository {
 
         {
             let mut cache = self.memory_cache.lock().await;
-            cache.remove(name);
+            cache.remove(&file_stem);
+            if name != file_stem {
+                cache.remove(name);
+            }
         }
         self.clear_shallow_index_cache().await;
 
@@ -636,7 +635,8 @@ impl CharacterRepository for FileCharacterRepository {
         avatar_path: Option<&Path>,
         crop: Option<ImageCrop>,
     ) -> Result<Character, DomainError> {
-        let file_path = self.get_character_path(name);
+        let file_stem = self.resolve_character_identifier(name).await?;
+        let file_path = self.get_character_path(&file_stem);
 
         if !file_path.exists() {
             return Err(DomainError::NotFound(format!(
@@ -664,21 +664,21 @@ impl CharacterRepository for FileCharacterRepository {
         if !replaced_avatar && new_image_data == image_data {
             let character = self.read_character_from_file(&file_path).await?;
             let mut cache = self.memory_cache.lock().await;
-            cache.set(name.to_string(), character.clone());
+            cache.set(file_stem.clone(), character.clone());
             return Ok(character);
         }
 
         if let Err(error) = Self::replace_character_png_file(&file_path, &new_image_data).await {
             {
                 let mut cache = self.memory_cache.lock().await;
-                cache.remove(name);
+                cache.remove(&file_stem);
             }
             self.clear_shallow_index_cache().await;
             return Err(error);
         }
 
         let character = self.read_character_from_file(&file_path).await?;
-        self.publish_character_write(name.to_string(), character.clone())
+        self.publish_character_write(file_stem, character.clone())
             .await;
 
         Ok(character)
@@ -687,7 +687,8 @@ impl CharacterRepository for FileCharacterRepository {
     async fn rename(&self, old_name: &str, new_name: &str) -> Result<Character, DomainError> {
         self.ensure_directory_exists().await?;
 
-        let old_path = self.get_character_path(old_name);
+        let old_file_stem = self.resolve_character_identifier(old_name).await?;
+        let old_path = self.get_character_path(&old_file_stem);
         if !old_path.exists() {
             return Err(DomainError::NotFound(format!(
                 "Character not found: {}",
@@ -696,7 +697,7 @@ impl CharacterRepository for FileCharacterRepository {
         }
 
         let new_name = new_name.trim();
-        let target_file_stem = self.resolve_renamed_file_stem(new_name, old_name)?;
+        let target_file_stem = self.resolve_renamed_file_stem(new_name, &old_file_stem)?;
         let new_path = self.get_character_path(&target_file_stem);
 
         let old_image_data = fs::read(&old_path).await.map_err(|e| {
@@ -741,7 +742,7 @@ impl CharacterRepository for FileCharacterRepository {
 
         Self::replace_character_png_file(&new_path, &new_image_data).await?;
 
-        let old_chat_dir = self.resolve_chat_directory(old_name).await?;
+        let old_chat_dir = self.resolve_chat_directory(&old_file_stem).await?;
         let new_chat_dir = self.get_chat_directory(&target_file_stem);
 
         if old_chat_dir.exists() && old_chat_dir != new_chat_dir && !new_chat_dir.exists() {
@@ -764,12 +765,15 @@ impl CharacterRepository for FileCharacterRepository {
             })?;
         }
 
-        let remove_old_cache_entry = old_name != target_file_stem;
+        let remove_old_cache_entry = old_file_stem != target_file_stem;
         let character = self.read_character_from_file(&new_path).await?;
         {
             let mut cache = self.memory_cache.lock().await;
             cache.set(target_file_stem.clone(), character.clone());
             if remove_old_cache_entry {
+                cache.remove(&old_file_stem);
+            }
+            if old_name != old_file_stem {
                 cache.remove(old_name);
             }
         }
@@ -781,7 +785,7 @@ impl CharacterRepository for FileCharacterRepository {
     async fn duplicate(&self, name: &str) -> Result<Character, DomainError> {
         self.ensure_directory_exists().await?;
 
-        let source_file_stem = Self::normalize_character_file_stem(name)?;
+        let source_file_stem = self.resolve_character_identifier(name).await?;
         let source_path = self.get_character_path(&source_file_stem);
         if !source_path.exists() {
             return Err(DomainError::NotFound(format!(
@@ -905,7 +909,8 @@ impl CharacterRepository for FileCharacterRepository {
     }
 
     async fn read_character_card_json(&self, name: &str) -> Result<String, DomainError> {
-        let file_path = self.get_character_path(name);
+        let file_stem = self.resolve_character_identifier(name).await?;
+        let file_path = self.get_character_path(&file_stem);
         if !file_path.exists() {
             return Err(DomainError::NotFound(format!(
                 "Character not found: {}",
@@ -930,7 +935,8 @@ impl CharacterRepository for FileCharacterRepository {
         name: &str,
         character_card_json: &str,
     ) -> Result<Vec<u8>, DomainError> {
-        let file_path = self.get_character_path(name);
+        let file_stem = self.resolve_character_identifier(name).await?;
+        let file_path = self.get_character_path(&file_stem);
         if !file_path.exists() {
             return Err(DomainError::NotFound(format!(
                 "Character not found: {}",
@@ -1042,7 +1048,14 @@ impl CharacterRepository for FileCharacterRepository {
         name: &str,
         simple: bool,
     ) -> Result<Vec<CharacterChat>, DomainError> {
-        let chat_dir = self.resolve_chat_directory(name).await?;
+        // Orphan chat directories may exist without a card; only known cards
+        // need identifier resolution to their stored file stem.
+        let storage_name = match self.resolve_character_identifier(name).await {
+            Ok(stem) => stem,
+            Err(DomainError::NotFound(_)) => name.to_string(),
+            Err(error) => return Err(error),
+        };
+        let chat_dir = self.resolve_chat_directory(&storage_name).await?;
 
         if !chat_dir.exists() {
             return Ok(Vec::new());
@@ -1083,7 +1096,7 @@ impl CharacterRepository for FileCharacterRepository {
 
         let summaries = self
             .chat_repository
-            .list_chat_summaries(Some(name), false)
+            .list_chat_summaries(Some(&storage_name), false)
             .await?;
 
         let mut chats = Vec::with_capacity(summaries.len());

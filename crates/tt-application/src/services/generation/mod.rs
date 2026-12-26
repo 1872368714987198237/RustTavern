@@ -1767,6 +1767,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn branch_for_unknown_chat_returns_not_found() {
+        let gateway = ScriptedGateway::ok(Vec::new());
+        let chats = MemoryChats::of(Vec::<Chat>::new());
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+
+        let error = service
+            .branch("Alice", "Missing", None, None)
+            .await
+            .expect_err("missing chat must be NotFound");
+        assert!(matches!(error, ApplicationError::NotFound(_)));
+    }
+
+    #[tokio::test]
     async fn branch_creates_a_new_chat_up_to_the_given_index() {
         let gateway = ScriptedGateway::ok(Vec::new());
         let mut chat = sample_chat();

@@ -58,8 +58,8 @@ pub struct RenderedMessage {
     pub text: String,
     /// What each rule did, in order.
     pub runs: Vec<ScriptRun>,
-    /// `false` when the message skipped the rules (first message, system
-    /// message, or no rules at all).
+    /// `false` when the message skipped the rules (first message or system
+    /// message). An empty rule set still counts as running the rules pass.
     pub rules_applied: bool,
 }
 
@@ -107,13 +107,23 @@ impl MessageRenderer {
         scripts: Arc<Vec<RegexScript>>,
         request: RenderRequest,
     ) -> Result<RenderedMessage, ApplicationError> {
-        if request.is_first || request.is_system || scripts.is_empty() {
+        if request.is_first || request.is_system {
             let html = self.html.render(&request.text);
             return Ok(RenderedMessage {
                 html,
                 text: request.text,
                 runs: Vec::new(),
                 rules_applied: false,
+            });
+        }
+
+        if scripts.is_empty() {
+            let html = self.html.render(&request.text);
+            return Ok(RenderedMessage {
+                html,
+                text: request.text,
+                runs: Vec::new(),
+                rules_applied: true,
             });
         }
 
@@ -266,10 +276,16 @@ mod tests {
         system.depth = None;
         let rendered = renderer().render(Arc::clone(&scripts), system).await.unwrap();
         assert_eq!(rendered.html, "<p>hi</p>");
+        assert!(!rendered.rules_applied);
+    }
 
+    #[tokio::test]
+    async fn an_empty_rule_set_still_counts_as_a_rules_pass() {
         let rendered = renderer().render(Arc::new(Vec::new()), request("hi")).await.unwrap();
         assert_eq!(rendered.html, "<p>hi</p>");
-        assert!(!rendered.rules_applied);
+        assert_eq!(rendered.text, "hi");
+        assert!(rendered.runs.is_empty());
+        assert!(rendered.rules_applied);
     }
 
     #[tokio::test]

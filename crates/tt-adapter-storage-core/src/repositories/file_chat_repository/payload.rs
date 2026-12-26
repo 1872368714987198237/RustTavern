@@ -188,12 +188,16 @@ impl FileChatRepository {
         &self,
         path: &Path,
     ) -> Result<Vec<u8>, DomainError> {
-        fs::read(path).await.map_err(|e| {
-            DomainError::InternalError(format!(
+        match fs::read(path).await {
+            Ok(bytes) => Ok(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(DomainError::NotFound(
+                format!("Chat not found: {}", path.display()),
+            )),
+            Err(error) => Err(DomainError::InternalError(format!(
                 "Failed to read chat payload bytes {:?}: {}",
-                path, e
-            ))
-        })
+                path, error
+            ))),
+        }
     }
 
     /// Read a chat from a file

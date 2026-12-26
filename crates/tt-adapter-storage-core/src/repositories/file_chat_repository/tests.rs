@@ -5281,6 +5281,19 @@ async fn save_group_chat_payload_from_values(
         .map(|_| ())
 }
 
+#[tokio::test]
+async fn get_chat_for_missing_file_returns_not_found() {
+    let (repository, root) = setup_repository().await;
+
+    let error = repository
+        .get_chat("alice", "missing.jsonl")
+        .await
+        .expect_err("missing chat file must be NotFound");
+    assert!(matches!(error, DomainError::NotFound(_)));
+
+    let _ = fs::remove_dir_all(&root).await;
+}
+
 fn payload_to_jsonl(payload: &[Value]) -> String {
     payload
         .iter()

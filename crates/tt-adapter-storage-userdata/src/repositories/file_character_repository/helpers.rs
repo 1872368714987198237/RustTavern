@@ -170,6 +170,109 @@ impl FileCharacterRepository {
         Ok(normalized)
     }
 
+    fn validate_character_identifier(identifier: &str) -> Result<(), DomainError> {
+        if identifier.trim().is_empty()
+            || identifier.contains('/')
+            || identifier.contains('\\')
+            || identifier.contains('\0')
+            || identifier.contains("..")
+        {
+            return Err(DomainError::InvalidData(format!(
+                "Invalid character name: {identifier:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Identifiers may be a card name, an avatar filename (`default_Seraphina.png`),
+    /// or a stored file stem (`default_Seraphina`). Strip a trailing avatar/card
+    /// extension before checking the storage path.
+    pub(crate) fn character_identifier_stem(identifier: &str) -> &str {
+        let bytes = identifier.as_bytes();
+        for suffix in [".png", ".json"] {
+            let suffix = suffix.as_bytes();
+            if bytes.len() > suffix.len()
+                && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+            {
+                return &identifier[..bytes.len() - suffix.len()];
+            }
+        }
+        identifier
+    }
+
+    fn character_matches_identifier(
+        character: &Character,
+        identifier: &str,
+        stem: &str,
+        case_insensitive: bool,
+    ) -> bool {
+        let matches = |left: &str, right: &str| {
+            if case_insensitive {
+                left.to_lowercase() == right.to_lowercase()
+            } else {
+                left == right
+            }
+        };
+        matches(&character.avatar, identifier)
+            || matches(&character.name, identifier)
+            || matches(character.file_name.as_deref().unwrap_or_default(), stem)
+    }
+
+    /// Resolve a character identifier to its stored PNG file stem.
+    ///
+    /// Direct storage path first, then the character index: an exact avatar,
+    /// name, or stem match, fallback to a unique case-insensitive match.
+    pub(crate) async fn resolve_character_identifier(
+        &self,
+        identifier: &str,
+    ) -> Result<String, DomainError> {
+        Self::validate_character_identifier(identifier)?;
+
+        let direct_stem = Self::character_identifier_stem(identifier);
+        if !direct_stem.is_empty() && self.get_character_path(direct_stem).exists() {
+            return Ok(direct_stem.to_string());
+        }
+
+        let characters = self.load_shallow_character_index().await?;
+        let mut exact = Vec::new();
+        for character in &characters {
+            if Self::character_matches_identifier(character, identifier, direct_stem, false) {
+                let stem = character.get_file_name();
+                if !exact.contains(&stem) {
+                    exact.push(stem);
+                }
+            }
+        }
+        match exact.len() {
+            1 => return Ok(exact.remove(0)),
+            0 => {}
+            _ => {
+                return Err(DomainError::InvalidData(format!(
+                    "Ambiguous character identifier: {identifier}"
+                )));
+            }
+        }
+
+        let mut insensitive = Vec::new();
+        for character in &characters {
+            if Self::character_matches_identifier(character, identifier, direct_stem, true) {
+                let stem = character.get_file_name();
+                if !insensitive.contains(&stem) {
+                    insensitive.push(stem);
+                }
+            }
+        }
+        match insensitive.len() {
+            1 => Ok(insensitive.remove(0)),
+            0 => Err(DomainError::NotFound(format!(
+                "Character not found: {identifier}"
+            ))),
+            _ => Err(DomainError::InvalidData(format!(
+                "Ambiguous character identifier: {identifier}"
+            ))),
+        }
+    }
+
     pub(crate) fn resolve_renamed_file_stem(
         &self,
         requested_name: &str,
