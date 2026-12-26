@@ -67,8 +67,9 @@ impl GenerationControl for HostGenerationControl {
             delegated_tools: Vec::new(),
             max_tool_rounds: None,
             consume_widget_events: None,
+            auto_retry: None,
         };
-        super::generation::start_for(&self.server, &self.state, start)
+        super::generation::start_for(&self.server, &self.state, start, None)
             .await
             .map(|response| response.generation_id)
             .map_err(api_error_to_domain)

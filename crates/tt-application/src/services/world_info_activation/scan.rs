@@ -183,11 +183,30 @@ pub struct Activation {
     pub outlets: BTreeMap<String, Vec<String>>,
     /// Every entry that fired, in the order it did.
     pub activated: Vec<ActivatedEntry>,
+    /// Every entry in scope, with whether and why it fired.
+    #[serde(default)]
+    pub entry_reports: Vec<EntryReport>,
     /// The timed effects to store with the chat afterwards.
     pub timed_effects: TimedEffectsState,
     /// How many loops the scan took.
     pub loops: usize,
     pub budget_overflowed: bool,
+}
+
+/// One world-info entry in scope, for the prompt inspector.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct EntryReport {
+    pub world: String,
+    pub uid: u64,
+    pub comment: String,
+    pub keys: Vec<String>,
+    pub constant: bool,
+    pub activated: bool,
+    pub skip_reason: Option<String>,
+    pub matched_keys: Vec<String>,
+    pub position: EntryPosition,
+    pub depth: u32,
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +360,8 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
     let mut loops = 0;
     let mut all_activated: Vec<usize> = Vec::new();
     let mut failed_probability: BTreeSet<usize> = BTreeSet::new();
+    let mut matched_by_entry: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut failed_selective: BTreeSet<usize> = BTreeSet::new();
     let mut activated_content: HashMap<usize, String> = HashMap::new();
     let mut all_activated_text = String::new();
     let mut budget_overflowed = false;
@@ -390,16 +411,32 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
                 continue;
             }
             let text = buffer.text_for(entry, settings, state);
-            let mut matches = |key: &str| {
+            let mut matched_keys: Vec<String> = Vec::new();
+            let mut primary_any = false;
+            for key in &entry.key {
                 let expanded = expand(key);
-                !expanded.trim().is_empty() && key_matches(&mut cache, &text, expanded.trim(), entry, settings)
-            };
-            if !entry.key.iter().any(|key| matches(key)) {
+                if !expanded.trim().is_empty() && key_matches(&mut cache, &text, expanded.trim(), entry, settings) {
+                    primary_any = true;
+                    matched_keys.push(key.clone());
+                }
+            }
+            if !primary_any {
                 continue;
             }
             if entry.selective && !entry.keysecondary.is_empty() {
-                let any = entry.keysecondary.iter().any(|key| matches(key));
-                let all = entry.keysecondary.iter().all(|key| matches(key));
+                let mut any = false;
+                let mut all = true;
+                let mut matched_secondary: Vec<String> = Vec::new();
+                for key in &entry.keysecondary {
+                    let expanded = expand(key);
+                    let matched = !expanded.trim().is_empty() && key_matches(&mut cache, &text, expanded.trim(), entry, settings);
+                    if matched {
+                        any = true;
+                        matched_secondary.push(key.clone());
+                    } else {
+                        all = false;
+                    }
+                }
                 let satisfied = match entry.selective_logic {
                     SelectiveLogic::AndAny => any,
                     SelectiveLogic::NotAll => !all,
@@ -407,9 +444,13 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
                     SelectiveLogic::AndAll => all,
                 };
                 if !satisfied {
+                    matched_by_entry.insert(index, matched_keys);
+                    failed_selective.insert(index);
                     continue 'entry;
                 }
+                matched_keys.extend(matched_secondary);
             }
+            matched_by_entry.insert(index, matched_keys);
             fired.push(index);
         }
 
@@ -574,6 +615,58 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
         }
     }
     activation.timed_effects = timed;
+    let mut entry_reports = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let activated = all_activated.contains(&index);
+        let decorators = &prepared[index].0;
+        let skip_reason = if activated {
+            None
+        } else if entry.disable {
+            Some("disabled".to_string())
+        } else if !triggers_allow(entry, &request.scan.trigger) {
+            Some("generation type filtered".to_string())
+        } else if !character_filter_allows(entry, request) {
+            Some("character filter".to_string())
+        } else if delay.contains(&index) {
+            Some("delay not reached".to_string())
+        } else if cooldown.contains(&index) && !sticky.contains(&index) {
+            Some("cooldown".to_string())
+        } else if failed_probability.contains(&index) {
+            Some("probability missed".to_string())
+        } else if budget_overflowed {
+            Some("world info budget exceeded".to_string())
+        } else if decorators.iter().any(|decorator| decorator.starts_with(DONT_ACTIVATE)) {
+            Some("@@dont_activate".to_string())
+        } else if failed_selective.contains(&index) {
+            Some("secondary keys not satisfied".to_string())
+        } else if entry.delay_until_recursion != 0.0 {
+            Some("awaiting recursion".to_string())
+        } else if entry.key.is_empty() && !entry.constant {
+            Some("no keys".to_string())
+        } else if matched_by_entry.contains_key(&index) {
+            Some("budget or group filter".to_string())
+        } else {
+            Some("keys not matched".to_string())
+        };
+        let content = activated_content
+            .get(&index)
+            .cloned()
+            .unwrap_or_else(|| prepared[index].1.clone());
+        entry_reports.push(EntryReport {
+            world: entry.world.clone(),
+            uid: entry.uid,
+            comment: entry.comment.clone(),
+            keys: entry.key.clone(),
+            constant: entry.constant,
+            activated,
+            skip_reason,
+            matched_keys: matched_by_entry.get(&index).cloned().unwrap_or_default(),
+            position: entry.position,
+            depth: entry.depth.max(0.0).round() as u32,
+            content,
+        });
+    }
+    activation.entry_reports = entry_reports;
     activation
 }
 

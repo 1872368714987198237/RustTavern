@@ -1,10 +1,12 @@
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use tokio_util::sync::CancellationToken;
 
 use crate::app::context::AppContext;
 use crate::app::host_handles::HostHandles;
 use crate::infrastructure::paths::RuntimePaths;
+use crate::server::api::sync_events::{RESOURCE_EVENT_CAPACITY, ResourceChangeEvent};
 use tt_application::services::avatar_service::AvatarService;
 use tt_application::services::background_service::BackgroundService;
 use tt_application::services::character_service::CharacterService;
@@ -37,6 +39,9 @@ pub struct AppState {
     pub(crate) lifecycle: AppLifecycle,
     /// Host-bound handles used by presentation commands.
     pub(crate) host: HostHandles,
+    /// Committed resource changes for multi-client invalidation.
+    pub(crate) resource_events: tokio::sync::broadcast::Sender<ResourceChangeEvent>,
+    pub(crate) resource_revision: AtomicU64,
 }
 
 pub(crate) struct AppLifecycle {
@@ -101,10 +106,13 @@ impl AppState {
 
         tracing::info!("Application initialized successfully");
 
+        let (resource_events, _) = tokio::sync::broadcast::channel(RESOURCE_EVENT_CAPACITY);
         Ok(Self {
             services,
             lifecycle: AppLifecycle::new(),
             host: host_handles,
+            resource_events,
+            resource_revision: AtomicU64::new(0),
         })
     }
 }

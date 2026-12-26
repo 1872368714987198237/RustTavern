@@ -7,11 +7,13 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
+use axum::http::HeaderMap;
 use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
 use super::regex::body_error;
+use super::sync_events;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -74,6 +76,7 @@ pub async fn get(
 /// `PUT /api/v1/worldinfo/{name}` — create or replace a world info book.
 pub async fn put(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SavedWorldInfoResponse>, ApiError> {
@@ -88,6 +91,7 @@ pub async fn put(
         .map_err(|error| {
             ApiError::from(error).with_context(&format!("Failed to save world info {name}"))
         })?;
+    sync_events::publish_resource_changed(&state, &headers, "worldinfo", "updated", Some(&name));
     Ok(Json(SavedWorldInfoResponse {
         saved: true,
         name,
@@ -97,6 +101,7 @@ pub async fn put(
 /// `DELETE /api/v1/worldinfo/{name}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<DeletedWorldInfoResponse>, ApiError> {
     log_api("delete_world_info");
@@ -109,5 +114,6 @@ pub async fn delete(
         .map_err(|error| {
             ApiError::from(error).with_context(&format!("Failed to delete world info {name}"))
         })?;
+    sync_events::publish_resource_changed(&state, &headers, "worldinfo", "deleted", Some(&name));
     Ok(Json(DeletedWorldInfoResponse { deleted: true }))
 }

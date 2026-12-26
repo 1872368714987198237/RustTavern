@@ -291,6 +291,8 @@ pub async fn compare(
             delegated_tools: Vec::new(),
             max_tool_rounds: 0,
             tool_timeout: Duration::from_secs(30),
+            auto_retry: Default::default(),
+            client_id: None,
         };
         pending.push((profile, generation_id, generation_request));
     }

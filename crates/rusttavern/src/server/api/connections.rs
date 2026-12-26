@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use axum::Json;
 use axum::extract::{Path, Query, State, rejection::JsonRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -20,6 +20,7 @@ use tt_application::errors::ApplicationError;
 use tt_domain::models::secret::SecretKeys;
 
 use super::regex::body_error;
+use super::sync_events;
 use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
@@ -201,55 +202,71 @@ pub async fn list(
 /// `POST /api/v1/connections/profiles`
 pub async fn create_profile(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<ConnectionProfileUpsertRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionProfileResponse>, ApiError> {
     log_api("create_connection_profile");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    upsert_profile(&state, None, request, false).await.map(Json)
+    let response = upsert_profile(&state, None, request, false).await?;
+    sync_events::publish_resource_changed(&state, &headers, "connections", "created", Some(&response.profile.id));
+    Ok(Json(response))
 }
 
 /// `PUT /api/v1/connections/profiles/{id}`
 pub async fn update_profile(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     payload: Result<Json<ConnectionProfileUpsertRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionProfileResponse>, ApiError> {
     log_api("update_connection_profile");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    upsert_profile(&state, Some(id.as_str()), request, true).await.map(Json)
+    let response = upsert_profile(&state, Some(id.as_str()), request, true).await?;
+    sync_events::publish_resource_changed(&state, &headers, "connections", "updated", Some(&response.profile.id));
+    Ok(Json(response))
 }
 
 /// `DELETE /api/v1/connections/profiles/{id}`
 pub async fn delete_profile(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<ConnectionsOverviewResponse>, ApiError> {
     log_api("delete_connection_profile");
     let state = app_state(&server).await?;
-    remove_profile(&state, &id).await.map(Json)
+    let overview = remove_profile(&state, &id).await?;
+    sync_events::publish_resource_changed(&state, &headers, "connections", "deleted", Some(&id));
+    Ok(Json(overview))
 }
 
 /// `POST /api/v1/connections/profiles/{id}/activate`
 pub async fn activate_profile(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<ConnectionsOverviewResponse>, ApiError> {
     log_api("activate_connection_profile");
     let state = app_state(&server).await?;
-    activate(&state, &id).await.map(Json)
+    let overview = activate(&state, &id).await?;
+    sync_events::publish_resource_changed(&state, &headers, "connections", "activated", Some(&id));
+    Ok(Json(overview))
 }
 
 /// `POST /api/v1/connections/quick-switch`
 pub async fn quick_switch(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<QuickSwitchRequest>, JsonRejection>,
 ) -> Result<Json<ConnectionsOverviewResponse>, ApiError> {
     log_api("quick_switch_connection");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    quick_switch_connection(&state, request).await.map(Json)
+    let overview = quick_switch_connection(&state, request).await?;
+    let target = overview.active_profile_id.clone();
+    sync_events::publish_resource_changed(&state, &headers, "connections", "updated", target.as_deref());
+    Ok(Json(overview))
 }
 
 /// `POST /api/v1/connections/models`
@@ -565,7 +582,7 @@ async fn save_settings_mutation<F>(
 where
     F: Fn(&Value) -> Result<Vec<UserSettingsPatchOpDto>, ApiError>,
 {
-    for attempt in 0..2 {
+    for attempt in 0..4 {
         let legacy = state
             .services
             .settings_service
@@ -588,7 +605,9 @@ where
             .await
         {
             Ok(_) => return Ok(()),
-            Err(ApplicationError::Conflict(_)) if attempt == 0 => {}
+            Err(ApplicationError::Conflict(_)) if attempt + 1 < 4 => {
+                state.services.settings_service.clear_cache().await;
+            }
             Err(error) => return Err(ApiError::from(error).with_context(context)),
         }
     }

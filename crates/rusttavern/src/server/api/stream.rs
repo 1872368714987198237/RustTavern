@@ -20,6 +20,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use tokio::sync::{broadcast, watch};
+use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tt_application::services::generation::GenerationEvent;
@@ -34,9 +35,40 @@ const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
 /// must not delay a pre-start subscription.
 const BACKEND_PEEK_TIMEOUT: Duration = Duration::from_millis(1);
 
-/// `GET /api/v1/events`
+/// `GET /api/v1/events` — global feed plus committed resource changes.
 pub async fn events(State(state): State<Arc<ServerState>>) -> Response {
-    crate::server::events::events_sse(State(state)).await
+    let Ok(app_state) = crate::server::api::app_state(&state).await else {
+        return crate::server::events::events_sse(State(state)).await;
+    };
+    resource_events_sse(state, app_state)
+}
+
+fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>) -> Response {
+    let bus = BroadcastStream::new(server.events.subscribe()).filter_map(|result| match result {
+        Ok(message) => {
+            let payload = message.payload.replace('\n', "\\n");
+            Some(Ok::<String, Infallible>(format!(
+                "event: {}\ndata: {}\n\n",
+                message.event, payload
+            )))
+        }
+        Err(BroadcastStreamRecvError::Lagged(_)) => None,
+    });
+    let resources = BroadcastStream::new(app_state.resource_events.subscribe()).filter_map(|result| match result {
+        Ok(event) => serde_json::to_string(&event)
+            .ok()
+            .map(|json| Ok::<String, Infallible>(format!("event: resource_changed\ndata: {json}\n\n"))),
+        Err(BroadcastStreamRecvError::Lagged(_)) => None,
+    });
+    let keepalive = tokio_stream::wrappers::IntervalStream::new(tokio::time::interval(Duration::from_secs(25)))
+        .map(|_| Ok::<String, Infallible>(": ping\n\n".to_string()));
+    let stream = tokio_stream::StreamExt::merge(tokio_stream::StreamExt::merge(bus, resources), keepalive);
+    let shutdown = server.shutdown.subscribe();
+    let body = Body::from_stream(futures_util::StreamExt::take_until(stream, async move {
+        let mut shutdown = shutdown;
+        let _ = shutdown.changed().await;
+    }));
+    sse_response(body)
 }
 
 /// `GET /api/v1/stream/{stream_id}`

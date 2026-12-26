@@ -265,6 +265,13 @@ pub enum GenerationEvent {
         #[serde(flatten)]
         usage: TokenUsage,
     },
+    /// Another attempt will start after `delay_ms`; the stream stays open.
+    RetryScheduled {
+        attempt: u32,
+        max_retries: u32,
+        delay_ms: u64,
+        reason: String,
+    },
     Done {
         generation_id: String,
         status: Phase,
@@ -304,6 +311,7 @@ impl GenerationEvent {
             Self::ToolCallRequest { .. } => "tool_call_request",
             Self::ToolResult { .. } => "tool_result",
             Self::Usage { .. } => "usage",
+            Self::RetryScheduled { .. } => "retry_scheduled",
             Self::Done { .. } => "done",
             Self::Error { .. } => "error",
         }
@@ -535,6 +543,27 @@ impl GenerationMachine {
             StreamItem::End => {}
         }
         Vec::new()
+    }
+
+    /// Clears one failed attempt so the same generation can try again without
+    /// emitting another `started` frame.
+    pub fn reset_for_retry(&mut self, started: chrono::DateTime<chrono::Utc>) {
+        self.phase = Phase::Streaming;
+        self.raw.clear();
+        self.text.clear();
+        self.reasoning.clear();
+        self.tool_calls.clear();
+        self.usage = None;
+        self.completed_usage = None;
+        self.round_usage = None;
+        self.finish_reason = None;
+        self.error = None;
+        self.started = started;
+        self.finished = None;
+        self.stopped = false;
+        self.message = None;
+        self.calibration = None;
+        self.tool_runs.clear();
     }
 
     /// Starts collecting the next round of a tool loop: the finished round's

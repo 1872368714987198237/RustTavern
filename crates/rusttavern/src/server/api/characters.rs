@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State, rejection::JsonRejection};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, header, HeaderValue, StatusCode};
 use axum::response::Response;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,7 @@ use tt_application::dto::chat_dto::ChatSearchResultDto;
 use tt_domain::models::filename::sanitize_filename;
 
 use super::regex::{body_error, character_storage_stem};
+use super::sync_events;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -178,6 +179,7 @@ pub async fn chats(
 /// base64 PNG/JSON bytes through the character repository's normal import path.
 pub async fn import(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<ImportCharacterRequest>, JsonRejection>,
 ) -> Result<Json<CharacterDto>, ApiError> {
     log_api("import_character");
@@ -216,25 +218,29 @@ pub async fn import(
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&directory).await;
-    result.map(Json)
+    let character = result?;
+    sync_events::publish_resource_changed(&state, &headers, "character", "created", Some(&character.name));
+    Ok(Json(character))
 }
 
 /// `POST /api/v1/characters` — create a card from the given fields.
 pub async fn create(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<CharacterCreateRequest>, JsonRejection>,
 ) -> Result<Json<CharacterDto>, ApiError> {
     log_api("create_character");
     let Json(request) = payload.map_err(body_error)?;
     let dto = create_character_dto(request);
     let state = app_state(&server).await?;
-    state
+    let character = state
         .services
         .character_service
         .create_character(dto)
         .await
-        .map(Json)
-        .map_err(|error| ApiError::from(error).with_context("Failed to create character"))
+        .map_err(|error| ApiError::from(error).with_context("Failed to create character"))?;
+    sync_events::publish_resource_changed(&state, &headers, "character", "created", Some(&character.name));
+    Ok(Json(character))
 }
 
 fn create_character_dto(request: CharacterCreateRequest) -> CreateCharacterDto {
@@ -354,6 +360,7 @@ fn percent_encode_filename(input: &str) -> String {
 /// `CharacterDto` is accepted; read-only fields are ignored by the update DTO.
 pub async fn update(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     payload: Result<Json<UpdateCharacterDto>, JsonRejection>,
 ) -> Result<Json<CharacterDto>, ApiError> {
@@ -361,20 +368,22 @@ pub async fn update(
     validate_character_name(&name)?;
     let Json(dto) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    state
+    let character = state
         .services
         .character_service
         .update_character(&name, dto)
         .await
-        .map(Json)
         .map_err(|error| {
             ApiError::from(error).with_context(&format!("Failed to update character {name}"))
-        })
+        })?;
+    sync_events::publish_resource_changed(&state, &headers, "character", "updated", Some(&name));
+    Ok(Json(character))
 }
 
 /// `DELETE /api/v1/characters/{name}?delete_chats=false`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(name): Path<String>,
     Query(query): Query<DeleteCharacterQuery>,
 ) -> Result<Json<DeletedCharacterResponse>, ApiError> {
@@ -392,6 +401,7 @@ pub async fn delete(
         .map_err(|error| {
             ApiError::from(error).with_context(&format!("Failed to delete character {name}"))
         })?;
+    sync_events::publish_resource_changed(&state, &headers, "character", "deleted", Some(&name));
     Ok(Json(DeletedCharacterResponse { deleted: true }))
 }
 
