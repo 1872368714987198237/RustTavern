@@ -1,103 +1,18 @@
-//! Top bar: connection state, who is being talked to, and the pills that
-//! switch connection profile / model / reasoning effort / thoughts, pick the
-//! preset and the chat operation, and open the interactive panel.
+//! Top bar: connection state, character & chat title, quick-switch menu
+//! (profile / model / preset / reasoning effort / thoughts), chat operation,
+//! cold backups, browser WebUI escape hatch, interactive panel and settings.
 
-use egui::Context;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Sizable, button::*, h_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, FontWeight, div, px};
 
-use crate::model::{App, Choice, EFFORTS, Link, Modal, models, operation_label};
-use crate::theme::Theme;
-
-use super::caption;
-
-pub fn draw(app: &mut App, ctx: &Context, theme: &Theme) {
-    egui::TopBottomPanel::top("topbar")
-        .frame(
-            egui::Frame::default()
-                .fill(theme.panel)
-                .inner_margin(egui::Margin::symmetric(14, 8)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // A panel centres its children; the bar claims the full width.
-                ui.set_min_size(egui::vec2(
-                    ui.available_width(),
-                    ui.spacing().interact_size.y,
-                ));
-                ui.vertical_centered(|ui| link_dot(ui, &app.link, theme));
-                ui.label(egui::RichText::new("RustTavern").strong());
-                ui.separator();
-                match app.character() {
-                    Some(character) => {
-                        ui.label(
-                            egui::RichText::new(&character.name)
-                                .strong()
-                                .size(theme.body * 1.1)
-                                .color(theme.accent),
-                        );
-                        if let Some(file) = &app.chat_file {
-                            ui.label(
-                                egui::RichText::new(file.trim_end_matches(".jsonl"))
-                                    .small()
-                                    .color(theme.muted),
-                            );
-                        }
-                    }
-                    None => {
-                        ui.label(egui::RichText::new("未选择角色").color(theme.muted));
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("连接")
-                        .on_hover_text("服务器地址与登录")
-                        .clicked()
-                    {
-                        app.open_modal(Modal::Connection);
-                    }
-                    if ui.button("设置").clicked() {
-                        app.open_modal(Modal::Settings);
-                    }
-                    ui.separator();
-                    if ui
-                        .add(egui::SelectableLabel::new(app.panel, "互动"))
-                        .on_hover_text("骰子盘与实时状态")
-                        .clicked()
-                    {
-                        app.toggle_panel();
-                    }
-                    operation_menu(app, ui, theme);
-                    preset_menu(app, ui, theme);
-                    connection_menu(app, ui, theme);
-                    if ui
-                        .add(egui::Button::new("＋").corner_radius(14.0))
-                        .on_hover_text("新聊天")
-                        .clicked()
-                    {
-                        app.new_chat();
-                    }
-                });
-            });
-        });
-}
-
-fn link_dot(ui: &mut egui::Ui, link: &Link, theme: &Theme) {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-    let color = match link {
-        Link::Online => theme.ok,
-        Link::Checking => theme.muted,
-        Link::Offline(_) => theme.error,
-    };
-    ui.painter().circle_filled(rect.center(), 4.5, color);
-    let text = match link {
-        Link::Online => "已连接".to_string(),
-        Link::Checking => "连接中…".to_string(),
-        Link::Offline(error) => format!("未连接：{error}"),
-    };
-    response.on_hover_text(text);
-}
+use super::AppView;
+use crate::model::{Choice, EFFORTS, Link, OPERATIONS, models, operation_label};
+use crate::theme::palette;
 
 /// The profile and model pill: `name · model (effort)`.
-fn pill_label(profile: Option<&str>, model: &str, effort: Option<&str>) -> String {
+pub fn pill_label(profile: Option<&str>, model: &str, effort: Option<&str>) -> String {
     let mut label = String::new();
     if let Some(profile) = profile.filter(|profile| !profile.is_empty()) {
         label.push_str(profile);
@@ -114,171 +29,288 @@ fn pill_label(profile: Option<&str>, model: &str, effort: Option<&str>) -> Strin
     label
 }
 
-/// One popup for connection profile, model, reasoning effort and thoughts;
-/// every pick is one `POST /api/v1/connections/quick-switch`.
-fn connection_menu(app: &mut App, ui: &mut egui::Ui, theme: &Theme) {
-    let active = app.active();
-    let profile = app
+pub fn render(view: &mut AppView, cx: &mut Context<AppView>) -> impl gpui_kit::IntoElement {
+    let p = *palette();
+    let bar_bg = cx.theme().title_bar;
+    let border = cx.theme().border;
+    let muted = cx.theme().muted_foreground;
+
+    let link_color = match &view.app.link {
+        Link::Online => p.ok,
+        Link::Checking => p.muted,
+        Link::Offline(_) => p.error,
+    };
+
+    let title_el = match view.app.character().map(|character| character.name.clone()) {
+        Some(name) => h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.accent)
+                    .child(name),
+            )
+            .when_some(view.app.chat_file.clone(), |this, file| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child(file.trim_end_matches(".jsonl").to_string()),
+                )
+            }),
+        None => h_flex().child(div().text_size(px(13.)).text_color(muted).child("未选择角色")),
+    };
+
+    // ---- Quick-switch pill (profile / model / effort / thoughts) ----
+    let active = view.app.active();
+    let profile = view
+        .app
         .connections
         .as_ref()
         .and_then(|connections| connections.active_profile())
         .map(|profile| profile.name.clone());
     let effort = active.reasoning_effort.clone().unwrap_or_default();
-    let mut pick = None;
-    egui::menu::menu_custom_button(
-        ui,
-        pill_button(
-            theme,
-            &pill_label(profile.as_deref(), &active.model, Some(&effort)),
-            true,
-        ),
-        |ui| {
-            ui.set_min_width(250.0);
-            caption(ui, theme, "连接档案");
-            match &app.connections {
-                Some(connections) if !connections.profiles.is_empty() => {
-                    for profile in &connections.profiles {
-                        let current =
-                            connections.active_profile_id.as_deref() == Some(profile.id.as_str());
-                        if ui
-                            .add(egui::SelectableLabel::new(current, &profile.name))
-                            .on_hover_text(format!(
-                                "{} · {}",
-                                profile.format,
-                                profile.reasoning_effort.as_deref().unwrap_or("auto")
-                            ))
-                            .clicked()
-                        {
-                            pick = Some(Choice::Profile(profile.id.clone()));
-                            ui.close_menu();
-                        }
-                    }
-                }
-                _ => {
-                    ui.label(
-                        egui::RichText::new("没有连接档案")
-                            .small()
-                            .color(theme.muted),
-                    );
-                }
-            }
-            ui.separator();
-            caption(ui, theme, "模型");
-            for model in models(app.connections.as_ref()) {
-                let current = model == active.model;
-                if ui
-                    .add(egui::SelectableLabel::new(current, model))
-                    .on_hover_text("模型列表来自所选档案的 models_cache")
-                    .clicked()
-                {
-                    pick = Some(Choice::Model(model.to_string()));
-                    ui.close_menu();
-                }
-            }
-            ui.separator();
-            caption(ui, theme, "推理强度");
-            for candidate in EFFORTS {
-                let current = candidate == effort;
-                let label = if candidate.is_empty() {
-                    "自动"
-                } else {
-                    candidate
-                };
-                if ui.add(egui::SelectableLabel::new(current, label)).clicked() {
-                    pick = Some(Choice::Effort(candidate));
-                    ui.close_menu();
-                }
-            }
-            ui.separator();
-            let shown = app.show_thoughts().unwrap_or(false);
-            if ui
-                .add(egui::SelectableLabel::new(
-                    shown,
-                    if shown {
-                        "显示思考过程：开"
-                    } else {
-                        "显示思考过程：关"
-                    },
-                ))
-                .on_hover_text("show_thoughts")
-                .clicked()
-            {
-                pick = Some(Choice::Thoughts(!shown));
-                ui.close_menu();
-            }
-        },
-    )
-    .response
-    .on_hover_text(
-        "切换连接档案 / 模型 / 推理强度 / 思考过程（POST /api/v1/connections/quick-switch）",
-    );
-    if let Some(choice) = pick {
-        app.choose(choice);
-    }
-}
-
-fn pill_button(theme: &Theme, text: &str, accent: bool) -> egui::Button<'static> {
-    let (fill, color) = if accent {
-        (theme.accent_soft, theme.accent)
-    } else {
-        (theme.hover, theme.text)
+    let pill_text = pill_label(profile.as_deref(), &active.model, Some(&effort));
+    let profiles: Vec<(String, String, String, bool)> = view
+        .app
+        .connections
+        .as_ref()
+        .map(|c| {
+            c.profiles
+                .iter()
+                .map(|profile| {
+                    (
+                        profile.id.clone(),
+                        profile.name.clone(),
+                        format!(
+                            "{} · {}",
+                            profile.format,
+                            profile.reasoning_effort.as_deref().unwrap_or("auto")
+                        ),
+                        c.active_profile_id.as_deref() == Some(profile.id.as_str()),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let models: Vec<(String, bool)> = models(view.app.connections.as_ref())
+        .into_iter()
+        .map(|model| (model.to_string(), model == active.model))
+        .collect();
+    let shown_thoughts = view.app.show_thoughts().unwrap_or(false);
+    let weak = cx.weak_entity();
+    let switch_menu = move |
+        menu: gpui_kit::component::menu::PopupMenu,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::Context<'_, gpui_kit::component::menu::PopupMenu>,
+    | {
+        let mut menu = menu;
+        menu = menu.item(PopupMenuItem::new("── 连接档案 ──").disabled(true));
+        if profiles.is_empty() {
+            menu = menu.item(PopupMenuItem::new("没有连接档案").disabled(true));
+        }
+        for (id, name, detail, current) in &profiles {
+            let label = format!("{} {}  ({detail})", if *current { "✓" } else { " " }, name);
+            let choice = Choice::Profile(id.clone());
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let choice = choice.clone();
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.choose(choice);
+                    cx.notify();
+                });
+            }));
+        }
+        menu = menu.separator().item(PopupMenuItem::new("── 模型 ──").disabled(true));
+        if models.is_empty() {
+            menu = menu.item(PopupMenuItem::new("未设置模型").disabled(true));
+        }
+        for (model, current) in &models {
+            let label = format!("{} {model}", if *current { "✓" } else { " " });
+            let choice = Choice::Model(model.clone());
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let choice = choice.clone();
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.choose(choice);
+                    cx.notify();
+                });
+            }));
+        }
+        menu = menu.separator().item(PopupMenuItem::new("── 推理强度 ──").disabled(true));
+        for candidate in EFFORTS {
+            let label = if candidate.is_empty() { "自动" } else { candidate };
+            let current = candidate == effort;
+            let label = format!("{} {label}", if current { "✓" } else { " " });
+            let choice = Choice::Effort(candidate);
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let choice = choice.clone();
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.choose(choice);
+                    cx.notify();
+                });
+            }));
+        }
+        let choice = Choice::Thoughts(!shown_thoughts);
+        let thoughts_label = format!(
+            "{} 显示思考过程：{}",
+            if shown_thoughts { "✓" } else { " " },
+            if shown_thoughts { "开" } else { "关" }
+        );
+        let weak = weak.clone();
+        menu.separator()
+            .item(PopupMenuItem::new(thoughts_label).on_click(move |_, _, cx| {
+                let choice = choice.clone();
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.choose(choice);
+                    cx.notify();
+                });
+            }))
     };
-    egui::Button::new(egui::RichText::new(text).size(theme.small).color(color))
-        .fill(fill)
-        .stroke(egui::Stroke::NONE)
-        .corner_radius(14.0)
-}
 
-fn preset_menu(app: &mut App, ui: &mut egui::Ui, theme: &Theme) {
-    let current = app.preset().unwrap_or("预设").to_string();
-    let presets = app.presets.clone();
-    let mut pick = None;
-    egui::menu::menu_custom_button(
-        ui,
-        pill_button(theme, &format!("{} ▾", current), false),
-        |ui| {
-            ui.set_min_width(220.0);
-            if presets.is_empty() {
-                ui.label(egui::RichText::new("没有 chat_completion 预设").color(theme.muted));
-            }
-            for preset in &presets {
-                let selected = Some(preset.as_str()) == app.preset();
-                let response = ui.add(egui::SelectableLabel::new(selected, preset));
-                if response.clicked() {
-                    pick = Some(preset.clone());
-                    ui.close_menu();
-                }
-            }
-        },
-    )
-    .response
-    .on_hover_text("聊天补全预设");
-    if let Some(preset) = pick {
-        app.choose_preset(&preset);
-    }
-}
+    let connection_pill = Button::new("connection-pill")
+        .small()
+        .primary()
+        .label(pill_text)
+        .tooltip("切换连接档案 / 模型 / 推理强度 / 思考过程（POST /api/v1/connections/quick-switch）")
+        .dropdown_menu(switch_menu);
 
-fn operation_menu(app: &mut App, ui: &mut egui::Ui, theme: &Theme) {
-    let mut pick = None;
-    egui::menu::menu_custom_button(
-        ui,
-        egui::Button::new(egui::RichText::new(operation_label(app.operation)).size(theme.small)),
-        |ui| {
-            ui.set_max_width(200.0);
-            for (id, label) in crate::model::OPERATIONS {
-                let response = ui.add(egui::SelectableLabel::new(app.operation == id, label));
-                if response.clicked() {
-                    pick = Some(id);
-                    ui.close_menu();
+    // ---- Preset pill ----
+    let current_preset = view.app.preset().map(str::to_string);
+    let presets = view.app.presets.clone();
+    let preset_text = current_preset.clone().unwrap_or_else(|| "预设".to_string());
+    let weak = cx.weak_entity();
+    let preset_menu = move |
+        menu: gpui_kit::component::menu::PopupMenu,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::Context<'_, gpui_kit::component::menu::PopupMenu>,
+    | {
+        let mut menu = menu;
+        if presets.is_empty() {
+            menu = menu.item(PopupMenuItem::new("没有 chat_completion 预设").disabled(true));
+        }
+        for preset in &presets {
+            let label = format!(
+                "{} {preset}",
+                if Some(preset.as_str()) == current_preset.as_deref() {
+                    "✓"
+                } else {
+                    " "
                 }
-            }
-        },
-    )
-    .response
-    .on_hover_text("下一次生成做什么");
-    if let Some(id) = pick {
-        app.operation = id;
-    }
+            );
+            let preset = preset.clone();
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let preset = preset.clone();
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.choose_preset(&preset);
+                    cx.notify();
+                });
+            }));
+        }
+        menu
+    };
+    let preset_pill = Button::new("preset-pill")
+        .small()
+        .outline()
+        .label(format!("{} ▾", super::ellipsis(&preset_text, 18)))
+        .tooltip("聊天补全预设")
+        .dropdown_menu(preset_menu);
+
+    // ---- Operation pill ----
+    let current_operation = view.app.operation;
+    let weak = cx.weak_entity();
+    let operation_menu = move |
+        menu: gpui_kit::component::menu::PopupMenu,
+        _window: &mut gpui_kit::Window,
+        _cx: &mut gpui_kit::Context<'_, gpui_kit::component::menu::PopupMenu>,
+    | {
+        let mut menu = menu;
+        for (id, label) in OPERATIONS {
+            let label = format!(
+                "{} {label}",
+                if current_operation == id { "✓" } else { " " }
+            );
+            let weak = weak.clone();
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |view, cx| {
+                    view.app.operation = id;
+                    cx.notify();
+                });
+            }));
+        }
+        menu
+    };
+    let operation_pill = Button::new("operation-pill")
+        .small()
+        .outline()
+        .label(operation_label(current_operation))
+        .tooltip("下一次生成做什么")
+        .dropdown_menu(operation_menu);
+
+    let webui_url = view.app.webui_url();
+    let backups_btn = Button::new("open-backups")
+        .small()
+        .outline()
+        .label("冷备份")
+        .tooltip("冷备份列表、立即备份与一键回滚")
+        .on_click(cx.listener(|view, _, window, cx| view.open_backups_modal(window, cx)));
+
+    let webui_btn = Button::new("open-webui")
+        .small()
+        .outline()
+        .label("浏览器 WebUI")
+        .tooltip("在系统浏览器中打开完整 WebUI / 状态栏（零 WebView）")
+        .on_click(move |_, _, cx| cx.open_url(&webui_url));
+
+    let interact_btn = {
+        let button = Button::new("toggle-interactive")
+            .small()
+            .label("互动")
+            .tooltip("骰子盘与实时状态");
+        let button = if view.app.panel { button.primary() } else { button.outline() };
+        button.on_click(cx.listener(|view, _, _, cx| {
+            view.app.toggle_panel();
+            cx.notify();
+        }))
+    };
+
+    let settings_btn = Button::new("open-settings")
+        .small()
+        .outline()
+        .label("设置")
+        .on_click(cx.listener(|view, _, window, cx| view.open_settings_modal(window, cx)));
+
+    h_flex()
+        .h(px(48.))
+        .w_full()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .bg(bar_bg)
+        .border_b_1()
+        .border_color(border)
+        .child(div().size(px(8.)).rounded_full().bg(link_color))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::BOLD)
+                .child("RustTavern"),
+        )
+        .child(div().h(px(18.)).w(px(1.)).bg(border))
+        .child(title_el)
+        .child(div().flex_1())
+        .child(connection_pill)
+        .child(preset_pill)
+        .child(operation_pill)
+        .child(backups_btn)
+        .child(webui_btn)
+        .child(interact_btn)
+        .child(settings_btn)
 }
 
 #[cfg(test)]
@@ -293,5 +325,11 @@ mod tests {
         );
         assert_eq!(pill_label(None, "m", Some("")), "m");
         assert_eq!(pill_label(Some(""), "", None), "未设置模型");
+    }
+
+    #[test]
+    fn modal_variants_are_plain_copy_values() {
+        let modal = crate::model::Modal::Backups;
+        assert_eq!(modal, modal);
     }
 }

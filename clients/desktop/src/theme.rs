@@ -1,185 +1,122 @@
-//! Dark glass theme (Cherry Studio / 猫箱: near-black panels, violet user
-//! bubbles, slate assistant bubbles) and the CJK fonts egui needs.
+//! Crisp opaque dark-obsidian palette and GPUI Component theme registration.
+//!
+//! No translucent backdrop filters, no stacked glass layers: every surface is
+//! an opaque fill with a clean 1 px border, which keeps DirectX 11 rendering
+//! single-pass and cheap on integrated GPUs.
 
-use std::sync::Arc;
+use std::sync::OnceLock;
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Hsla, rgb, px};
 
-pub const BODY: f32 = 15.5;
-const BOLD: &str = "tt-bold";
-
-#[derive(Debug, Clone)]
-pub struct Theme {
-    pub bg: Color32,
-    pub panel: Color32,
-    pub hover: Color32,
-    pub text: Color32,
-    pub muted: Color32,
-    pub accent: Color32,
-    pub accent_soft: Color32,
-    pub bubble_user: Color32,
-    pub bubble_ai: Color32,
-    pub border: Color32,
-    pub code_bg: Color32,
-    pub code_text: Color32,
-    /// Syntax colours of code blocks.
-    pub keyword: Color32,
-    pub string: Color32,
-    pub comment: Color32,
-    pub number: Color32,
-    /// Dice: a natural 20 / a critical success, a natural 1 / a fumble.
-    pub gold: Color32,
-    pub crimson: Color32,
-    pub quote_bg: Color32,
-    pub reasoning_bg: Color32,
-    pub reasoning: Color32,
-    pub math: Color32,
-    pub error: Color32,
-    pub ok: Color32,
-    pub body: f32,
-    pub small: f32,
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    pub bg: Hsla,
+    pub panel: Hsla,
+    pub hover: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub accent: Hsla,
+    pub accent_soft: Hsla,
+    pub bubble_user: Hsla,
+    pub bubble_ai: Hsla,
+    pub border: Hsla,
+    pub code_bg: Hsla,
+    pub code_text: Hsla,
+    pub keyword: Hsla,
+    pub string: Hsla,
+    pub comment: Hsla,
+    pub number: Hsla,
+    pub gold: Hsla,
+    pub crimson: Hsla,
+    pub quote_bg: Hsla,
+    pub reasoning_bg: Hsla,
+    pub reasoning: Hsla,
+    pub math: Hsla,
+    pub error: Hsla,
+    pub ok: Hsla,
 }
 
-fn palette() -> Theme {
-    Theme {
-        bg: Color32::from_rgb(0x0f, 0x11, 0x16),
-        panel: Color32::from_rgb(0x16, 0x19, 0x20),
-        hover: Color32::from_rgb(0x21, 0x26, 0x31),
-        text: Color32::from_rgb(0xe6, 0xe8, 0xee),
-        muted: Color32::from_rgb(0x8b, 0x93, 0xa7),
-        accent: Color32::from_rgb(0x7c, 0x9c, 0xf5),
-        accent_soft: Color32::from_rgb(0x2a, 0x33, 0x4d),
-        bubble_user: Color32::from_rgb(0x3d, 0x37, 0x7a),
-        bubble_ai: Color32::from_rgb(0x1c, 0x20, 0x29),
-        border: Color32::from_rgb(0x27, 0x2c, 0x38),
-        code_bg: Color32::from_rgb(0x0b, 0x0d, 0x12),
-        code_text: Color32::from_rgb(0xd6, 0xda, 0xe4),
-        keyword: Color32::from_rgb(0xc7, 0x9a, 0xea),
-        string: Color32::from_rgb(0x9a, 0xe6, 0xb4),
-        comment: Color32::from_rgb(0x66, 0x70, 0x86),
-        number: Color32::from_rgb(0xf2, 0xb1, 0x6c),
-        gold: Color32::from_rgb(0xf5, 0xc4, 0x5b),
-        crimson: Color32::from_rgb(0xf2, 0x5a, 0x5f),
-        quote_bg: Color32::from_rgb(0x18, 0x1d, 0x2b),
-        reasoning_bg: Color32::from_rgb(0x15, 0x18, 0x22),
-        reasoning: Color32::from_rgb(0x9a, 0xa4, 0xc0),
-        math: Color32::from_rgb(0x8f, 0xd3, 0xb6),
-        error: Color32::from_rgb(0xf2, 0x71, 0x6c),
-        ok: Color32::from_rgb(0x5c, 0xd1, 0x8b),
-        body: BODY,
-        small: 12.5,
+pub const BODY_SIZE: f32 = 15.0;
+pub const SMALL_SIZE: f32 = 12.0;
+
+fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+fn make_palette() -> Palette {
+    Palette {
+        bg: c(0x0f1116),
+        panel: c(0x161920),
+        hover: c(0x212631),
+        text: c(0xe6e8ee),
+        muted: c(0x8b93a7),
+        accent: c(0x7c9cf5),
+        accent_soft: c(0x2a334d),
+        bubble_user: c(0x3d377a),
+        bubble_ai: c(0x1c2029),
+        border: c(0x272c38),
+        code_bg: c(0x0b0d12),
+        code_text: c(0xd6dae4),
+        keyword: c(0xc79aea),
+        string: c(0x9ae6b4),
+        comment: c(0x667086),
+        number: c(0xf2b16c),
+        gold: c(0xf5c45b),
+        crimson: c(0xf25a5f),
+        quote_bg: c(0x181d2b),
+        reasoning_bg: c(0x151822),
+        reasoning: c(0x9aa4c0),
+        math: c(0x8fd3b6),
+        error: c(0xf2716c),
+        ok: c(0x5cd18b),
     }
 }
 
-impl Theme {
-    pub fn bold_family(&self) -> &'static str {
-        BOLD
-    }
-
-    pub fn bold(&self, size: f32) -> FontId {
-        FontId::new(size, FontFamily::Name(BOLD.into()))
-    }
+/// The one palette every widget reads.
+pub fn palette() -> &'static Palette {
+    static PALETTE: OnceLock<Palette> = OnceLock::new();
+    PALETTE.get_or_init(make_palette)
 }
 
-/// The one theme every widget reads.
-pub fn get() -> &'static Theme {
-    static THEME: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
-    THEME.get_or_init(palette)
-}
-
-/// (path, face index in the collection). First existing pair wins.
-const CJK_REGULAR: &[(&str, u32)] = &[
-    ("C:\\Windows\\Fonts\\msyh.ttc", 0),
-    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
-    ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
-    ("/System/Library/Fonts/PingFang.ttc", 0),
-];
-const CJK_BOLD: &[(&str, u32)] = &[
-    ("C:\\Windows\\Fonts\\msyhbd.ttc", 0),
-    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 2),
-];
-
-fn first_face(candidates: &[(&str, u32)]) -> Option<(Vec<u8>, u32)> {
-    candidates
-        .iter()
-        .find_map(|(path, index)| std::fs::read(path).ok().map(|bytes| (bytes, *index)))
-}
-
-fn face(data: Vec<u8>, index: u32) -> FontData {
-    let mut font = FontData::from_owned(data);
-    font.index = index;
-    font
-}
-
-/// Adds a CJK face to every text family, so mixed Chinese/English/Latin
-/// text never falls to tofu boxes. egui's bundled fonts have no CJK.
-pub fn install_fonts(ctx: &egui::Context) {
-    let Some((regular, index)) = first_face(CJK_REGULAR) else {
-        return;
-    };
-    let mut fonts = FontDefinitions::default();
-    let bold = first_face(CJK_BOLD);
-    fonts
-        .font_data
-        .insert("tt-cjk".to_string(), Arc::new(face(regular, index)));
-    if let Some((bytes, index)) = &bold {
-        fonts.font_data.insert(
-            "tt-cjk-bold".to_string(),
-            Arc::new(face(bytes.clone(), *index)),
-        );
-    }
-    for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        if let Some(list) = fonts.families.get_mut(&family) {
-            list.push("tt-cjk".to_string());
-        }
-    }
-    // Bold text is set in the CJK bold face first, then the default faces.
-    let proportional = fonts.families[&FontFamily::Proportional].clone();
-    let mut bold_family = Vec::new();
-    if bold.is_some() {
-        bold_family.push("tt-cjk-bold".to_string());
-    }
-    bold_family.extend(proportional);
-    fonts
-        .families
-        .insert(FontFamily::Name(BOLD.into()), bold_family);
-    ctx.set_fonts(fonts);
-}
-
-/// Registers fonts and the dark visual style. Call once at start-up.
-pub fn install(ctx: &egui::Context) {
-    install_fonts(ctx);
-    let mut style = (*ctx.style()).clone();
-    style.visuals = egui::Visuals::dark();
-    style.visuals.panel_fill = palette().bg;
-    style.visuals.window_fill = palette().panel;
-    style.visuals.extreme_bg_color = palette().bg;
-    style.visuals.faint_bg_color = palette().hover;
-    style.visuals.override_text_color = Some(palette().text);
-    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, palette().border);
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, palette().border);
-    style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, palette().muted);
-    style.visuals.widgets.inactive.bg_fill = palette().hover;
-    style.visuals.widgets.hovered.bg_fill = palette().accent_soft;
-    style.visuals.widgets.active.bg_fill = palette().accent_soft;
-    style.visuals.selection.bg_fill = palette().accent_soft;
-    style.visuals.selection.stroke.color = palette().text;
-    style.text_styles.insert(
-        egui::TextStyle::Body,
-        FontId::new(BODY, FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Button,
-        FontId::new(BODY, FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Small,
-        FontId::new(12.5, FontFamily::Proportional),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Monospace,
-        FontId::new(13.0, FontFamily::Monospace),
-    );
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    ctx.set_style(style);
+/// Applies the obsidian dark theme to GPUI Component. Call once, after
+/// `gpui_kit::init`.
+pub fn install(cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+    let p = *palette();
+    Theme::update(cx, |theme| {
+        theme.font_size = px(BODY_SIZE);
+        theme.radius = px(8.);
+        let colors = &mut theme.colors;
+        colors.background = p.bg;
+        colors.foreground = p.text;
+        colors.border = p.border;
+        colors.input = p.border;
+        colors.primary = p.accent;
+        colors.primary_foreground = p.bg;
+        colors.primary_hover = p.accent;
+        colors.primary_active = p.accent;
+        colors.muted = p.hover;
+        colors.muted_foreground = p.muted;
+        colors.secondary = p.panel;
+        colors.secondary_hover = p.hover;
+        colors.secondary_foreground = p.text;
+        colors.sidebar = p.panel;
+        colors.sidebar_border = p.border;
+        colors.sidebar_foreground = p.text;
+        colors.sidebar_accent = p.hover;
+        colors.sidebar_accent_foreground = p.text;
+        colors.title_bar = p.panel;
+        colors.title_bar_border = p.border;
+        colors.popover = p.panel;
+        colors.popover_foreground = p.text;
+        colors.list = p.panel;
+        colors.list_hover = p.hover;
+        colors.list_active = p.accent_soft;
+        colors.list_active_border = p.accent;
+        colors.danger = p.error;
+        colors.danger_foreground = p.bg;
+        colors.success = p.ok;
+        colors.warning = p.gold;
+    });
 }

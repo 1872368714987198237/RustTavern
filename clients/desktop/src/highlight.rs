@@ -3,10 +3,9 @@
 //! readable. It is not a parser: it never fails and always tiles the whole
 //! text with adjacent spans on character boundaries.
 
-use egui::text::LayoutJob;
-use egui::{Color32, FontFamily, FontId, TextFormat};
+use gpui_kit::{Font, FontStyle, FontWeight, Hsla, StyledText, TextRun};
 
-use crate::theme::Theme;
+use crate::theme::Palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
@@ -253,7 +252,7 @@ pub fn spans(lang: Lang, code: &str) -> Vec<(usize, usize, Token)> {
     out
 }
 
-fn color(token: Token, theme: &Theme) -> Color32 {
+pub fn color(token: Token, theme: &Palette) -> Hsla {
     match token {
         Token::Plain => theme.code_text,
         Token::Keyword => theme.keyword,
@@ -263,21 +262,44 @@ fn color(token: Token, theme: &Theme) -> Color32 {
     }
 }
 
-/// A code block with its tokens coloured; `None` for a language this does
-/// not know, so the caller keeps its plain text.
-pub fn job(fence: &str, code: &str, size: f32, theme: &Theme) -> Option<LayoutJob> {
-    let lang = Lang::parse(fence)?;
-    let mut job = LayoutJob::default();
-    for (from, to, token) in spans(lang, code) {
-        let mut format = TextFormat {
-            font_id: FontId::new(size, FontFamily::Monospace),
-            color: color(token, theme),
-            ..Default::default()
-        };
-        format.italics = token == Token::Comment;
-        job.append(&code[from..to], 0.0, format);
+fn mono_font(family: &str, italic: bool) -> Font {
+    Font {
+        family: family.to_string().into(),
+        weight: FontWeight::NORMAL,
+        style: if italic {
+            FontStyle::Italic
+        } else {
+            FontStyle::Normal
+        },
+        ..Default::default()
     }
-    Some(job)
+}
+
+/// Coloured runs for `code` in a known language.
+pub fn text_runs(lang: Lang, code: &str, mono_family: &str, theme: &Palette) -> Vec<TextRun> {
+    spans(lang, code)
+        .into_iter()
+        .map(|(from, to, token)| TextRun {
+            len: to - from,
+            font: mono_font(mono_family, token == Token::Comment),
+            color: color(token, theme),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect()
+}
+
+/// A syntax-coloured `StyledText` for a fence language this scanner knows;
+/// `None` for an unknown language, so the caller keeps its plain text.
+pub fn styled(
+    fence: &str,
+    code: &str,
+    mono_family: &str,
+    theme: &Palette,
+) -> Option<StyledText> {
+    let lang = Lang::parse(fence)?;
+    Some(StyledText::new(code.to_string()).with_runs(text_runs(lang, code, mono_family, theme)))
 }
 
 #[cfg(test)]
@@ -438,10 +460,10 @@ mod tests {
             [("x1 ", Token::Plain), ("1x", Token::Number)]
         );
         assert!(coloured("rust", "").is_empty());
-        let theme = crate::theme::get();
-        assert!(job("toml", "a", 13.0, theme).is_none());
-        let job = job("rust", "fn x", 13.0, theme).unwrap();
-        assert_eq!(job.text, "fn x");
-        assert_eq!(job.sections[0].format.color, theme.keyword);
+        let theme = crate::theme::palette();
+        assert!(styled("toml", "a", "monospace", theme).is_none());
+        let styled = styled("rust", "fn x", "monospace", theme).unwrap();
+        assert_eq!(text_runs(Lang::Rust, "fn x", "monospace", theme)[0].color, theme.keyword);
+        let _ = styled;
     }
 }

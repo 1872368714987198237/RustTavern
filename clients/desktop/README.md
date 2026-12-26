@@ -1,85 +1,104 @@
 # RustTavern Desktop
 
-A pure-Rust native client (egui + eframe, OpenGL) for Windows, Linux and
-macOS. **No WebView, no Electron, no Tauri.** It talks to a running
-`rusttavern` server over `/api/v1/*`:
+Pure-Rust native thin client over a running `rusttavern` server's `/api/v1/*`.
+Built with **Zed GPUI 0.3.0** through the single umbrella dependency
+**`gpui-kit = "1.1.0"`** (Longbridge `gpui-component` + `gpui-base` +
+`gpui-kit-assets`). **No WebView, no Electron, no Tauri.** All Markdown,
+regex, macros, prompt assembly, tokenization, generation and SSE live in the
+Rust backend; the client only displays and interacts.
 
-| UI | Request |
+| Platform | Renderer | Notes |
+|---|---|---|
+| Windows 10/11 | **DirectX 11** (GPUI native) | No Vulkan requirement; release `.exe` uses `windows_subsystem = "windows"` (no console window) |
+| Linux | Vulkan / GL via GPUI platform | Dynamic Wayland/X11 loading; no `-dev` packages needed |
+| macOS | Metal | System fallback fonts |
+
+## 60 Hz / zero-overdraw design
+
+Built for a 60 Hz monitor and integrated GPUs without Vulkan:
+
+- **Zero idle redraw.** GPUI renders only on input or `cx.notify()`. The API
+  worker / SSE reader threads send effects through a channel that wakes an
+  async foreground task only when data actually arrives; there is no
+  always-on timer, tick or spinner while idle.
+- **33 ms coalesced streaming flush.** While a generation streams, tokens are
+  applied to the in-memory reply immediately but `cx.notify()` is called at
+  most once per `33 ms` (~30 fps). The flush timer stops the moment the
+  stream ends. See `src/coalesce.rs` and its unit tests.
+- **Opaque obsidian surfaces.** Every panel is a crisp opaque fill from the
+  semantic dark theme with 1 px borders (`src/theme.rs`); no backdrop blur
+  filters, no stacked translucent overlays, no multi-pass shaders.
+- **Virtualized chat history.** Messages are rendered through GPUI's
+  variable-height `v_virtual_list`: only the rows in view are built and laid
+  out, so 500+ message chats stay fast and low-memory.
+- **Native IME.** The composer is a `gpui-component` multi-line `Textarea`
+  (`TextareaState`), giving full Win32 DirectWrite Chinese + IME support:
+  `Enter` sends, `Shift+Enter` inserts a newline.
+
+## Layout and feature set
+
+- **Left sidebar:** connection status badge + quick server URL switcher
+  (local PC vs phone Termux LAN IP, remembered for the session), character
+  search/list, `＋ 纯助手新话题`, active character's chat list + `＋ 新建对话`.
+- **Top bar:** character & chat title, quick-switch pill (connection profile
+  / model / reasoning effort / `show_thoughts` via
+  `POST /api/v1/connections/quick-switch`), preset pill, operation pill
+  (`发送` / `重摇` / `重新生成` / `继续` / `代写`), `冷备份`, `浏览器 WebUI`
+  (opens the system browser — zero WebView), `互动`, `设置`.
+- **Chat viewport:** user bubbles right / assistant left, collapsible
+  reasoning panel, syntax-coloured code blocks (`highlight.rs` supports Rust,
+  TS/JS, Python, JSON, shell), inline collapsible tool-run cards (D&D dice
+  layout with NAT 20 gold / NAT 1 crimson chips), and an amber auto-retry
+  countdown banner when the server emits `retry_scheduled`.
+- **Bottom composer dock:** pending widget-event queue bar (shown only when
+  events are pending): summaries, `让 TA 回应`, `清空`, reaction mode
+  (`队列` / `自动` / `静默`), `工具环` switch; notice line; multi-line input
+  and `发送` / `■ 停止`.
+- **Right interactive panel (`互动`):** D&D/COC dice tray (`d4`–`d100`,
+  advantage `2d20kh1`, disadvantage `2d20kl1`, custom formula, label, DC /
+  COC roll-under target, `记入互动事件`), live chat state tree, version
+  history with one-click rollback, and tool-loop toggle.
+- **Modals:** connection (server URL, Basic Auth, local server launch),
+  settings (`show_thoughts`, local `rusttavern` binary detection / launch /
+  auto-start, JSON merge patch), cold backups (list, create, preview, restore
+  with server-side safety backup), Cherry Studio JSON import (file path or
+  paste, dry-run preview then import).
+
+## Phase 5 thin-client protocol
+
+| UI / behavior | Request |
 |---|---|
-| connection dot | `GET /api/v1/health` |
-| sidebar, characters / chats | `GET /api/v1/characters`, `/characters/{name}/chats`, `/chats/{c}/{f}`; `POST /api/v1/chats/{c}` |
-| Send / Stop, swipe, continue… | `POST /api/v1/generation/start`, `GET /api/v1/stream/{id}`, `POST /api/v1/generation/abort` |
-| `/command` in the composer | `POST /api/v1/slash/execute` |
-| model pill, preset pill, 设置 | `GET`/`PATCH /api/v1/settings`, `GET /api/v1/presets/chat_completion` |
-| 档案 · 模型 pill (profile, model, effort, thoughts) | `GET /api/v1/connections`, `POST /api/v1/connections/quick-switch` |
-| 「＋ 纯助手新话题」 | `POST /api/v1/assistant/ensure` (`create_chat`) |
-| 「互动」 panel: dice tray | `POST /api/v1/dice/roll` |
-| 「互动」 panel: state, history, rollback | `GET`/`PATCH /api/v1/interactive/state`, `POST /api/v1/interactive/state/rollback` |
-| event bar: 清空 / 让 TA 回应, reaction mode | `POST /api/v1/interactive/events/consume`, `PATCH /api/v1/interactive/state` |
-| 「工具环」 switch | `enable_tools` on `POST /api/v1/generation/start` |
+| Multi-client write tag | `X-RT-Client-Id` header on every write (`POST`/`PATCH`) |
+| Live remote refresh | background SSE `GET /api/v1/events`, `resource_changed` frame; ignores own `origin_client_id`, auto-refreshes characters / chats / settings / connections / presets |
+| Auto-retry countdown | generation SSE frame `retry_scheduled` (`attempt`, `max_retries`, `delay_ms`, `reason`) |
+| Cold backups | `GET /api/v1/backups`, `POST /api/v1/backups/create`, `POST /api/v1/backups/restore` |
+| Cherry Studio import | `POST /api/v1/import/cherry-studio` (`{ data, dry_run }`) |
 
-Markdown, the `<think>` block, code blocks with copy, quotes, lists and
-tables are drawn natively; only the bubbles in view are laid out, so a
-thousand-message chat costs the same as ten. `$math$` is shown as its source
-until native math layout lands (see the plan). Code blocks in Rust, TS/JS,
-Python, JSON and shell get keyword / string / comment / number colours
-(`highlight.rs`, a line-wise scanner, not a parser).
+Existing `/api/v1` requests (health, characters, chats, generation start /
+abort, `/api/v1/stream/{id}`, slash commands, settings, presets,
+connections, assistant ensure, dice, interactive state, widget events)
+remain unchanged.
 
-## Interactive chat
+## Local server launcher
 
-- **Quick switch.** The top-bar pill shows `profile · model (effort)`. Its
-  menu switches the connection profile, the model (the profile's
-  `models_cache`), the reasoning effort (`auto` / `low` / `medium` / `high`)
-  or `show_thoughts`; each pick is one `quick-switch` and leaves the other
-  fields alone.
-- **Assistant mode.** 「＋ 纯助手新话题」 in the sidebar ensures the built-in
-  「助手」 card, creates a topic chat and opens it.
-- **Tool runs.** `tool_call_request` / `tool_result` stream frames and the
-  stored `extra.tool_runs` are drawn as collapsible cards above the reply;
-  a `card_kind: "dice"` result is laid out as dice chips.
-- **Dice tray** (「互动」 in the top bar): `d4`–`d100`, advantage
-  `2d20kh1`, disadvantage `2d20kl1`, or a custom formula with label, DC or a
-  COC roll-under target. 「记入互动事件」 queues the roll as a `dice_rolled`
-  event of the open chat. Chips: gold for a natural 20 / critical success,
-  crimson for a natural 1 / fumble, faded when dropped.
-- **State.** The chat's `state` object as a key-value tree, the version
-  history newest first, and 「回滚」 to any snapshot.
-- **Event bar.** Pending widget events are listed above the composer with
-  「让 TA 回应」 (consume, then send a reply request naming them) and 「清空」.
-  The reaction mode (`队列` / `自动` / `静默`) and the 「工具环」 switch sit
-  next to it.
-
-## Local server
-
-The client can start `rusttavern` itself, so the desktop app runs on its
-own: 「设置」 → 「本地启动 rusttavern 服务」 looks for `rusttavern.exe` /
-`rusttavern` next to the client's executable and then on `PATH`, starts it
-with `--no-open-browser --port <the connection's port>`, and waits for
-`/api/v1/health`. The process is terminated when the client exits. That is a
-hard stop (`TerminateProcess` / SIGKILL), not a graceful shutdown: an answer
-being generated at that moment is lost. 「随客户端一起启动本地服务」 saves
-that choice in the config.
+「设置」 → 「本地启动 rusttavern 服务」 looks for `rusttavern.exe` /
+`rusttavern` beside the client executable and then on `PATH`, starts it with
+`--no-open-browser --port <the connection's port>`, and waits for
+`/api/v1/health`. The process is terminated when the client exits. 「随客户端一起启动本地服务」 saves that choice in the config.
 
 ## Build and run
 
-Standalone Cargo project — not part of the root workspace, so the root
-CI and Termux builds never need GUI libraries.
+Standalone Cargo project — not part of the root workspace, so the root CI
+and Termux builds never need GUI libraries.
 
 ```bash
 cd clients/desktop
-cargo run --release            # Linux: needs a display (X11 or Wayland)
-cargo test                     # 46 unit tests: SSE, frames, API client, Markdown, highlighting, dice, launcher
+cargo run --release                     # Linux (X11/Wayland) / Windows / macOS
+cargo test                              # unit tests: SSE, frames, API, Markdown, highlighting, dice, coalescer, launcher
+cargo clippy --all-targets -- -D warnings
+cargo xwin check --target x86_64-pc-windows-msvc   # Windows DirectX 11 target check from Linux
 ```
 
-Windows: `rustup target add x86_64-pc-windows-msvc`, then
-`cargo build --release` with the MSVC toolchain (or `-gnu` with MinGW);
-no system libraries beyond the OS. The exe is `target/release/rusttavern-desktop.exe`.
-Linux needs no `-dev` packages: X11/xkbcommon/wayland are loaded at runtime
-(`libxkbcommon`, `libwayland-cursor` from the normal desktop install).
-
-Connection: 「连接」 button → server address (default
-`http://127.0.0.1:8000`), user/password when `authMode: basic`. Saved in
-`%APPDATA%\RustTavernDesktop\config.json` / `~/.config/RustTavernDesktop/config.json`.
-
-CJK fonts are picked up from the system (`msyh.ttc` on Windows, Noto Sans
-CJK / WenQuanYi on Linux, PingFang on macOS) at start-up.
+Connection: saved in `%APPDATA%\RustTavernDesktop\config.json` /
+`~/.config/RustTavernDesktop/config.json`; editable from the sidebar server
+switcher or 「设置」.
