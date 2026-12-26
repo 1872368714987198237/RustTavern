@@ -162,9 +162,26 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 
 - 引入 `ts-rs` 12（`serde-compat`、`serde-json-impl`、`chrono-impl`，`Config::with_large_int("number")`），为全部 `/api/v1` 请求/响应 DTO 派生 `TS`，新增 `crates/rusttavern/src/server/api/bindings.rs` 的 `export_bindings_v1`。
 - 导出 **111 个 TypeScript 类型（112 文件含 `index.ts` 与 `serde_json/JsonValue.ts`）** 到 `web/src/generated/`，并通过 `tsc --noEmit --strict --exactOptionalPropertyTypes` 零错校验。
-- 新增 `scripts/export-ts-bindings.mjs`（原子写入 + `--check` 漂移检测），在 `package.json` 暴露 `export:types` / `check:ts-bindings`，在 `.github/workflows/ci.yml` 的 `rust` job 接入 CI 漂移校验，并更新 `docs/api/v1.md`。
+- 新增 `scripts/export-ts-bindings.mjs`（原子写入 + `--check` 漂移检测），在 `package.json` 暴露 `export:types` / `check:ts-bindings`，并更新 `docs/api/v1.md`（注：因云端令牌无 `workflow` 权限，`.github/workflows/ci.yml` 保持原样未改，需在本地有 `workflow` 权限时按需将 `pnpm run check:ts-bindings` 补入 CI）。
 - 运行 `node scripts/local-rust-tools/prune-deps.mjs` 确认工作区 **0 冗余依赖**。
 
+### Milestone 5：Phase 3 React 19 新前端 + 状态栏运行时 + 零 WebView 原生客户端起步工程 ✅
 
+- **技术手册与 FSD 护栏**：新增 `docs/frontend/handbook/REACT.md`，升级 `scripts/check-frontend-guardrails.mjs` 同时校验旧 `src/` 与新 `web/src/`（五层单向依赖 `app → pages → features → entities → shared`、禁止跨 feature / 跨 page 导入、单文件 ≤ 250 行、原始 `fetch` 仅限 API 层、浏览器侧禁运行 Markdown/正则引擎，仅 `features/statusbar/` 允许 `showdown` 作为酒馆助手兼容库）。
+- **后端静态托管与过渡期兼容**：`crates/rusttavern/src/server/{config,mod,router,security}.rs` 支持 `--web-root`（自动探测 `web/dist`，缺失回退 `src/`），根路径 `/` 托管 React 19 构建产物，旧 SillyTavern 前端保留于 `/legacy` 与 `/__tt/invoke`（17 项 router/config 测试通过）；`web/vite.config.ts` 将构建资源目录设为 `build.assetsDir: '_app'`，避开后端 `/assets/*` 用户资产路由冲突。
+- **React 19 界面与全量功能**：
+  - GLM-5.4 视觉架构师参照 `maoxiang_1..5.jpg` 与 `tavo_1..4.jpg` 产出暗夜玻璃态设计令牌、视觉壳与布局骨架；同步融合 Cherry Studio / RikkaHub 效率细节（顶栏模型/预设胶囊、可折叠 `ReasoningPanel`、Token 统计胶囊、代码块一键复制、按需 KaTeX 渲染）。
+  - 5 路 DeepSeek 并发铺开全部 FSD 特性与真实 `/api/v1/*` 接线（删除 `demoData`），类型 100% 消费 `web/src/generated/`（`tsc --noEmit` 0 错，严格模式 0 `any`）。
+  - `web/src/features/statusbar/` 实现同源无沙箱 `srcdoc` iframe + 前置脚本（`StatusBarFrame.tsx` + `prelude.ts` + `installHostGlobals()`），提供酒馆助手非 MVU 兼容 API（`TavernHelper` 169 项、`triggerSlash`、`SillyTavern.getContext()` 18 项、`toastr`、`_`、`YAML`、`z`、`showdown`、`EjsTemplate`；`window.Mvu` 严格未定义），附「预览 / 源码」切换、复制源码、重载与默认开启的全局脚本开关。
+- **零 WebView 原生客户端起步工程**：新增架构文档 `docs/plan/native-clients.md`、独立纯 Rust `egui 0.31` 桌面客户端 `clients/desktop/`（clippy 零警告、18 项单测通过、Xvfb 渲染核验）以及面向 Android / 鸿蒙 4.2 的零 WebView Kotlin Jetpack Compose 客户端骨架 `clients/android/`（含 Custom Tabs 状态栏逃生舱）。
 
+### Milestone 6：真服务器实测 + 内置浏览器 E2E 验收 + 结项交付 ✅
 
+- **真服务器 `/api/v1` 端到端冒烟修复与验收**：启动独立临时数据目录与端口的真实 `rusttavern` 二进制，定位并修复 3 处冒烟暴露的真实后端问题（角色名/文件名双解析 `Seraphina` ↔ `default_Seraphina.png`、`POST /render` 的 `rules_applied` 语义、`POST /generation/branch` 缺失聊天返回 404），随后 `scripts/api-v1-smoke.mjs` **49 / 49 项全绿**。
+- **内置浏览器实机验收**：在真实 `http://127.0.0.1:18088` 逐一验证 `#/chat`、`#/characters`、`#/studio`、`#/connections`、`#/settings` 全部页面零 React 宿主报错；经界面「导入角色卡」导入 `tests/fixtures/characters/黑杰克.json` 并打开聊天，实测验证：
+  - 状态栏 `<iframe>` 无 `sandbox` 属性，具备「预览 / 源码」切换、复制源码、重载控件；
+  - 21 点游戏 **`宿主自检 15 / 15` 全部绿色勾选**；
+  - 交互点击「停牌」完成一局结算（筹码 1000 → 900），再点「下一局」正常重新发牌；
+  - 输入框发送 `/echo e2e_slash_ok` 正常弹出系统提示且零控制台报错；
+  - 顺手移除 `prelude.ts` 中已废弃的 `unload` 监听（保留 `beforeunload` / `pagehide`），消除 Chromium 的 Permissions-Policy 控制台提示。
+- **结项文档与仓库清理**：重写根 `README.md`，同步更新 `docs/plan/rewrite.md` 与本工作日志；关闭临时测试服务与全部 `omp-swarm` 工人，核验全量检查门禁绿灯并推送 `origin/dev`。

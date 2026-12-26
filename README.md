@@ -10,141 +10,57 @@
 
 </div>
 
-> [!IMPORTANT]
-> `dev` 分支正在重构（后端瘦身、服务端 Prompt 组装、Vue 3 新前端），下面的特性列表描述的是 `main`。进行中的决定与进度见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)。
+> [!NOTE]
+> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md) 与 [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md)。
 
-**RustTavern** 把 [SillyTavern](https://github.com/SillyTavern/SillyTavern) 变成一个本地 HTTP 服务器：
-**前端完整保留上游体验**（已同步 1.18.0），**后端从 Node.js 重写为 Rust**。下载一个包解压，`./start.sh start`
-启动，然后用任意设备的浏览器访问 WebUI —— 不需要 Node.js 运行时，不需要命令行技巧。角色卡、聊天记录、
-预设、世界书与前端扩展全部兼容。
+**RustTavern** 是一个面向纯对话体验（替代 SillyTavern / Cherry Studio 等重型客户端）的高性能本地 AI 对话平台：
+**全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互与呈现**（React 19 + TypeScript 严格模式，零 JS 正则/Markdown 引擎开销），并附带零 WebView 原生客户端起步工程（Windows 纯 Rust `egui` + Android / 鸿蒙 4.2 Jetpack Compose）。
 
-## 特性
+## 核心特性
 
-- **纯二进制服务器，无运行时依赖** —— 后端是单个 Rust 二进制（axum + tokio），不需要安装 Node.js，
-  也不需要 npm 生态。前端资源与默认内容随包分发，解压即用。
-- **完整 SillyTavern 体验** —— 前端同步上游 1.18.0，数据目录布局（`default-user`、`characters`、
-  `chats`、`group chats`、`User Avatars`、`QuickReplies` 等的大小写与空格）、聊天 JSONL、角色卡 PNG
-  metadata、世界书、预设、主题全部保持上游语义。
-- **前端扩展生态** —— 内置原生 Git（gix 实现 smart HTTP 与 embedded worktree），安装、更新、
-  切换分支、删除都在界面内完成，不需要系统 git。上游 Node-only 后端插件不支持。
-- **内置多设备同步** —— 局域网加密配对同步（`tauritavern://` 配对链接）或经远端 TT-Sync v2 自动上传；
-  支持同步任务编排与状态推送。
-- **Agent 框架** —— 工具调用、Skills、子代理、运行时间线、workspace 读写与 checkpoint/commit，
-  Agent 可消费 chat search、world info、workspace 工具。
-- **应用内数据迁移** —— 直接导入 SillyTavern 数据归档，角色卡、聊天与扩展一并搬家。
-- **面向长对话的性能工程** —— 分阶段启动、聊天虚拟 DOM 加载（viewport + true tail 挂载）、
-  流式渲染策略与增量 token 缓存，超长聊天记录依然流畅。
-- **数据自主** —— 所有数据保存在本地；用 `--data-root` 或 `config.yaml` 的 `dataRoot` 指定位置。
-- **默认安全** —— 默认只监听 `127.0.0.1`；绑定非回环地址时**必须**在 `config.yaml` 配置
-  `security.authMode: basic` 或 `security.whitelist`，否则服务器拒绝启动（fail-fast，不做静默降级）。
-- **服务管理脚本** —— `start.sh` / `start.ps1` 提供 start/stop/restart/status/health/url/logs，
-  带 PID 校验、端口探测与健康等待，见下文。
+- **纯二进制 Rust 后端（All-in Backend）** —— 基于 axum + tokio + mimalloc 的单二进制 HTTP 服务，部署期不需要 Node.js 运行时。12 个 Clean Architecture crate 严格单向依赖，支持 4 种 Custom API 格式（OpenAI / Claude / Google / Custom）。
+- **完整服务端对话引擎（`/api/v1` REST + SSE）**：
+  - 四级作用域正则引擎（全局 / 角色 / 预设 / 聊天，`regress` 兼容 JS 正则）
+  - `comrak` + `ammonia` 服务端 Markdown 渲染与 HTML 净化（保留状态栏 HTML 代码块标记）
+  - 完整宏求值器与聊天/全局变量存储
+  - 世界书关键词 / 递归 / 预算 / 定时激活
+  - 服务端 Prompt 组装、Token 预算裁剪与按连接自动校准（Claude 分词器近似 × 实际 usage 校准）
+  - 无竞态 SSE 流式重放生成状态机（`normal` / `swipe` / `regenerate` / `continue` / `impersonate` / `branch`）
+  - 首批 19 个 Slash 命令（含无 `eval` `/if`、消息落地白名单与 `dry_run`）
+  - `ts-rs` 12 自动导出全部 111 个 `/api/v1` TypeScript 类型至 `web/src/generated/`
+- **React 19 + TypeScript 新前端（`web/`）** —— 融合 **猫箱** 沉浸式全屏立绘聊天、**Tavo** 清晰移动/桌面结构，以及 **Cherry Studio / RikkaHub** 高效率对话体验（顶部模型/预设快捷胶囊、可折叠推理面板、Token 统计、代码块一键复制、按需 KaTeX 数学公式渲染、虚拟长列表）。严格 FSD 五层架构（`app → pages → features → entities → shared`），所有文件 ≤ 250 行。
+- **完整状态栏运行时（同源无沙箱 iframe）** —— 原生运行角色卡内的 HTML/JS 状态栏与互动小游戏，兼容酒馆助手脚本 API（`TavernHelper`、`triggerSlash`、`SillyTavern.getContext()`、`toastr`、`_`、`YAML`、`z`、`showdown`、`EjsTemplate`；按约定跳过 MVU），通过 `黑杰克.json` 21 点夹具 **15 / 15 宿主自检**实机验收；提供「预览 / 源码」切换与全局脚本开关。
+- **零 WebView 原生客户端起步工程（`clients/`）** —— 针对 Windows 与 Android / 鸿蒙 4.2（彻底绕开系统 WebView 卡顿与发热）提供独立客户端架构方案 [`docs/plan/native-clients.md`](docs/plan/native-clients.md)、纯 Rust `egui` 桌面客户端（[`clients/desktop/`](clients/desktop/)）与 Kotlin Jetpack Compose 安卓客户端骨架（[`clients/android/`](clients/android/)）。
+- **SillyTavern 数据格式兼容 & 默认安全** —— 保持 `default-user`、`characters`、`chats`、`worlds`、`presets` 等目录布局与 V2 角色卡 PNG/JSON 兼容；默认仅监听 `127.0.0.1`，绑定非回环地址时强制要求 `security.authMode: basic` 或 `security.whitelist`（fail-fast）。
 
 ## 快速开始
 
-从 [Releases](https://github.com/559889a/RustTavern/releases) 下载对应平台的包并解压，目录内会有
-`rusttavern` 二进制、`src/`（前端）、`default/`（默认内容）、`config.yaml` 与启动脚本。
-
-发布产物命名：
-
-| 平台 | 产物 |
-| --- | --- |
-| Windows x64 | `RustTavern-<版本>-windows-x64.zip` |
-| Linux x64 | `RustTavern-<版本>-linux-x64.zip` |
-| macOS arm64 | `RustTavern-<版本>-macos-arm64.zip` |
-| Android / Termux arm64 | `RustTavern-<版本>-android-arm64.tar.gz` |
-
-每个产物都附带同名 `.sha256` 校验文件。
-
-### Windows
-
-```powershell
-# 解压后进入目录
-.\start.ps1 start      # 启动并等待 /__tt/health 通过
-.\start.ps1 status     # 进程、内存、端口、访问控制、健康状态、URL
-.\start.ps1 url        # 打印本机与局域网 URL
-.\start.ps1 logs 80    # 查看最后 80 行 server.log
-.\start.ps1 stop       # 按 PID 停止并确认端口释放
-```
-
-也提供 `start.cmd`，命令与 `start.ps1` 完全一致，供不愿用 PowerShell 的场景使用。首次绑定非回环地址时
-Windows 会弹出防火墙提示，请勾选允许（专用/私有网络）。
-
-### Linux / macOS
+### 运行已编译服务
 
 ```bash
-unzip RustTavern-<版本>-linux-x64.zip
-cd RustTavern-<版本>-linux-x64
-./rusttavern                 # 前台运行，默认 http://127.0.0.1:8000
+# 构建新 React 前端 + 启动 Rust 服务端（默认 http://127.0.0.1:8000）
+cd web && pnpm install && pnpm run build && cd ..
+cargo run --bin rusttavern -- --web-root ./web/dist
 ```
 
-Linux 上也可以用仓库内的 `packaging/termux/start.sh` —— 它不依赖 Termux 专有命令，
-在普通 Linux 上同样可用：
+浏览器访问：
+- `http://127.0.0.1:8000/` —— 新版 React 19 WebUI
+- `http://127.0.0.1:8000/legacy` —— 过渡期旧版 SillyTavern WebUI
 
-```bash
-./start.sh start | stop | restart | status | health | url | logs [N]
-```
+从 [Releases](https://github.com/559889a/RustTavern/releases) 下载的预编译包同样提供服务管理脚本：
 
-### Termux (Android)
-
-Termux 版是原生 `aarch64-linux-android` 二进制（bionic libc，不是 glibc 构建）。
-
-```bash
-pkg install libc++
-tar -xzf RustTavern-<版本>-android-arm64.tar.gz
-cd rusttavern-termux-arm64
-./start.sh start
-
-# Android 会激进回收后台进程，脚本已在运行时自动持有 wake lock
-termux-wake-lock          # 需要额外保活时可手动再加一道
-```
-
-手机上不需要任何 VPN 应用：把手机和电脑放在同一局域网，用 `TT_HOST=0.0.0.0 ./start.sh start` 启动，
-然后在手机浏览器打开 `http://<电脑局域网IP>:8000`。
-
-## 服务管理脚本
-
-三份脚本功能完全一致，只是面向的平台不同：
-
-| 脚本 | 平台 | 说明 |
+| 脚本 | 平台 | 常用命令 |
 | --- | --- | --- |
-| `packaging/termux/start.sh` | Termux / Linux / macOS | POSIX shell；Termux 下自动加 wake lock |
-| `packaging/windows/start.ps1` | Windows | 原生 PowerShell，推荐 |
-| `packaging/windows/start.cmd` | Windows | cmd 版本，命令与 `start.ps1` 相同 |
+| `packaging/termux/start.sh` | Termux / Linux / macOS | `./start.sh start \| stop \| restart \| status \| health \| url \| logs [N]` |
+| `packaging/windows/start.ps1` | Windows (PowerShell) | `.\start.ps1 start \| stop \| restart \| status \| health \| url \| logs [N]` |
+| `packaging/windows/start.cmd` | Windows (cmd) | 与 `start.ps1` 一致 |
 
-命令：
-
-| 命令 | 作用 |
-| --- | --- |
-| `start` | 启动并等待 `/__tt/health` 通过；启动即崩溃会打印日志尾部而不是假装成功 |
-| `stop` | 按 PID 停止，轮询进程与端口直到真正释放 |
-| `restart` | stop + start |
-| `status` | 进程、内存、端口、访问控制、健康状态、数据根、日志路径、URL |
-| `health` | 只打印健康 HTTP 码；仅 200 时退出码为 0 |
-| `url` | 打印本机与局域网 URL |
-| `logs [N]` | 查看最后 N 行日志（默认 40） |
-
-环境变量覆盖（单次生效，不必改脚本）：
-
-```bash
-TT_HOST=0.0.0.0 ./start.sh start     # 监听所有网卡（需先配好访问控制）
-TT_PORT=9000 ./start.sh start        # 换端口
-TT_DATA_ROOT=/srv/tt ./start.sh start
-```
-
-```powershell
-$env:TT_HOST = '0.0.0.0'; .\start.ps1 start
-```
-
-脚本刻意处理的平台差异：**升级前必须先 stop**（运行中的可执行文件不能被覆盖）；**PID 文件要与进程映像名
-交叉校验**（陈旧 PID 在重启后可能指向无关进程）；**端口状态用连接探测而不是解析 netstat**
-（列名与措辞随系统版本和语言变化）；`/__tt/health` 返回 **403 也算启动成功** —— 那说明服务在正常应答，
-只是本机地址不在 `security.whitelist` 里。
+环境变量覆盖（单次生效）：`TT_HOST=0.0.0.0`、`TT_PORT=9000`、`TT_DATA_ROOT=/srv/tt`。
 
 ## 命令行参数
 
 ```bash
-rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>] [--resources <dir>] [--no-open-browser]
+rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>] [--resources <dir>] [--web-root <dir>] [--no-open-browser]
 ```
 
 | 参数 | 说明 |
@@ -153,163 +69,120 @@ rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>
 | `--port` | 监听端口，默认 `8000` |
 | `--data-root` | 数据目录，优先级高于 `config.yaml` 的 `dataRoot` |
 | `--config` | 配置文件路径，默认 `<可执行文件目录>/config.yaml` |
-| `--resources` | 资源根目录（包含 `default/` 与 `src/scripts/templates/`） |
-| `--no-open-browser` | 启动时不打开浏览器（服务化部署/移动端用） |
+| `--resources` | 资源根目录（包含 `default/` 与旧前端模板） |
+| `--web-root` | 新前端静态构建目录（默认自动探测 `web/dist`，缺失时回退旧前端 `src/`） |
+| `--no-open-browser` | 启动时不自动打开浏览器（服务化部署/移动端用） |
 
 ## 配置
 
-配置在可执行文件目录的 `config.yaml`，首次启动自动生成：
+首次启动自动生成 `config.yaml`：
 
 | 字段 | 含义 |
 | --- | --- |
 | `listen.host` / `listen.port` | 监听地址与端口（默认 `127.0.0.1:8000`） |
 | `dataRoot` | 数据目录（默认 `<可执行文件目录>/data`；被 `--data-root` 覆盖） |
 | `autoOpenBrowser` | 启动时是否自动打开浏览器 |
-| `security.authMode` | `basic` 启用用户名/密码认证（每个请求都认证），或 `none` |
+| `security.authMode` | `basic` 启用用户名/密码认证，或 `none` |
 | `security.username` / `security.password` | `authMode: basic` 的凭据 |
 | `security.whitelist` | 允许连接的地址列表，支持单 IP、CIDR 与 `192.168.1.*` 通配写法 |
 
 > [!IMPORTANT]
-> 绑定非回环地址时至少要配置一种访问控制（`authMode: basic` 或 `whitelist`），否则服务器**拒绝启动**。
-> 这是有意为之：一个监听局域网、无认证、能读写本机文件的服务器不是一个可以静默接受的默认值。
+> 绑定非回环地址时至少要配置 `authMode: basic` 或 `whitelist`，否则服务器拒绝启动（fail-fast）。公网部署请在前面加 HTTPS 反向代理。
 
-认证走 Basic / 会话 cookie，传输是明文 HTTP。要暴露到公网，请在前面加 HTTPS 反向代理。
+## 构建与验证
+
+**前置要求**：Rust stable（edition 2024，含 clippy）· Node.js 22+ · pnpm
+
+```bash
+# 安装根目录与新前端依赖
+pnpm install
+pnpm --dir web install
+
+# 后端编译、静态检查与全量测试
+cargo clippy --workspace --all-targets --keep-going -- -D warnings
+cargo test --workspace --no-fail-fast
+
+# 新 React 前端类型检查、单测与生产构建
+pnpm --dir web exec tsc --noEmit
+pnpm --dir web exec vitest run
+pnpm --dir web run build
+
+# 全量工程门禁（前端 FSD 护栏 + 类型 + 日志边界 + Rust crate 边界 + 契约测试 + clippy）
+pnpm run check
+pnpm run check:ts-bindings
+node --test tests/statusbar-blackjack-fixture.test.mjs
+
+# 对运行中的真实服务跑 /api/v1 端到端冒烟测试
+node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8000
+```
+
+桌面纯 Rust 原生客户端（独立 Cargo 工程，不进入根 workspace）：
+
+```bash
+cargo test --manifest-path clients/desktop/Cargo.toml
+cargo run --manifest-path clients/desktop/Cargo.toml
+```
 
 ## 数据与兼容性
 
-数据兼容的目标是**浏览器、扩展和用户数据可观察的 SillyTavern 语义**，而不是 Node/Express 的内部实现。
-
-RustTavern 的私有状态（agent workspace、agent profiles、Skills、prompt cache、LLM connections）
-放在数据根目录下的 `_tauritavern/`。
+数据兼容的目标是**用户数据与外部接口可观察的 SillyTavern 语义**。RustTavern 私有状态存放在数据根目录下的 `_tauritavern/`。
 
 > [!NOTE]
-> **关于仓库里残留的 `tauritavern` 字样**：RustTavern 是二开项目的二开 —— 上游是 SillyTavern，
-> 中间是 TauriTavern（最初的 Tauri 桌面壳版本）。因为磁盘格式必须向后兼容，以下名字**刻意保留**，
-> 它们是兼容契约而不是遗留命名，改掉会让既有用户的数据与配对链接失联：
->
-> | 保留的名字 | 位置 |
-> | --- | --- |
-> | `_tauritavern/` | 数据根下的私有状态目录 |
-> | `tauritavern-settings.json` | `default-user/` 下的设置文件 |
-> | `data.extensions.tauritavern` | 角色卡 / 预设的扩展键 |
-> | `extra.tauritavern` | 聊天消息 metadata |
-> | `tauritavern://` | 局域网同步配对链接 scheme |
-> | `SILLYTAVERN_*` | 上游约定的环境变量 |
-
-## 构建与开发
-
-**前置要求**：Rust stable（支持 edition 2024）· Node.js 20.19.x 或 22.12+ · pnpm
-
-```bash
-git clone https://github.com/559889a/RustTavern.git
-cd RustTavern
-pnpm install
-pnpm run dev            # Rspack watch + cargo run 并行，自动打开浏览器
-```
-
-常用命令：
-
-```bash
-pnpm run build          # 构建发布版：前端 bundle → release 二进制 → release/*.zip
-pnpm run check          # 前端 guardrails + 类型 + 日志边界 + Rust crate 边界 + 契约测试 + clippy
-pnpm run web:build      # 只构建前端资源包（rspack）
-pnpm run server:build   # 只构建 Rust 服务端（debug）
-pnpm run test:contracts # 前端契约测试
-```
-
-> [!TIP]
-> 本机是精简 Windows 镜像时，kernel32 可能缺少 `WaitOnAddress` 系列 API，导致 Rust 二进制启动即
-> `0xc0000139`。仓库根目录的 `stub-synch.c` 等桩文件与 `scripts/patch-imports.mjs` 就是为这种环境准备的，
-> 已被 gitignore，不属于产品。
-
-## CI/CD
-
-| 工作流 | 触发 | 作用 |
-| --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | push 到 `main`、PR | 前端 guardrails / 类型检查 / 日志与 crate 边界 / 契约测试；Rust clippy + `cargo test`；三平台 debug 产物 |
-| [`debug-build.yml`](.github/workflows/debug-build.yml) | 手动 `workflow_dispatch` | 三平台 debug 产物，用于发版前的真机冒烟 |
-| [`release.yml`](.github/workflows/release.yml) | 推送 `v*` tag | 校验 tag 与 `Cargo.toml`/`package.json` 版本一致 → 四平台打包 → 附 sha256 → 自动创建 GitHub Release |
-
-发版流程：把 `Cargo.toml` 与 `package.json` 的版本改成同一个值，提交，然后打 tag：
-
-```bash
-git tag v2.3.0 && git push origin v2.3.0
-```
-
-tag 与两个清单文件的版本不一致时，`release.yml` 会在打包前直接失败 —— 不会出现二进制自报的版本与仓库声明不符。
+> **关于仓库里刻意保留的 `tauritavern` 命名**：RustTavern 继承自上游 SillyTavern 与早期 TauriTavern。为保证既有用户的磁盘格式向后兼容，以下契约名称刻意保留：
+> `_tauritavern/`、`tauritavern-settings.json`、`data.extensions.tauritavern`、`extra.tauritavern`、`SILLYTAVERN_*`。
 
 ## 项目结构
 
-```
+```text
 RustTavern/
-├── Cargo.toml                    # Rust workspace 根（成员、依赖、dev/release profile）
-├── package.json                  # 前端工具链与 pnpm script
-├── rspack.config.js              # 前端 bundle 构建（vendor / agent-system / 设置面板）
-├── default/                      # 首次运行的内容脚手架（config.yaml 模板、预设、主题）
-├── resources/                    # 随二进制分发的资源（Claude tokenizer）
-├── .github/workflows/            # ci.yml / release.yml / debug-build.yml
-├── crates/                       # Rust workspace 成员（见下表）
-├── docs/                         # 架构、前端、API 与实现状态文档
-├── packaging/
-│   ├── termux/start.sh           # 服务管理脚本（Termux / Linux / macOS）
-│   ├── windows/start.ps1         # 服务管理脚本（Windows PowerShell）
-│   └── windows/start.cmd         # 服务管理脚本（Windows cmd）
-├── scripts/
-│   ├── build-server.mjs          # 前端 bundle → cargo release → 打包 zip
-│   ├── pack-termux.mjs           # 组装 Termux 运行时包（tar.gz）
-│   ├── dev-server.mjs            # 开发模式（rspack watch + cargo run）
-│   ├── check-*.mjs               # 四道工程守护（前端/frontend、preload、日志、crate 边界）
-│   └── pack-dist.mjs             # 分发前的隐私/路径泄漏扫描
-├── tests/                        # 前端契约测试（node --test）
-└── src/                          # 前端
-    ├── index.html                # WebUI 入口
-    ├── script.js                 # 上游 SillyTavern 主脚本 + RustTavern 注入
-    ├── host-bridge.js            # HTTP invoke 桥（POST /__tt/invoke/{command}）
-    ├── host/main/                # Host Kernel：拦截 fetch/jQuery.ajax 并转到本地 Rust 服务
-    ├── scripts/app/              # 前端功能模块（chat、regex、设置面板、启动、性能）
-    ├── scripts/rusttavern/       # RustTavern 专属模块（agent、layout-kit、ios-policy）
-    ├── scripts/extensions/       # 随包扩展（agent-system、data-migration、code-render…）
-    └── locales/ css/ img/ sounds/ webfonts/
+├── Cargo.toml                    # Rust workspace 根（12 个成员 crate）
+├── package.json                  # 根工具链、ts-rs 绑定导出/校验与工程门禁脚本
+├── crates/                       # Clean Architecture Rust 后端
+├── web/                          # React 19 + TypeScript + Vite + Tailwind v4 新前端（FSD 五层）
+│   └── src/
+│       ├── app/                  # 入口、路由、QueryClient、主题与错误边界
+│       ├── pages/                # 路由级页面（Chat / Characters / Studio / Connections / Settings）
+│       ├── features/             # 互斥业务切片（含 statusbar 状态栏运行时）
+│       ├── entities/             # 跨特性领域视图与查询键
+│       ├── shared/               # API/SSE 客户端、设计系统、Zustand 细粒度 store
+│       └── generated/            # ts-rs 从 Rust 自动导出的 111 个 /api/v1 类型
+├── clients/
+│   ├── desktop/                  # Windows/Linux 零 WebView 纯 Rust (egui) 客户端
+│   └── android/                  # Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端骨架
+├── src/                          # 过渡期旧版 SillyTavern 前端（挂载于 /legacy）
+├── default/                      # 首次运行脚手架（默认角色、预设、主题、配置模板）
+├── resources/                    # 随二进制分发资源（Claude tokenizer）
+├── scripts/                      # 工程守护、ts-rs 导出/漂移校验、/api/v1 冒烟与打包脚本
+├── tests/                        # 契约测试与黑杰克状态栏夹具测试
+└── docs/                         # 架构、API v1 规范、React 手册、状态栏运行时与重构计划
 ```
 
-后端是遵循 Clean Architecture 的 Cargo workspace，源码依赖只能从外层指向内层
-（`scripts/check-rust-crate-boundaries.mjs` 强制检查）：
+后端 12 个 crate 依赖严格由外向内（`scripts/check-rust-crate-boundaries.mjs` 强制校验）：
 
 | crate | 职责 |
 | --- | --- |
-| `rusttavern` | axum HTTP server host、命令分发层与组合根 |
-| `tt-application` | use case、service、policy 编排 |
-| `tt-domain` | 领域模型、值对象、领域错误、纯规则 |
-| `tt-contracts` | 跨 crate DTO、事件、payload、host resource 契约 |
-| `tt-ports` | repository / gateway / runtime trait |
-| `tt-adapter-http` | 共享 HTTP client pool / profile |
-| `tt-adapter-provider-http` | LLM、SD、Translate、TTS、provider metadata |
-| `tt-adapter-tokenization` | tokenizer |
-| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统与基础存储 |
-| `tt-adapter-storage-userdata` | 角色卡、世界书、agent workspace/profile、Skill |
-| `tt-adapter-media` | 头像、背景、用户媒体、host resource |
-| `tt-adapter-extension` | 第三方扩展的发现、安装、更新、分支切换 |
-| `tt-adapter-sync` | LAN Sync、TT-Sync v2 runtime 与 sync jobs |
-| `tt-adapter-archive` | 数据归档导入导出 |
-
-请求链路：`前端/扩展 → 同源 fetch → src/host/main/interceptors.js → routes → host-bridge.js →
-POST /__tt/invoke/{command} → presentation command → tt-application service → tt-ports trait → tt-adapter-*`。
+| `rusttavern` | axum HTTP server host、`/api/v1` REST/SSE 门面、`ts-rs` 绑定导出、静态前端托管与组合根 |
+| `tt-application` | 用例服务编排（正则、渲染、宏、世界书、Prompt 组装、生成状态机、Slash 命令、聊天/角色/设置） |
+| `tt-domain` | 领域模型、纯宏引擎、正则/世界书规则、值对象与领域错误 |
+| `tt-contracts` | 跨 crate DTO、事件与 host resource 契约 |
+| `tt-ports` | repository / provider / rendering / generation_control 等抽象端口 |
+| `tt-adapter-http` | 共享 HTTP client pool 与超时策略 |
+| `tt-adapter-provider-http` | Custom 四格式（OpenAI / Claude / Google / Custom）LLM 流式与模型列表适配器 |
+| `tt-adapter-render` | `comrak` + `ammonia` Markdown 渲染与 HTML 净化适配器 |
+| `tt-adapter-tokenization` | Claude tokenizer 近似计数适配器 |
+| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统与原子聊天头部存储 |
+| `tt-adapter-storage-userdata` | 角色卡、世界书、预设、人设与设置存储 |
+| `tt-adapter-media` | 头像、背景、用户媒体与 host resource |
 
 ## 文档
 
-文档目录按**用途**分层（架构 / 扩展 API / 契约 / 现状 / 历史），完整索引见 **[docs/README.md](docs/README.md)**。常用入口：
-
-- [docs/architecture/ProjectStructure.md](docs/architecture/ProjectStructure.md) —— 逐目录结构与职责导航（crate、请求链路、数据根、测试）
-- [docs/architecture/TechStack.md](docs/architecture/TechStack.md) —— 技术栈与工程守护入口
-- [docs/architecture/BackendStructure.md](docs/architecture/BackendStructure.md) —— 后端 Clean Architecture 与 crate 边界
-- [docs/architecture/FrontendGuide.md](docs/architecture/FrontendGuide.md) —— 前端架构与扩展指南
-- [docs/architecture/FrontendHostContract.md](docs/architecture/FrontendHostContract.md) —— 宿主层对外契约
-- [docs/api/README.md](docs/api/README.md) —— `window.__RUSTTAVERN__.api.*` 扩展 API 参考
-- [docs/contracts/](docs/contracts/) —— 跨模块长期契约（provider state、角色身份、host resource 缓存…）
-- [docs/state/](docs/state/) —— 各模块「现状」快照
-- [docs/history/](docs/history/) —— 已完成的迁移与实施记录（历史归档）
+- [`docs/api/v1.md`](docs/api/v1.md) —— `/api/v1` REST & SSE 完整接口契约
+- [`docs/frontend/handbook/REACT.md`](docs/frontend/handbook/REACT.md) —— React 19 新前端技术栈与 FSD 硬边界手册
+- [`docs/frontend/statusbar-runtime/README.md`](docs/frontend/statusbar-runtime/README.md) —— 状态栏同源无沙箱 iframe 运行时规范
+- [`docs/plan/native-clients.md`](docs/plan/native-clients.md) —— Windows 纯 Rust + Android / 鸿蒙 4.2 零 WebView 客户端架构方案
+- [`docs/plan/rewrite.md`](docs/plan/rewrite.md) —— 架构重构总计划与各阶段决策记录
+- [`docs/README.md`](docs/README.md) —— 完整文档目录索引
 
 ## 许可与致谢
 
-基于 [SillyTavern](https://github.com/SillyTavern/SillyTavern) 构建。以 [AGPL-3.0](LICENSE) 许可发布
-（与 SillyTavern 同系列许可协议）。
+基于 [SillyTavern](https://github.com/SillyTavern/SillyTavern) 构建。以 [AGPL-3.0](LICENSE) 许可发布（与 SillyTavern 同系列许可协议）。
