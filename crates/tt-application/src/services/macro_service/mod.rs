@@ -161,6 +161,14 @@ impl SharedMacros {
     pub fn environment(&self) -> MacroEnv {
         self.env.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
+
+    /// Reaches into the variable store the macros read and write — for the
+    /// slash commands that set or get a variable, so they share it with
+    /// `{{setvar}}` and `{{getvar}}` of the same request.
+    pub fn with_variables<R>(&self, action: impl FnOnce(&mut Variables) -> R) -> R {
+        let mut env = self.env.lock().unwrap_or_else(PoisonError::into_inner);
+        action(&mut env.variables)
+    }
 }
 
 // The regex engine passes the names it knows; the environment already has

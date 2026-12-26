@@ -24,6 +24,7 @@ pub mod runtime_paths_service;
 pub mod secret_service;
 mod settings_repair;
 pub mod settings_service;
+pub mod slash_command;
 pub mod theme_service;
 pub mod tokenization_service;
 pub mod user_directory_service;
