@@ -17,7 +17,7 @@ Browser-side runtime and manager for single-file Pi JavaScript extensions.
 | GET | `/api/v1/extensions/{id}` | 扩展详情（含 `source`） |
 | POST | `/api/v1/extensions` | 新建单文件扩展 |
 | PUT | `/api/v1/extensions/{id}` | 保存源码并触发热重载 |
-| PATCH | `/api/v1/extensions/{id}` | 启停（`{ enabled }`） |
+| PATCH | `/api/v1/extensions/{id}/toggle` | 启停（`{ enabled }`） |
 | DELETE | `/api/v1/extensions/{id}` | 删除自定义扩展 |
 
 ## 暴露的 store / 单例

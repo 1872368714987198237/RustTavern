@@ -23,7 +23,7 @@ export {
   type PiExtensionUpdateInput,
 } from './model/types';
 
-export { PiRuntime, piRuntime, PI_WIDGET_EVENT } from './lib/piRuntime';
+export { PiRuntime, piRuntime, PI_WIDGET_EVENT, isInternalWidgetEvent } from './lib/piRuntime';
 export { rollDiceFormula } from './lib/piDice';
 export { PiExtensionSourceError, PiRuntimeError, piErrorMessage } from './lib/piErrors';
 export {

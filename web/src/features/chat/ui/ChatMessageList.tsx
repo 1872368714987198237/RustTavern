@@ -12,6 +12,7 @@ import {
 } from './ChatMessageItem';
 import { ReasoningPanel } from './ReasoningPanel';
 import { RenderedHtml } from './RenderedHtml';
+import { ToolRunList } from './ToolRunList';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
 export type { MessageActionHandlers } from './ChatMessageItem';
@@ -46,6 +47,7 @@ function StreamingMessageRow({
   const text = useChatStore((state) => state.streaming?.text ?? '');
   const reasoning = useChatStore((state) => state.streaming?.reasoning ?? '');
   const error = useChatStore((state) => state.streaming?.error ?? null);
+  const toolRuns = useChatStore((state) => state.streamingToolRuns);
   const side = operation === 'impersonate' ? 'right' : 'left';
   const name = side === 'right' ? (userName ?? '你') : character;
   const segments = html ? splitRenderedHtml(html) : null;
@@ -53,6 +55,7 @@ function StreamingMessageRow({
   return (
     <div aria-live="polite" aria-busy={error ? undefined : true}>
       <MessageBubble side={side} name={name} tag={error ? '失败' : '生成中'}>
+        {!error && toolRuns.length > 0 ? <ToolRunList runs={toolRuns} className="mb-2" /> : null}
         {error ? (
           <p role="alert" className="text-sm text-danger">
             {error.message}
@@ -80,9 +83,9 @@ function StreamingMessageRow({
               <RenderedHtml key={`html-${index}`} className="contents" html={segment.content} />
             ),
           )
-        ) : (
+        ) : text || toolRuns.length === 0 ? (
           <p className="whitespace-pre-wrap">{text || (reasoning ? '思考中…' : '…')}</p>
-        )}
+        ) : null}
         {reasoning && !error ? (
           <ReasoningPanel reasoning={reasoning} open className="mt-2" />
         ) : null}

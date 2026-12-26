@@ -3,12 +3,15 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { messageSwipeId, messageSwipes, type ChatMessage } from '@/entities/chat';
 import { cn } from '@/shared/lib/cn';
 import { Button, IconButton, MessageBubble, Pill } from '@/shared/ui';
-import { splitRenderedHtml, type HtmlSegment } from '../lib/htmlBlocks';
+import { splitRenderedHtml } from '../lib/htmlBlocks';
+import { parsePersistedToolRuns } from '../lib/toolRunFrames';
 import { useRenderedMessage } from '../model/useChatQueries';
 import { MessageActionsMenu } from './MessageActionsMenu';
 import { MessageAttachments } from './MessageAttachments';
 import { ReasoningPanel } from './ReasoningPanel';
 import { RenderedHtml } from './RenderedHtml';
+import { StatusbarBlock } from './StatusbarBlock';
+import { ToolRunList } from './ToolRunList';
 
 export interface HtmlBlockRenderProps {
   html: string;
@@ -42,35 +45,6 @@ export interface ChatMessageItemProps {
   actionsDisabled?: boolean;
 }
 
-type StatusbarSegment = Extract<HtmlSegment, { kind: 'statusbar' }>;
-
-function StatusbarBlock({
-  segment,
-  messageId,
-  renderHtmlBlock,
-}: {
-  segment: StatusbarSegment;
-  messageId: number;
-  renderHtmlBlock?: RenderHtmlBlock;
-}) {
-  if (renderHtmlBlock) {
-    return <>{renderHtmlBlock({ html: segment.html, messageId, blockIndex: segment.blockIndex })}</>;
-  }
-  return (
-    <div className="my-2 overflow-hidden rounded-xl border border-line bg-black/30">
-      <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5">
-        <Pill size="xs" tone="accent">
-          HTML 代码块
-        </Pill>
-        <span className="text-[0.6875rem] text-fg-faint">状态栏未接管</span>
-      </div>
-      <pre className="overflow-x-auto p-3 text-xs">
-        <code>{segment.html}</code>
-      </pre>
-    </div>
-  );
-}
-
 /** One rendered message: backend HTML (with statusbar blocks), swipes and actions. */
 export const ChatMessageItem = memo(function ChatMessageItem({
   character,
@@ -98,6 +72,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const segments = rendered.data?.html ? splitRenderedHtml(rendered.data.html) : null;
   const reasoning = !message.is_user ? message.extra?.reasoning?.trim() : '';
   const tokenCount = message.extra?.token_count;
+  const toolRuns = !message.is_user ? parsePersistedToolRuns(message.extra?.tool_runs) : [];
 
   async function saveEdit() {
     if (!actions?.onSaveMessage) {
@@ -146,6 +121,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           tag={message.is_system ? '已隐藏' : undefined}
         >
           {reasoning ? <ReasoningPanel reasoning={reasoning} className="mb-2" /> : null}
+          <ToolRunList runs={toolRuns} className="mb-2" />
           <MessageAttachments extra={message.extra} />
           {segments ? (
             segments.map((segment, segmentIndex) =>

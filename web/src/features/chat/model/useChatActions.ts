@@ -10,11 +10,11 @@ import {
   withMessageText,
   type Chat,
   type ChatMessage,
-  type SlashEffect,
 } from '@/entities/chat';
 import type { ChatAttachment } from '@/generated';
-import { toast, type ToastKind } from '@/shared/model/uiStore';
+import { toast } from '@/shared/model/uiStore';
 import { branchChat, errorMessage, executeSlash } from '../api';
+import { applySlashEffects } from '../lib/slashEffects';
 import { useChatStore } from './chatStore';
 import { useCreateChat, useSaveChat, chatKeys } from './useChatQueries';
 import type { StartGenerationInput } from './useGenerationStream';
@@ -26,6 +26,7 @@ export interface UseChatActionsOptions {
   userName?: string | null;
   preset?: string | null;
   onChatSelected?: (fileName: string) => void;
+  onCustomSlashCommand?: (raw: string) => Promise<boolean>;
   startGeneration: (input: StartGenerationInput) => Promise<unknown>;
 }
 
@@ -41,23 +42,17 @@ export interface ChatActions {
   newChat: () => Promise<void>;
 }
 
-function severityKind(severity: string | undefined): ToastKind {
-  return severity === 'success' || severity === 'warning' || severity === 'error'
-    ? severity
-    : 'info';
-}
-
-function applySlashEffects(effects: readonly SlashEffect[]): void {
-  for (const effect of effects) {
-    if (effect.kind !== 'toast') continue;
-    const title = effect.title?.trim() || effect.text?.trim() || '命令';
-    const description = effect.title && effect.text ? effect.text : undefined;
-    toast[severityKind(effect.severity)](title, description ? { description } : undefined);
-  }
-}
-
 export function useChatActions(options: UseChatActionsOptions): ChatActions {
-  const { character, fileName, chat, userName, preset, onChatSelected, startGeneration } = options;
+  const {
+    character,
+    fileName,
+    chat,
+    userName,
+    preset,
+    onChatSelected,
+    onCustomSlashCommand,
+    startGeneration,
+  } = options;
   const queryClient = useQueryClient();
   const saveMutation = useSaveChat();
   const createMutation = useCreateChat();
@@ -160,6 +155,14 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
           toast.warning('斜杠命令不支持附件', { description: '请先移除附件再执行命令。' });
           return;
         }
+        if (onCustomSlashCommand) {
+          try {
+            if (await onCustomSlashCommand(trimmed)) return;
+          } catch (error) {
+            toast.error('命令执行失败', { description: errorMessage(error) });
+            return;
+          }
+        }
         try {
           const response = await executeSlash({
             character,
@@ -204,7 +207,7 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
         ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
       });
     },
-    [character, fileName, userName, preset, queryClient, startGeneration],
+    [character, fileName, userName, preset, onCustomSlashCommand, queryClient, startGeneration],
   );
 
   const newChat = useCallback(async () => {
