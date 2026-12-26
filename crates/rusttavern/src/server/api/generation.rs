@@ -15,6 +15,7 @@ use axum::extract::{Path, State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tt_application::dto::chat_dto::AddMessageDto;
+use tt_application::errors::ApplicationError;
 use tt_application::services::generation::calibration::Calibration;
 use tt_application::services::generation::request;
 use tt_application::services::generation::{
@@ -190,6 +191,24 @@ pub(crate) async fn start_for(
         generation_id,
     } = validate_request(&body)?;
 
+    // Refuse before appending the user message: a double submit must not
+    // leave a duplicate message in the chat.
+    let generation_service = &state.services.generation_service;
+    if generation_service.has_active_for_chat(&character, chat.as_deref()) {
+        return Err(ApiError::from(ApplicationError::Conflict(format!(
+            "A generation is already running on {}/{}",
+            character,
+            chat.as_deref().unwrap_or_default()
+        ))));
+    }
+    if body.stream_id.as_deref().map(str::trim).is_some_and(|id| !id.is_empty())
+        && generation_service.has_generation(&generation_id)
+    {
+        return Err(ApiError::from(ApplicationError::Conflict(format!(
+            "Generation id already in use: {generation_id}"
+        ))));
+    }
+
     let mut scope = body.scope.clone();
     scope.character = Some(character.clone());
     scope.chat = chat.clone();
@@ -267,6 +286,7 @@ pub(crate) async fn start_for(
         macros: Some(Arc::clone(&macros)),
     };
     let estimated_prompt_tokens = prepared.response.prompt.total_tokens;
+    let raw_prompt_tokens = prepared.raw_prompt_tokens;
     let calibration = prepared.calibration;
 
     let generation_request = GenerationRequest {
@@ -275,7 +295,7 @@ pub(crate) async fn start_for(
         character,
         chat,
         prepared: prepared_request,
-        estimated_prompt_tokens,
+        estimated_prompt_tokens: raw_prompt_tokens,
         calibration,
         collect_reasoning,
         cleanup,

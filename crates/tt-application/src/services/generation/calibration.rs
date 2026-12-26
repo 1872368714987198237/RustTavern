@@ -191,6 +191,14 @@ mod tests {
     }
 
     #[test]
+    fn observing_usage_against_the_raw_estimate_keeps_a_matching_ratio() {
+        let calibration = Calibration { ratio: 1.5, samples: 3 };
+        let updated = calibration.observe(150, 100);
+        assert_eq!(updated.samples, 4);
+        assert!((updated.ratio - 1.5).abs() < 1e-9, "scaled-to-raw input keeps the ratio: {}", updated.ratio);
+    }
+
+    #[test]
     fn the_round_trip_through_the_settings_document() {
         let key = "custom|gpt|http://x";
         assert_eq!(from_document(&json!({}), key), Calibration::NEUTRAL);

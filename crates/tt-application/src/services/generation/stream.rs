@@ -126,6 +126,29 @@ fn parse_openai(value: &Value) -> Result<Vec<StreamItem>, StreamError> {
     Ok(items)
 }
 
+/// Claude reports `input_tokens` without the cache tokens; the prompt the
+/// model saw is all three added up, and the cached part is the two cache
+/// counters together.
+fn claude_usage(usage: &Value) -> TokenUsage {
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let cache_creation = count("cache_creation_input_tokens");
+    let cache_read = count("cache_read_input_tokens");
+    let prompt_tokens = count("input_tokens")
+        .unwrap_or(0)
+        .saturating_add(cache_creation.unwrap_or(0))
+        .saturating_add(cache_read.unwrap_or(0));
+    let cached_tokens = match (cache_creation, cache_read) {
+        (None, None) => None,
+        (creation, read) => Some(creation.unwrap_or(0).saturating_add(read.unwrap_or(0))),
+    };
+    let clamp = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    TokenUsage {
+        prompt_tokens: clamp(prompt_tokens),
+        completion_tokens: clamp(count("output_tokens").unwrap_or(0)),
+        cached_tokens: cached_tokens.map(clamp),
+    }
+}
+
 fn parse_claude(value: &Value) -> Result<Vec<StreamItem>, StreamError> {
     if let Some(error) = upstream_error(value) {
         return Err(error);
@@ -133,12 +156,8 @@ fn parse_claude(value: &Value) -> Result<Vec<StreamItem>, StreamError> {
     let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
     let items = match kind {
         "message_start" => {
-            let usage = value.pointer("/message/usage");
-            vec![StreamItem::Usage(TokenUsage {
-                prompt_tokens: usage.and_then(|u| u.get("input_tokens")).and_then(Value::as_u64).unwrap_or(0) as u32,
-                completion_tokens: usage.and_then(|u| u.get("output_tokens")).and_then(Value::as_u64).unwrap_or(0) as u32,
-                cached_tokens: usage.and_then(|u| u.get("cache_read_input_tokens")).and_then(Value::as_u64).map(|n| n as u32),
-            })]
+            let usage = value.pointer("/message/usage").map(claude_usage).unwrap_or_default();
+            vec![StreamItem::Usage(usage)]
         }
         "content_block_start" => {
             let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -168,8 +187,8 @@ fn parse_claude(value: &Value) -> Result<Vec<StreamItem>, StreamError> {
             if let Some(reason) = value.pointer("/delta/stop_reason").and_then(Value::as_str) {
                 items.push(StreamItem::Finish(reason.to_string()));
             }
-            let output = value.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-            items.push(StreamItem::Usage(TokenUsage { prompt_tokens: 0, completion_tokens: output, cached_tokens: None }));
+            let usage = value.get("usage").map(claude_usage).unwrap_or_default();
+            items.push(StreamItem::Usage(usage));
             items
         }
         "message_stop" => vec![StreamItem::End],
@@ -242,7 +261,14 @@ mod tests {
     fn claude_events_read_like_the_legacy_accumulator() {
         let wire = WireFormat::Claude;
         let items = parse(json!({"type": "message_start", "message": {"id": "m", "usage": {"input_tokens": 25, "output_tokens": 1, "cache_read_input_tokens": 10}}}), wire);
-        assert_eq!(items, vec![StreamItem::Usage(TokenUsage { prompt_tokens: 25, completion_tokens: 1, cached_tokens: Some(10) })]);
+        assert_eq!(items, vec![StreamItem::Usage(TokenUsage { prompt_tokens: 35, completion_tokens: 1, cached_tokens: Some(10) })]);
+        let items = parse(
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 20, "output_tokens": 2, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 10}}}),
+            wire,
+        );
+        assert_eq!(items, vec![StreamItem::Usage(TokenUsage { prompt_tokens: 35, completion_tokens: 2, cached_tokens: Some(15) })]);
+        let items = parse(json!({"type": "message_start", "message": {"usage": {"input_tokens": 12, "output_tokens": 0}}}), wire);
+        assert_eq!(items, vec![StreamItem::Usage(TokenUsage { prompt_tokens: 12, completion_tokens: 0, cached_tokens: None })]);
         assert!(parse(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}), wire).is_empty());
         assert_eq!(parse(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}), wire), vec![StreamItem::Text("Hel".into())]);
         assert_eq!(parse(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}}), wire), vec![StreamItem::Reasoning("hmm".into())]);
@@ -251,6 +277,13 @@ mod tests {
         assert_eq!(
             parse(json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 15}}), wire),
             vec![StreamItem::Finish("end_turn".into()), StreamItem::Usage(TokenUsage { prompt_tokens: 0, completion_tokens: 15, cached_tokens: None })]
+        );
+        assert_eq!(
+            parse(
+                json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 4, "cache_creation_input_tokens": 1, "cache_read_input_tokens": 2, "output_tokens": 15}}),
+                wire,
+            ),
+            vec![StreamItem::Finish("end_turn".into()), StreamItem::Usage(TokenUsage { prompt_tokens: 7, completion_tokens: 15, cached_tokens: Some(3) })]
         );
         assert_eq!(parse(json!({"type": "message_stop"}), wire), vec![StreamItem::End]);
     }

@@ -74,12 +74,24 @@ pub async fn list(
         .map_err(|error| ApiError::from(error).with_context("Failed to list characters"))
 }
 
+/// A character name must be a single path component under the character
+/// directory: reject empty names, path separators and traversal.
+fn validate_character_name(name: &str) -> Result<(), ApiError> {
+    if name.trim().is_empty() || name.contains('/') || name.contains('\\') || name.contains('\0') || name.contains("..") {
+        return Err(ApiError::bad_request(format!(
+            "Invalid character name: {name:?}"
+        )));
+    }
+    Ok(())
+}
+
 /// `GET /api/v1/characters/{name}`
 pub async fn get(
     State(server): State<Arc<ServerState>>,
     Path(name): Path<String>,
 ) -> Result<Json<CharacterDto>, ApiError> {
     log_api("get_character");
+    validate_character_name(&name)?;
     let state = app_state(&server).await?;
     state
         .services
@@ -98,6 +110,7 @@ pub async fn chats(
     Path(name): Path<String>,
 ) -> Result<Json<Vec<ChatSearchResultDto>>, ApiError> {
     log_api("list_character_chats");
+    validate_character_name(&name)?;
     let state = app_state(&server).await?;
     state
         .services
@@ -163,6 +176,7 @@ pub async fn update(
     payload: Result<Json<UpdateCharacterDto>, JsonRejection>,
 ) -> Result<Json<CharacterDto>, ApiError> {
     log_api("update_character");
+    validate_character_name(&name)?;
     let Json(dto) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     state
@@ -183,6 +197,7 @@ pub async fn delete(
     Query(query): Query<DeleteCharacterQuery>,
 ) -> Result<Json<DeletedCharacterResponse>, ApiError> {
     log_api("delete_character");
+    validate_character_name(&name)?;
     let state = app_state(&server).await?;
     state
         .services
@@ -339,5 +354,17 @@ mod tests {
         assert_eq!(import_file_stem(Some("黑杰克.json")), "黑杰克");
         assert_eq!(import_file_stem(Some("a/b?.png")), "ab");
         assert_eq!(import_file_stem(None), "character");
+    }
+
+    #[test]
+    fn character_names_with_path_separators_or_traversal_are_rejected() {
+        for bad in ["", "   ", "alice/bob", "alice\\bob", "alice\0bob", "..", "a..b"] {
+            let error = validate_character_name(bad).expect_err(bad);
+            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST, "{bad:?}");
+            assert_eq!(error.code, "bad_request", "{bad:?}");
+        }
+        for good in ["Alice", "黑杰克", "A B", "a.b"] {
+            assert!(validate_character_name(good).is_ok(), "{good}");
+        }
     }
 }
