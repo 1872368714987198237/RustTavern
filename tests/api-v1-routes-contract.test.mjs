@@ -55,7 +55,8 @@ test('the reference lists exactly the routes the router registers', () => {
 
 test('the facade is merged before the /api catch-all and covered by the CSRF rule', () => {
     const router = read('crates/rusttavern/src/server/router.rs');
-    const merge = router.indexOf('.merge(crate::server::api::routes())');
+    const mergeMatch = router.match(/\.merge\(\s*crate::server::api::routes\(\)/);
+    const merge = mergeMatch ? mergeMatch.index : -1;
     const catchAll = router.indexOf('.route("/api/{*path}", axum::routing::any(api_route_not_found))');
     assert.ok(merge > 0, 'the facade is merged into the main router');
     assert.ok(catchAll > merge, 'literal /api/v1 routes win over the /api/{*path} catch-all');
