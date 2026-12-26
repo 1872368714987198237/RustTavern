@@ -407,7 +407,7 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 | E | 世界书激活：关键词、次关键词、常量、选择性、概率、扫描深度、递归、预算、分组、顺序 | `tt-application`，规范 = `src/scripts/world-info.js` |
 | F | Prompt 组装：Prompt Manager 顺序与注入深度、instruct / context 模板、token 预算、缓存友好的稳定前缀 | `tt-application`，规范 = `src/scripts/PromptManager.js`、`openai.js`、`instruct-mode.js`、`templates.js` |
 | G | **✅ 已完成**：生成状态机与 SSE 协议（`normal`/`swipe`/`regenerate`/`continue`/`impersonate`/`branch`、`GET /api/v1/stream/{id}` 无竞态重放、`POST /api/v1/generation/{start,abort,branch}`、`GET /api/v1/generation/{id}`、变量持久化、§11.7 按连接原始估算校准与 Claude 缓存 token 统计）及 `/api/v1` 写接口补齐 | `tt-application` + `tt-ports` + `tt-adapter-storage-core` + host |
-| H | Slash 首批 17 个（§4） | `tt-application` |
+| H | **✅ 已完成**：Slash 首批 19 命令（`/hide` `/unhide` `/pin` `/unpin` `/del` `/add` `/inject` `/send` `/sendas` `/sys` `/impersonate` `/trigger` `/stop` `/abort` `/if` `/echo` `/setvar` `/getvar` `/setglobalvar` `/getglobalvar`）、`GenerationControl` 端口桥接 G、消息落地白名单、`POST /api/v1/slash/execute`（含 `dry_run`）与 `GET /api/v1/slash/commands` | `tt-ports` + `tt-application` + host |
 | I | 排查 6 个忽略测试（已完成并合入 `dev`）；`ts-rs` 导出与依赖精简（待 G/H 定型后执行） | 各 crate |
 
 **B 步已在本地写完（12-18）**：`tt-domain/src/models/regex_script.rs`（ST 脚本模型 + 何时生效的规则）、`tt-application/src/services/regex_service/`（`js_regex.rs` 解析 JS 正则字面量、`engine.rs` 引擎、`sources.rs` 三个来源与允许名单、`mod.rs` 带时间预算的服务）、`POST /api/v1/regex/apply`、`SettingsService::sillytavern_document()`（设置文档按文件修订缓存，热路径用）。宏目前只有 `{{user}}` / `{{char}}`（`BasicMacroExpander`），D 步做完后在 `app/composition/services/mod.rs` 换成完整实现。

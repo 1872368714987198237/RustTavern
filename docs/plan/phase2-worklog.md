@@ -153,4 +153,10 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - **G3/G4**：`ModelTokenCounter` 接入按连接校准系数并暴露未缩放 `raw_prompt_tokens`；新增 `/api/v1/generation/{start,abort,branch}`、`GET /api/v1/generation/{id}`，升级 `GET /api/v1/stream/{stream_id}` 支持先重放后实时续播并自动收口；同步更新 `docs/api/v1.md` 与 `scripts/api-v1-smoke.mjs`（51 项 `server::api` 测试全绿）。
 - **GLM-5.4 异构二审修复（G5）**：修复校准系数误除以缩放估算导致收敛到 $\sqrt{R}$ 的问题（B1）、Claude 流式 usage 漏计缓存 token 问题（B2）、先冲突校验再追加用户消息（C1）、复用 `stream_id` 冲突拦截（C2）、`wait()` 错误与单终止帧语义（C4）及角色路径穿越校验。
 
+### Milestone 3：Phase 2 H（首批 Slash 命令 + `GenerationControl` 桥接）
+
+- **H1**：新增 `tt-ports::generation_control::GenerationControl` 端口与 `crates/tt-application/src/services/slash_command/`（`parser` / `catalog` / `executor` / `mod`），实现全部首批命令（可见性、编辑、发送/生成、无 eval `/if`、本地与全局变量共享宏环境并持久化）以及消息落地嵌入式命令白名单（`/hide` 等允许，`/del` 等拦截），13 项单测全绿。
+- **H2**：在 `crates/rusttavern/src/server/api/slash.rs` 实现 `HostGenerationControl` 桥接 G 步 `GenerationService`，注册 `POST /api/v1/slash/execute`（支持 `dry_run` 与 `source: "message"` 白名单）及 `GET /api/v1/slash/commands`，同步更新 `docs/api/v1.md` 与 `scripts/api-v1-smoke.mjs`（56 项 `server::api` 测试 + 4/4 路由契约测试全绿）。
+
+
 
