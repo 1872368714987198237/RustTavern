@@ -766,6 +766,7 @@ mod tests {
             auto_open_browser: false,
             resources_root: std::path::PathBuf::from("resources"),
             web_root: std::path::PathBuf::from("web"),
+            legacy_web_root: std::path::PathBuf::from("src"),
             security: SecurityConfig::default(),
         }
     }
