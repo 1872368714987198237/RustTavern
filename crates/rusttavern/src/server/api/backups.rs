@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State, rejection::JsonRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use ts_rs::TS;
 use tt_application::dto::chat_history_dto::CurrentCommitReason;
 use tt_application::errors::ApplicationError;
@@ -23,6 +23,7 @@ use tt_domain::models::chat::{Chat, ChatMessage};
 
 use super::chats::{commit_chat, normalize_file_name};
 use super::regex::body_error;
+use super::sync_events;
 use crate::app::AppState;
 use crate::server::api::{ApiError, app_state, log_api};
 use crate::server::router::ServerState;
@@ -56,6 +57,31 @@ pub struct BackupsListQuery {
 #[derive(Debug, Serialize, TS)]
 pub struct BackupsListResponse {
     pub backups: Vec<BackupItem>,
+}
+
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
+pub struct BackupPreviewQuery {
+    #[serde(default)]
+    pub backup_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct BackupPreviewMessage {
+    pub name: String,
+    pub is_user: bool,
+    pub mes: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub send_date: Option<String>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct BackupPreviewResponse {
+    pub backup_id: String,
+    pub message_count: usize,
+    pub messages: Vec<BackupPreviewMessage>,
+    pub snippet: String,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -425,9 +451,58 @@ pub async fn list(
     Ok(Json(BackupsListResponse { backups }))
 }
 
+/// `GET /api/v1/backups/preview?backup_id=…`
+pub async fn preview(
+    State(server): State<Arc<ServerState>>,
+    Query(query): Query<BackupPreviewQuery>,
+) -> Result<Json<BackupPreviewResponse>, ApiError> {
+    log_api("preview_backup");
+    let state = app_state(&server).await?;
+    let raw_id = non_empty(query.backup_id.as_deref())
+        .ok_or_else(|| ApiError::bad_request("backup_id is required"))?;
+    let requested_id = validate_backup_id(&raw_id)?;
+    let dir = backups_dir(&state);
+    let (physical_id, path) = resolve_backup_path(&dir, &requested_id).await?;
+    if !is_chat_backup_file(&physical_id) {
+        return Ok(Json(BackupPreviewResponse {
+            backup_id: requested_id,
+            message_count: 0,
+            messages: Vec::new(),
+            snippet: String::new(),
+        }));
+    }
+    let bytes = read_chat_backup_bytes(&state, &physical_id, &path).await?;
+    let chat = parse_chat_backup_bytes(&bytes, &physical_id)?;
+    let message_count = chat.messages.len();
+    let start = message_count.saturating_sub(5);
+    let messages: Vec<BackupPreviewMessage> = chat.messages[start..]
+        .iter()
+        .map(|message| BackupPreviewMessage {
+            name: message.name.clone(),
+            is_user: message.is_user,
+            mes: message.mes.clone(),
+            send_date: (!message.send_date.trim().is_empty()).then(|| message.send_date.clone()),
+        })
+        .collect();
+    let snippet = messages
+        .iter()
+        .rev()
+        .map(|message| message.mes.trim())
+        .find(|text| !text.is_empty())
+        .map(|text| text.chars().take(120).collect())
+        .unwrap_or_default();
+    Ok(Json(BackupPreviewResponse {
+        backup_id: requested_id,
+        message_count,
+        messages,
+        snippet,
+    }))
+}
+
 /// `POST /api/v1/backups/create`
 pub async fn create(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<BackupCreateRequest>, JsonRejection>,
 ) -> Result<Json<BackupItem>, ApiError> {
     log_api("create_backup");
@@ -501,12 +576,14 @@ pub async fn create(
             )));
         }
     };
+    sync_events::publish_resource_changed(&state, &headers, "backup", "created", Some(&item.id));
     Ok(Json(item))
 }
 
 /// `POST /api/v1/backups/restore`
 pub async fn restore(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<BackupRestoreRequest>, JsonRejection>,
 ) -> Result<Json<BackupRestoreResponse>, ApiError> {
     log_api("restore_backup");
@@ -588,15 +665,12 @@ pub async fn restore(
 
             commit_chat(&state, &character, &chat_file, &chat, CurrentCommitReason::Mutation)
                 .await?;
-            server.events.publish(
-                "resource_changed",
-                json!({
-                    "resource": "chat",
-                    "character": character,
-                    "chat": chat_file,
-                    "backup_id": requested_id,
-                    "operation": "restore",
-                }),
+            sync_events::publish_resource_changed(
+                &state,
+                &headers,
+                "chat",
+                "restored",
+                Some(&target_string),
             );
         }
         "character" => {
@@ -650,14 +724,12 @@ pub async fn restore(
                     destination.display()
                 ))
             })?;
-            server.events.publish(
-                "resource_changed",
-                json!({
-                    "resource": "character",
-                    "character": card.name,
-                    "backup_id": requested_id,
-                    "operation": "restore",
-                }),
+            sync_events::publish_resource_changed(
+                &state,
+                &headers,
+                "character",
+                "restored",
+                Some(&target_string),
             );
         }
         "settings" => {
@@ -690,17 +762,24 @@ pub async fn restore(
                     destination.display()
                 ))
             })?;
-            server.events.publish(
-                "resource_changed",
-                json!({
-                    "resource": "settings",
-                    "target": file_name,
-                    "backup_id": requested_id,
-                    "operation": "restore",
-                }),
+            sync_events::publish_resource_changed(
+                &state,
+                &headers,
+                "settings",
+                "restored",
+                Some(&target_string),
             );
         }
         _ => unreachable!("scope was validated above"),
+    }
+    if let Some(safety_id) = safety_backup_id.as_deref() {
+        sync_events::publish_resource_changed(
+            &state,
+            &headers,
+            "backup",
+            "created",
+            Some(safety_id),
+        );
     }
 
     Ok(Json(BackupRestoreResponse {
@@ -714,6 +793,7 @@ pub async fn restore(
 /// `DELETE /api/v1/backups/{backup_id}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     AxumPath(backup_id): AxumPath<String>,
 ) -> Result<Json<BackupDeleteResponse>, ApiError> {
     log_api("delete_backup");
@@ -758,6 +838,7 @@ pub async fn delete(
         }
     }
     let _ = tokio::fs::remove_file(meta_path(&dir, &physical_id)).await;
+    sync_events::publish_resource_changed(&state, &headers, "backup", "deleted", Some(&requested_id));
     Ok(Json(BackupDeleteResponse {
         deleted: true,
         backup_id,

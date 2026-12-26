@@ -185,6 +185,24 @@ fn export_bindings_v1() {
     export::<super::connections::SecretCreateResponse>(&cfg);
     export::<super::connections::SecretDeleteResponse>(&cfg);
 
+    // Cold backups and Cherry Studio import.
+    export::<super::backups::BackupItem>(&cfg);
+    export::<super::backups::BackupsListQuery>(&cfg);
+    export::<super::backups::BackupsListResponse>(&cfg);
+    export::<super::backups::BackupPreviewQuery>(&cfg);
+    export::<super::backups::BackupPreviewMessage>(&cfg);
+    export::<super::backups::BackupPreviewResponse>(&cfg);
+    export::<super::backups::BackupCreateRequest>(&cfg);
+    export::<super::backups::BackupRestoreRequest>(&cfg);
+    export::<super::backups::BackupRestoreResponse>(&cfg);
+    export::<super::backups::BackupDeleteResponse>(&cfg);
+    export::<super::cherry_import::CherryImportRequest>(&cfg);
+    export::<super::cherry_import::CherryImportItem>(&cfg);
+    export::<super::cherry_import::CherryImportResponse>(&cfg);
+
+    // Multi-client sync frames.
+    export::<super::sync_events::ResourceChangeEvent>(&cfg);
+
     if explicit_dir.is_none() {
         let _ = std::fs::remove_dir_all(&dir);
     }

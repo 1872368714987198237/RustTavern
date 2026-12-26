@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use axum::http::HeaderMap;
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::app::AppState;
 
@@ -20,7 +21,7 @@ pub const CLIENT_ID_HEADER: &str = "x-rt-client-id";
 pub const RESOURCE_EVENT_CAPACITY: usize = 256;
 
 /// One committed resource change, broadcast to every connected client.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ResourceChangeEvent {
     pub resource: String,
     pub action: String,

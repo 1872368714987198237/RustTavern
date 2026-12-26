@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
+use axum::http::HeaderMap;
 use chrono::{NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -32,6 +33,7 @@ use tt_domain::models::chat::{
 use super::assistant::{ASSISTANT_NAME, ensure_assistant_character};
 use super::chats::{commit_chat, default_user_name, normalize_file_name, unique_default_file_name};
 use super::regex::body_error;
+use super::sync_events;
 use crate::app::AppState;
 use crate::server::api::{ApiError, app_state, log_api};
 use crate::server::router::ServerState;
@@ -124,6 +126,7 @@ struct BlockIndex<'a> {
 /// `POST /api/v1/import/cherry-studio`
 pub async fn import(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<CherryImportRequest>, JsonRejection>,
 ) -> Result<Json<CherryImportResponse>, ApiError> {
     log_api("cherry_studio_import");
@@ -236,6 +239,29 @@ pub async fn import(
     } else {
         ensured_characters.len()
     };
+
+    if !dry_run {
+        let mut notified_characters: HashSet<&str> = HashSet::new();
+        for item in &items {
+            if notified_characters.insert(item.character_name.as_str()) {
+                sync_events::publish_resource_changed(
+                    &state,
+                    &headers,
+                    "character",
+                    "updated",
+                    Some(&item.character_name),
+                );
+            }
+            let target = format!("{}/{}", item.character_name, item.chat_file);
+            sync_events::publish_resource_changed(
+                &state,
+                &headers,
+                "chat",
+                "created",
+                Some(&target),
+            );
+        }
+    }
 
     Ok(Json(CherryImportResponse {
         dry_run,
