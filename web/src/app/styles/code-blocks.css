@@ -1,0 +1,170 @@
+/*
+ * Rich code blocks: syntax token palette, language header/copy bar and the
+ * lazy Mermaid diagram toggle bar. Colors mirror the obsidian + violet theme
+ * in tokens.css with AAA-leaning contrast on the dark code surface.
+ */
+
+:root {
+  --rt-tok-kw: #c792ea;
+  --rt-tok-str: #8fd6a3;
+  --rt-tok-num: #ffb648;
+  --rt-tok-com: #7a8294;
+  --rt-tok-type: #7dd3fc;
+  --rt-tok-fn: #9078ff;
+  --rt-tok-op: #ff8fb3;
+}
+
+.mes_text .rt-code-block,
+.mes_text .rt-mermaid {
+  margin: 0.6em 0;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: rgb(0 0 0 / 45%);
+}
+
+.mes_text .rt-code-block > pre,
+.mes_text .rt-mermaid > pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mes_text .rt-code-block > pre {
+  padding-top: 0.75em;
+}
+
+.rt-code-head,
+.rt-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  background-color: var(--color-glass);
+  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+}
+
+.rt-mermaid-bar {
+  justify-content: flex-start;
+}
+
+.rt-mermaid-bar .rt-code-lang {
+  margin-right: auto;
+}
+
+.rt-code-lang {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-fg-muted);
+}
+
+.rt-code-copy {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.45rem;
+  background: var(--color-glass-strong);
+  color: var(--color-fg-muted);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.rt-code-copy:hover {
+  border-color: var(--color-line-strong);
+  color: var(--color-fg);
+}
+
+.rt-mermaid-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.rt-mermaid-btn {
+  padding: 0.15rem 0.55rem;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--color-fg-muted);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.rt-mermaid-btn:hover {
+  color: var(--color-fg);
+}
+
+.rt-mermaid-btn[aria-pressed='true'] {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.rt-mermaid-diagram {
+  overflow-x: auto;
+  padding: 0.75rem;
+  color: var(--color-fg-muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.rt-mermaid-diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.rt-mermaid-error {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: 0.75rem;
+}
+
+.rt-code-block [hidden],
+.rt-mermaid [hidden] {
+  display: none !important;
+}
+
+.rt-tok-kw {
+  color: var(--rt-tok-kw);
+}
+
+.rt-tok-str {
+  color: var(--rt-tok-str);
+}
+
+.rt-tok-num {
+  color: var(--rt-tok-num);
+}
+
+.rt-tok-com {
+  color: var(--rt-tok-com);
+  font-style: italic;
+}
+
+.rt-tok-type {
+  color: var(--rt-tok-type);
+}
+
+.rt-tok-fn {
+  color: var(--rt-tok-fn);
+}
+
+.rt-tok-op {
+  color: var(--rt-tok-op);
+}

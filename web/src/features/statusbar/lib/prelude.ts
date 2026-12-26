@@ -222,10 +222,4 @@ export function injectPrelude(html: string, options: PreludeOptions): string {
 
 export const buildSrcdoc = injectPrelude;
 
-export function createStatusBarIframeName(messageId?: number | null, index = 0): string {
-  return `TH-message--${messageId ?? 0}--${index}`;
-}
-
-export function createScriptIframeName(scriptName: string, scriptId: string): string {
-  return `TH-script--${scriptName}--${scriptId}`;
-}
+export { createScriptIframeName, createStatusBarIframeName } from './iframeNames';

@@ -1,11 +1,9 @@
 import { useCallback, useEffect } from 'react';
 import type { Chat, ChatMessage } from '@/entities/chat';
 import { useChatStore, type ChatHostContext } from '@/features/chat';
-import {
-  getVariablesFromApi,
-  useHostContextStore,
-  type HostChatMessage,
-} from '@/features/statusbar';
+import { getVariablesFromApi } from '@/features/statusbar/api';
+import { useHostContextStore } from '@/features/statusbar/model/hostContext';
+import type { HostChatMessage } from '@/features/statusbar/model/hostTypes';
 import { usePrefsStore } from '@/shared/model/uiStore';
 import { useChatShellSettings } from './useChatShellSettings';
 

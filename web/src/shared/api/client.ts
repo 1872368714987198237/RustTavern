@@ -8,7 +8,7 @@
  * Feature code calls these through its own `api.ts`; components never `fetch`.
  */
 
-import { z } from 'zod';
+import { object, safeParse, string } from 'zod/mini';
 
 export const API_BASE = '/api/v1';
 export const INVOKE_HEADER = 'x-tt-invoke';
@@ -56,8 +56,8 @@ export function buildUrl(path: string, query?: RequestOptions['query']): string 
 }
 
 /** The unified error envelope of `/api/v1`; anything else is not the server's. */
-const errorEnvelopeSchema = z.object({
-  error: z.object({ code: z.string(), message: z.string() }),
+const errorEnvelopeSchema = object({
+  error: object({ code: string(), message: string() }),
 });
 
 function parseJson(text: string): unknown {
@@ -70,7 +70,7 @@ function parseJson(text: string): unknown {
 
 export async function toApiError(response: Response): Promise<ApiError> {
   const text = await response.text().catch(() => '');
-  const envelope = errorEnvelopeSchema.safeParse(parseJson(text));
+  const envelope = safeParse(errorEnvelopeSchema, parseJson(text));
   if (envelope.success) {
     return new ApiError(response.status, envelope.data.error.code, envelope.data.error.message);
   }

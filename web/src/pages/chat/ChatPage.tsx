@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChatWorkspace, useChatStore, type HtmlBlockRenderProps } from '@/features/chat';
-import { StatusBarFrame, createStatusBarIframeName } from '@/features/statusbar';
 import { useUiStore } from '@/shared/model/uiStore';
+import { LazyStatusBarFrame } from './LazyStatusBarFrame';
 import { ModelPresetPill } from './ModelPresetPill';
 import { useBackendEvents } from './useBackendEvents';
 import { useChatAutoOpen } from './useChatAutoOpen';
@@ -9,13 +9,7 @@ import { useChatHostSync } from './useChatHostSync';
 import { useChatShellSettings } from './useChatShellSettings';
 
 function renderStatusBarBlock({ html, messageId, blockIndex }: HtmlBlockRenderProps): ReactNode {
-  return (
-    <StatusBarFrame
-      source={html}
-      messageId={messageId}
-      iframeName={createStatusBarIframeName(messageId, blockIndex)}
-    />
-  );
+  return <LazyStatusBarFrame html={html} messageId={messageId} blockIndex={blockIndex} />;
 }
 
 /** Immersive chat stage: composes chat workspace, statusbar runtime and character navigation. */

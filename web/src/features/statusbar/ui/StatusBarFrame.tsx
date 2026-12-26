@@ -6,9 +6,9 @@ import { IconButton } from '@/shared/ui';
 import { disposeIframeListeners, eventEmitAndWait } from '../lib/eventBus';
 import { iframe_events } from '../lib/eventTables';
 import { disposeIframeState } from '../lib/iframeApi';
+import { createStatusBarIframeName } from '../lib/iframeNames';
 import {
   buildSrcdoc,
-  createStatusBarIframeName,
   STATUS_BAR_RELOAD_MESSAGE,
   STATUS_BAR_RESIZE_MESSAGE,
 } from '../lib/prelude';
