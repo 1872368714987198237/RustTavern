@@ -14,6 +14,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
+use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -23,8 +24,8 @@ use tt_application::services::chat_state_service::{self, ChatInteractiveState};
 use tt_application::services::generation::calibration::Calibration;
 use tt_application::services::generation::request;
 use tt_application::services::generation::{
-    GenerationEvent, GenerationRequest, GenerationSink, GenerationStatus, Operation,
-    RenderContext, ToolCall, ToolCallOutcome, ToolExecutor,
+    AutoRetryConfig, GenerationEvent, GenerationRequest, GenerationSink, GenerationStatus,
+    Operation, RenderContext, ToolCall, ToolCallOutcome, ToolExecutor,
 };
 use tt_application::services::pi_tools::{self, PiToolContext};
 use tt_application::services::prompt_assembly::{ChatAttachment, validate_attachments};
@@ -33,6 +34,7 @@ use tt_domain::models::chat::ChatMessage;
 use super::interactive;
 use super::prompt::{self, AssembleBody};
 use super::regex::{ChatScope, body_error};
+use super::sync_events;
 use crate::app::AppState;
 use crate::app::events::EventBus;
 use crate::server::api::{ApiError, app_state, log_api};
@@ -44,6 +46,7 @@ use crate::server::stream::StreamSink;
 struct HostGenerationSink {
     stream: StreamSink,
     events: Arc<EventBus>,
+    app_state: Option<Arc<AppState>>,
 }
 
 impl GenerationSink for HostGenerationSink {
@@ -53,6 +56,18 @@ impl GenerationSink for HostGenerationSink {
 
     fn publish(&self, event: &str, payload: &Value) {
         self.events.publish(event, payload.clone());
+    }
+
+    fn resource_changed(&self, resource: &str, action: &str, target: Option<&str>, client_id: Option<&str>) {
+        if let Some(state) = self.app_state.as_deref() {
+            sync_events::publish_resource_changed_with_client(
+                state,
+                resource,
+                action,
+                target,
+                client_id.map(str::to_string),
+            );
+        }
     }
 }
 
@@ -65,6 +80,7 @@ pub(crate) async fn open_generation_sink(
     Arc::new(HostGenerationSink {
         stream: server.streams.open(generation_id).await,
         events: Arc::clone(&server.events),
+        app_state: None,
     })
 }
 
@@ -275,6 +291,9 @@ pub struct GenerationStartRequest {
     /// successful reply (default true, normal generation only).
     #[serde(default)]
     pub consume_widget_events: Option<bool>,
+    /// Per-request auto-retry override; defaults to `rusttavern_auto_retry`.
+    #[serde(default)]
+    pub auto_retry: Option<AutoRetryConfig>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -416,6 +435,7 @@ pub(crate) async fn start_for(
     server: &ServerState,
     state: &Arc<AppState>,
     mut body: GenerationStartRequest,
+    client_id: Option<String>,
 ) -> Result<GenerationStartResponse, ApiError> {
     let ValidatedStart {
         operation,
@@ -461,7 +481,7 @@ pub(crate) async fn start_for(
         state
             .services
             .chat_service
-            .add_message(AddMessageDto {
+            	.add_message(AddMessageDto {
                 character_name: character.clone(),
                 file_name: chat_file.to_string(),
                 is_user: true,
@@ -475,6 +495,14 @@ pub(crate) async fn start_for(
                     "Failed to append the user message to {character}/{chat_file}"
                 ))
             })?;
+        let target = format!("{character}/{chat_file}");
+        sync_events::publish_resource_changed_with_client(
+            state,
+            "chat",
+            "updated",
+            Some(&target),
+            client_id.clone(),
+        );
     }
 
     let assemble_body = AssembleBody {
@@ -597,6 +625,17 @@ pub(crate) async fn start_for(
         None
     };
     let max_tool_rounds = body.max_tool_rounds.unwrap_or(4).clamp(1, 8);
+    let settings_auto_retry = prepared
+        .document
+        .get("rusttavern_auto_retry")
+        .cloned()
+        .and_then(|value| serde_json::from_value::<AutoRetryConfig>(value).ok())
+        .unwrap_or_default();
+    let auto_retry = body
+        .auto_retry
+        .clone()
+        .unwrap_or(settings_auto_retry)
+        .normalized();
 
     let generation_request = GenerationRequest {
         id: generation_id.clone(),
@@ -616,6 +655,8 @@ pub(crate) async fn start_for(
         delegated_tools,
         max_tool_rounds,
         tool_timeout: Duration::from_secs(30),
+        auto_retry,
+        client_id,
     };
 
     // Open the stream before registering the generation: a subscriber
@@ -624,6 +665,7 @@ pub(crate) async fn start_for(
     let sink = HostGenerationSink {
         stream: server.streams.open(&generation_id).await,
         events: Arc::clone(&server.events),
+        app_state: Some(Arc::clone(state)),
     };
     if let Err(error) = state
         .services
@@ -647,12 +689,14 @@ pub(crate) async fn start_for(
 /// `POST /api/v1/generation/start`
 pub async fn start(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<GenerationStartRequest>, JsonRejection>,
 ) -> Result<Json<GenerationStartResponse>, ApiError> {
     log_api("generation_start");
     let Json(body) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    start_for(&server, &state, body).await.map(Json)
+    let client_id = sync_events::client_id(&headers);
+    start_for(&server, &state, body, client_id).await.map(Json)
 }
 
 /// `POST /api/v1/generation/abort`

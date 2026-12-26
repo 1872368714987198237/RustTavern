@@ -78,6 +78,7 @@ fn export_bindings_v1() {
     export::<super::worldinfo_activation::ActivateRequest>(&cfg);
     export::<super::worldinfo_activation::ActivateResponse>(&cfg);
     export::<tt_application::services::world_info_activation::Activation>(&cfg);
+    export::<tt_application::services::world_info_activation::EntryReport>(&cfg);
     export::<tt_domain::models::world_info_entry::WorldInfoSettings>(&cfg);
 
     // Settings and variables.
@@ -108,6 +109,10 @@ fn export_bindings_v1() {
     export::<super::prompt::BodyMessage>(&cfg);
     export::<super::prompt::AssembleResponse>(&cfg);
     export::<super::prompt::PromptTokenBreakdown>(&cfg);
+    export::<super::prompt::PresetEntryInspector>(&cfg);
+    export::<super::prompt::WorldInfoEntryInspector>(&cfg);
+    export::<super::prompt::MacroEffectInspect>(&cfg);
+    export::<super::prompt::RegexEffectInspect>(&cfg);
     export::<tt_application::services::prompt_assembly::AssembledPrompt>(&cfg);
     export::<tt_application::services::prompt_assembly::AttachmentKind>(&cfg);
     export::<tt_application::services::prompt_assembly::ChatAttachment>(&cfg);
@@ -126,6 +131,7 @@ fn export_bindings_v1() {
     export::<super::generation::ToolResultSubmitResponse>(&cfg);
     export::<tt_application::services::generation::GenerationStatus>(&cfg);
     export::<tt_application::services::generation::GenerationEvent>(&cfg);
+    export::<tt_application::services::generation::AutoRetryConfig>(&cfg);
 
     // Slash commands.
     export::<super::slash::SlashExecuteRequest>(&cfg);

@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -74,6 +74,64 @@ pub(crate) fn setting<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
     document.get(key).or_else(|| document.get("oai_settings").and_then(|nested| nested.get(key)))
 }
 
+/// Controllable retry policy for one generation (`rusttavern_auto_retry`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
+#[serde(default)]
+pub struct AutoRetryConfig {
+    pub enabled: bool,
+    pub max_retries: u32,
+    pub min_tokens: u32,
+    pub retry_on_error: bool,
+    pub retry_on_empty: bool,
+    pub retry_delay_ms: u64,
+    pub backoff_multiplier: f64,
+}
+
+impl Default for AutoRetryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_retries: 3,
+            min_tokens: 0,
+            retry_on_error: true,
+            retry_on_empty: true,
+            retry_delay_ms: 1500,
+            backoff_multiplier: 1.5,
+        }
+    }
+}
+
+impl AutoRetryConfig {
+    /// Clamps the numeric fields to their supported ranges.
+    pub fn normalized(&self) -> Self {
+        Self {
+            enabled: self.enabled,
+            max_retries: self.max_retries.min(10),
+            min_tokens: self.min_tokens,
+            retry_on_error: self.retry_on_error,
+            retry_on_empty: self.retry_on_empty,
+            retry_delay_ms: self.retry_delay_ms.clamp(200, 30_000),
+            backoff_multiplier: if self.backoff_multiplier.is_finite() {
+                self.backoff_multiplier.clamp(1.0, 3.0)
+            } else {
+                AutoRetryConfig::default().backoff_multiplier
+            },
+        }
+    }
+}
+
+fn observed_completion_tokens(usage: Option<TokenUsage>, text: &str) -> u32 {
+    usage
+        .map(|usage| usage.completion_tokens)
+        .filter(|tokens| *tokens > 0)
+        .unwrap_or_else(|| u32::try_from(text.chars().count().div_ceil(2)).unwrap_or(u32::MAX))
+}
+
+fn is_retryable_error_code(code: &str) -> bool {
+    matches!(code, "upstream_failure" | "invalid_stream" | "too_many_requests" | "internal")
+}
+
 /// Where the frames of one generation go.
 ///
 /// The host implements it with the stream registry and the event bus; tests
@@ -84,6 +142,8 @@ pub trait GenerationSink: Send + Sync {
     fn emit(&self, event: &GenerationEvent);
     /// An event for the global feed (`GET /api/v1/events`).
     fn publish(&self, event: &str, payload: &Value);
+    /// A committed resource invalidation for multi-client sync.
+    fn resource_changed(&self, _resource: &str, _action: &str, _target: Option<&str>, _client_id: Option<&str>) {}
 }
 
 /// The LLM gateway as the generation path uses it: the chat-completion
@@ -161,6 +221,10 @@ pub struct GenerationRequest {
     pub max_tool_rounds: usize,
     /// How long a delegated tool call waits for its host result.
     pub tool_timeout: Duration,
+    /// Retry policy for this generation (`AutoRetryConfig::default()` = off).
+    pub auto_retry: AutoRetryConfig,
+    /// The client that started this generation, echoed in sync events.
+    pub client_id: Option<String>,
 }
 
 /// What `status` answers: which chat, and the machine's state.
@@ -532,20 +596,31 @@ impl GenerationService {
         }
         sink.publish("generation_started", &scope);
 
-        let mut payload = request.prepared.payload.clone();
+        let mut base_payload = request.prepared.payload.clone();
         let local_schemas = request.tool_executor.as_ref().map(|executor| executor.tool_schemas()).unwrap_or_default();
         let schemas = combine_tool_schemas(local_schemas, request.delegated_tools.clone());
-        request::attach_tools(&mut payload, schemas);
+        request::attach_tools(&mut base_payload, schemas);
         let delegated_tool_names: HashSet<String> = request.delegated_tools.iter().filter_map(tool_function_name).map(str::to_string).collect();
 
         let max_tool_rounds = request.max_tool_rounds.min(MAX_TOOL_ROUNDS);
+        let auto_retry = request.auto_retry.normalized();
         let mut throttle = HtmlThrottle::new(RENDER_INTERVAL);
         let mut cache = RenderCache::default();
         let mut tool_runs: Vec<ToolRunRecord> = Vec::new();
         let mut first_prompt_tokens: Option<u32> = None;
         let mut aborted = false;
         let mut failed = false;
-        let mut round: usize = 0;
+        let mut attempt: u32 = 0;
+
+        'attempts: loop {
+            if entry.lock().is_aborted() {
+                aborted = true;
+                break 'attempts;
+            }
+            let mut payload = base_payload.clone();
+            let mut round: usize = 0;
+            let mut attempt_error: Option<(String, String)> = None;
+            tool_runs.clear();
 
         'rounds: loop {
             if entry.lock().is_aborted() {
@@ -611,25 +686,21 @@ impl GenerationService {
                 Some(task) => task.await.unwrap_or_else(|error| Err(ApplicationError::InternalError(format!("Stream task join failed: {error}")))),
                 None => Ok(()),
             };
-            if round == 0 {
+            if round == 0 && first_prompt_tokens.is_none() {
                 first_prompt_tokens = entry.lock().usage().map(|usage| usage.prompt_tokens).filter(|prompt| *prompt > 0);
             }
             let phase = entry.lock().phase();
             if phase == Phase::Aborted {
                 aborted = true;
-                break;
+                break 'attempts;
             }
             if let Some(error) = stream_error {
-                let (code, message) = stream_failure(&error);
-                self.fail(&entry, sink, &scope, code, message);
-                failed = true;
-                break;
+                attempt_error = Some(stream_failure(&error));
+                break 'rounds;
             }
             if !stopped_by_marker && let Err(error) = outcome {
-                let (code, message) = failure(&error);
-                self.fail(&entry, sink, &scope, code, message);
-                failed = true;
-                break;
+                attempt_error = Some(failure(&error));
+                break 'rounds;
             }
 
             let (round_text, mut calls) = {
@@ -750,6 +821,68 @@ impl GenerationService {
             break 'rounds;
         }
 
+            if aborted || entry.lock().is_aborted() {
+                aborted = true;
+                break 'attempts;
+            }
+
+            let allow_retry = auto_retry.enabled && attempt < auto_retry.max_retries;
+            let retry_reason = if let Some((code, message)) = attempt_error {
+                if allow_retry && auto_retry.retry_on_error && is_retryable_error_code(&code) {
+                    Some(format!("API 错误: {message}"))
+                } else {
+                    self.fail(&entry, sink, &scope, code, message);
+                    failed = true;
+                    break 'attempts;
+                }
+            } else {
+                let (text, usage) = {
+                    let machine = entry.lock();
+                    (machine.text().to_string(), machine.usage())
+                };
+                if allow_retry && auto_retry.retry_on_empty && text.trim().is_empty() {
+                    Some("输出为空".to_string())
+                } else if allow_retry && auto_retry.min_tokens > 0 {
+                    let observed = observed_completion_tokens(usage, &text);
+                    if observed < auto_retry.min_tokens {
+                        Some(format!("输出不足 {} tokens（实得 {}）", auto_retry.min_tokens, observed))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            let Some(reason) = retry_reason else {
+                break 'attempts;
+            };
+            let delay_ms = (auto_retry.retry_delay_ms as f64 * auto_retry.backoff_multiplier.powi(attempt as i32))
+                .clamp(200.0, 60_000.0) as u64;
+            let event = GenerationEvent::RetryScheduled {
+                attempt: attempt + 1,
+                max_retries: auto_retry.max_retries,
+                delay_ms,
+                reason,
+            };
+            entry.emit(sink, &event);
+            let abort_wait = wait_for_abort(entry.abort_watch.subscribe());
+            tokio::pin!(abort_wait);
+            tokio::select! {
+                biased;
+                () = &mut abort_wait => {
+                    aborted = true;
+                }
+                () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+            }
+            if aborted || entry.lock().is_aborted() {
+                aborted = true;
+                break 'attempts;
+            }
+            entry.lock().reset_for_retry(chrono::Utc::now());
+            attempt += 1;
+        }
+
         if failed {
             *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
             entry.done.send_replace(true);
@@ -797,6 +930,10 @@ impl GenerationService {
                 Ok(Some((message, text))) => {
                     final_text = text;
                     entry.lock().record_persistence(Some(PersistedMessage { index: message.message_index.unwrap_or(0), swipe_id: message.swipe_id.unwrap_or(0), text: final_text.clone() }));
+                    if let Some(chat_file) = request.chat.as_deref() {
+                        let target = format!("{}/{}", request.character, chat_file);
+                        sink.resource_changed("chat", "updated", Some(&target), request.client_id.as_deref());
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -1140,6 +1277,57 @@ mod tests {
             let mut script: Vec<Result<String, &'static str>> = chunks.into_iter().map(Ok).collect();
             script.push(Err(error));
             Arc::new(Self { chunks: script, streams: AtomicUsize::new(0), cancels: AtomicUsize::new(0) })
+        }
+    }
+
+    /// A gateway that replays one script per stream call; each script may end
+    /// in an upstream error.
+    struct ScriptedAttemptGateway {
+        scripts: Vec<Vec<Result<String, &'static str>>>,
+        streams: AtomicUsize,
+        cancels: AtomicUsize,
+    }
+
+    impl ScriptedAttemptGateway {
+        fn new(scripts: Vec<Vec<Result<String, &'static str>>>) -> Arc<Self> {
+            Arc::new(Self { scripts, streams: AtomicUsize::new(0), cancels: AtomicUsize::new(0) })
+        }
+
+        fn ok(text: &str) -> Vec<Result<String, &'static str>> {
+            vec![Ok(content_chunk(text)), Ok("[DONE]".to_string())]
+        }
+
+        fn empty() -> Vec<Result<String, &'static str>> {
+            vec![Ok("[DONE]".to_string())]
+        }
+
+        fn err(message: &'static str) -> Vec<Result<String, &'static str>> {
+            vec![Err(message)]
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGateway for ScriptedAttemptGateway {
+        async fn stream(&self, _payload: ChatCompletionGenerateRequestDto, _stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+            let index = self.streams.fetch_add(1, Ordering::SeqCst);
+            let script = self.scripts.get(index).or_else(|| self.scripts.last()).cloned().unwrap_or_default();
+            for chunk in script {
+                match chunk {
+                    Ok(chunk) => {
+                        if sender.send(chunk).is_err() {
+                            return Err(ApplicationError::Cancelled("gone".to_string()));
+                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    Err(message) => return Err(ApplicationError::UpstreamFailure(UpstreamFailure::network("boom", None, message))),
+                }
+            }
+            Ok(())
+        }
+
+        fn cancel(&self, _stream_id: &str) -> bool {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+            true
         }
     }
 
@@ -1889,6 +2077,8 @@ mod tests {
             delegated_tools: Vec::new(),
             max_tool_rounds: 0,
             tool_timeout: Duration::from_secs(30),
+            auto_retry: AutoRetryConfig::default(),
+            client_id: None,
         }
     }
 
@@ -1970,6 +2160,175 @@ mod tests {
         .await
         .expect("a delta arrives promptly");
         (history, receiver)
+    }
+
+    fn retry_config() -> AutoRetryConfig {
+        AutoRetryConfig {
+            enabled: true,
+            max_retries: 2,
+            min_tokens: 0,
+            retry_on_error: true,
+            retry_on_empty: true,
+            retry_delay_ms: 200,
+            backoff_multiplier: 1.0,
+        }
+    }
+
+    #[test]
+    fn auto_retry_config_has_the_documented_defaults_and_clamps_ranges() {
+        let default = AutoRetryConfig::default();
+        assert!(!default.enabled);
+        assert_eq!((default.max_retries, default.min_tokens), (3, 0));
+        assert!(default.retry_on_error && default.retry_on_empty);
+        assert_eq!((default.retry_delay_ms, default.backoff_multiplier), (1500, 1.5));
+
+        let high = AutoRetryConfig { max_retries: 99, retry_delay_ms: 5, backoff_multiplier: 9.0, ..default.clone() }.normalized();
+        assert_eq!(high.max_retries, 10);
+        assert_eq!(high.retry_delay_ms, 200);
+        assert_eq!(high.backoff_multiplier, 3.0);
+        let low = AutoRetryConfig { max_retries: 0, retry_delay_ms: 99_999, backoff_multiplier: 0.1, ..default }.normalized();
+        assert_eq!(low.retry_delay_ms, 30_000);
+        assert_eq!(low.backoff_multiplier, 1.0);
+    }
+
+    #[tokio::test]
+    async fn auto_retry_reschedules_api_errors_and_succeeds() {
+        let gateway = ScriptedAttemptGateway::new(vec![
+            ScriptedAttemptGateway::err("connection reset"),
+            ScriptedAttemptGateway::ok("Recovered"),
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-error", Operation::Normal);
+        generation.auto_retry = retry_config();
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-retry-error").await.expect("wait"), "Recovered");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+
+        let events = sink.events();
+        let retry = events.iter().find(|event| matches!(event, GenerationEvent::RetryScheduled { .. })).expect("retry frame");
+        assert_eq!(retry.kind(), "retry_scheduled");
+        match retry {
+            GenerationEvent::RetryScheduled { attempt, max_retries, delay_ms, reason } => {
+                assert_eq!((*attempt, *max_retries, *delay_ms), (1, 2, 200));
+                assert!(reason.starts_with("API 错误: "), "{reason}");
+                assert!(reason.len() > "API 错误: ".len(), "{reason}");
+            }
+            other => panic!("expected retry_scheduled, got {other:?}"),
+        }
+        assert!(events.iter().all(|event| !matches!(event, GenerationEvent::Error { .. })), "a retried error is not terminal");
+        assert_eq!(chats.saved("Story").messages.last().expect("reply").mes, "Recovered");
+        assert_eq!(sink.published().iter().filter(|(name, _)| name == "generation_started").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn auto_retry_reschedules_empty_output() {
+        let gateway = ScriptedAttemptGateway::new(vec![
+            ScriptedAttemptGateway::empty(),
+            ScriptedAttemptGateway::ok("Hello"),
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-empty", Operation::Normal);
+        generation.auto_retry = retry_config();
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-retry-empty").await.expect("wait"), "Hello");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+        let events = sink.events();
+        assert!(events.iter().any(|event| matches!(event, GenerationEvent::RetryScheduled { reason, .. } if reason == "输出为空")));
+        assert_eq!(chats.saved("Story").messages.last().expect("reply").mes, "Hello");
+    }
+
+    #[tokio::test]
+    async fn auto_retry_reschedules_output_below_min_tokens() {
+        let gateway = ScriptedAttemptGateway::new(vec![
+            ScriptedAttemptGateway::ok("Hi"),
+            ScriptedAttemptGateway::ok("This reply is long enough to pass the minimum"),
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-min", Operation::Normal);
+        generation.auto_retry = AutoRetryConfig { min_tokens: 5, ..retry_config() };
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(
+            service.wait("g-retry-min").await.expect("wait"),
+            "This reply is long enough to pass the minimum"
+        );
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+        let events = sink.events();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                GenerationEvent::RetryScheduled { reason, .. }
+                    if reason.contains("输出不足 5 tokens") && reason.contains("实得 1")
+            )),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_retry_respects_max_retries() {
+        let gateway = ScriptedAttemptGateway::new(vec![ScriptedAttemptGateway::empty()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service_first = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-cap", Operation::Normal);
+        generation.auto_retry = AutoRetryConfig { max_retries: 1, ..retry_config() };
+
+        service_first.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service_first.wait("g-retry-cap").await.expect("final empty attempt completes"), "");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2, "initial attempt plus one retry");
+        let retries = sink
+            .events()
+            .into_iter()
+            .filter(|event| matches!(event, GenerationEvent::RetryScheduled { .. }))
+            .count();
+        assert_eq!(retries, 1);
+
+        let gateway = ScriptedAttemptGateway::new(vec![ScriptedAttemptGateway::err("boom")]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service_again = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-cap-err", Operation::Normal);
+        generation.auto_retry = AutoRetryConfig { max_retries: 1, ..retry_config() };
+        service_again.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert!(service_again.wait("g-retry-cap-err").await.is_err());
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+        assert!(sink.events().iter().any(|event| matches!(event, GenerationEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn aborting_during_the_retry_delay_stops_immediately() {
+        let gateway = ScriptedAttemptGateway::new(vec![ScriptedAttemptGateway::err("boom")]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-retry-abort", Operation::Normal);
+        generation.auto_retry = AutoRetryConfig { retry_delay_ms: 30_000, max_retries: 3, ..retry_config() };
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        await_event(&service, "g-retry-abort", |event| matches!(event, GenerationEvent::RetryScheduled { .. })).await;
+        assert!(service.abort("g-retry-abort"));
+        let result = tokio::time::timeout(Duration::from_secs(2), service.wait("g-retry-abort"))
+            .await
+            .expect("abort cancels the retry delay immediately");
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 1, "the aborted generation never retries");
+        let status = service.status("g-retry-abort").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Aborted);
+        assert!(sink.events().iter().any(|event| matches!(event, GenerationEvent::Done { status: Phase::Aborted, .. })));
     }
 
     #[tokio::test]

@@ -38,6 +38,80 @@ const AGENT_STRUCTURAL_BODY_OVERRIDE_KEYS: &[&str] = &[
     CHAT_COMPLETION_PROVIDER_STATE_FIELD,
 ];
 
+fn is_sensitive_preview_key(key: &str) -> bool {
+    let normalized: String = key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    normalized.contains("apikey")
+        || normalized.contains("secret")
+        || normalized.contains("password")
+        || normalized.contains("cookie")
+        || matches!(
+            normalized.as_str(),
+            "authorization" | "token" | "accesstoken" | "refreshtoken" | "authtoken" | "bearertoken"
+        )
+}
+
+fn is_internal_preview_key(key: &str) -> bool {
+    matches!(
+        key,
+        "chat_completion_source"
+            | "reverse_proxy"
+            | "proxy_password"
+            | "custom_api_format"
+            | "custom_prompt_post_processing"
+            | "custom_include_body"
+            | "custom_exclude_body"
+            | "custom_include_headers"
+            | "custom_claude_prompt_caching"
+            | "custom_url"
+            | "secret_id"
+            | "bypass_status_check"
+    )
+}
+
+fn looks_like_credential(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.starts_with("Bearer ") || (trimmed.starts_with("sk-") && trimmed.len() >= 16)
+}
+
+fn sanitize_preview_value(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (key, item) in map {
+                if is_sensitive_preview_key(&key) || is_internal_preview_key(&key) {
+                    continue;
+                }
+                out.insert(key, sanitize_preview_value(item));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sanitize_preview_value).collect()),
+        Value::String(text) => {
+            if looks_like_credential(&text) {
+                Value::String("[redacted]".to_string())
+            } else {
+                Value::String(text)
+            }
+        }
+        other => other,
+    }
+}
+
+/// Builds the sanitized upstream request body for offline inspection.
+pub fn preview_upstream_payload(payload: &Map<String, Value>) -> Result<Value, ApplicationError> {
+    let (_, upstream) = payload::build_payload(ChatCompletionSource::Custom, payload.clone())?;
+    Ok(sanitize_preview_payload(upstream))
+}
+
+/// Removes secret-bearing fields and redacts credential-looking values.
+pub fn sanitize_preview_payload(value: Value) -> Value {
+    sanitize_preview_value(value)
+}
+
 pub struct ChatCompletionService {
     chat_completion_repository: Arc<dyn ChatCompletionRepository>,
     secret_repository: Arc<dyn SecretRepository>,

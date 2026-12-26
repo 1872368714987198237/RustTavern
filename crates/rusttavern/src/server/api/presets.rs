@@ -8,12 +8,14 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
+use axum::http::HeaderMap;
 use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 use tt_domain::models::preset::{Preset, PresetType};
 
 use super::regex::body_error;
+use super::sync_events;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -97,6 +99,7 @@ pub async fn get(
 /// `PUT /api/v1/presets/{type}/{name}` — create or replace a preset.
 pub async fn put(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path((preset_type, name)): Path<(String, String)>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SavedPresetResponse>, ApiError> {
@@ -115,12 +118,14 @@ pub async fn put(
         .map_err(|error| {
             ApiError::from(error).with_context(&format!("Failed to save preset {name}"))
         })?;
+    sync_events::publish_resource_changed(&state, &headers, "preset", "updated", Some(&name));
     Ok(Json(SavedPresetResponse { saved: true, name }))
 }
 
 /// `DELETE /api/v1/presets/{type}/{name}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path((preset_type, name)): Path<(String, String)>,
 ) -> Result<Json<DeletedPresetResponse>, ApiError> {
     log_api("delete_preset");
@@ -134,8 +139,10 @@ pub async fn delete(
         .delete_preset(&name, &preset_type)
         .await
         .map_err(|error| {
-            ApiError::from(error).with_context(&format!("Failed to delete preset {name}"))
+            ApiError::from(error)
+                .with_context(&format!("Failed to delete preset {name}"))
         })?;
+    sync_events::publish_resource_changed(&state, &headers, "preset", "deleted", Some(&name));
     Ok(Json(DeletedPresetResponse { deleted: true }))
 }
 

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State, rejection::JsonRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +26,7 @@ use tt_domain::models::chat::{
 };
 
 use super::regex::body_error;
+use super::sync_events;
 use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
@@ -180,6 +181,7 @@ pub async fn get(
 /// assistant message.
 pub async fn create(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path(character): Path<String>,
     body: Bytes,
 ) -> Result<Json<CreateChatResponse>, ApiError> {
@@ -261,6 +263,8 @@ pub async fn create(
         .get_chat(&character, &file_name)
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to load the created chat"))?;
+    let target = format!("{character}/{file_name}");
+    sync_events::publish_resource_changed(&state, &headers, "chat", "created", Some(&target));
     Ok(Json(CreateChatResponse {
         file_name,
         chat: saved,
@@ -272,6 +276,7 @@ pub async fn create(
 /// file when it does not exist yet.
 pub async fn save(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path((character, file_name)): Path<(String, String)>,
     payload: Result<Json<SaveChatRequest>, JsonRejection>,
 ) -> Result<Json<SavedChatResponse>, ApiError> {
@@ -403,6 +408,8 @@ pub async fn save(
             CurrentCommitReason::Mutation,
         )
         .await;
+    let target = format!("{character}/{normalized}");
+    sync_events::publish_resource_changed(&state, &headers, "chat", "updated", Some(&target));
     Ok(Json(SavedChatResponse {
         saved: true,
         file_name: normalized,
@@ -412,6 +419,7 @@ pub async fn save(
 /// `DELETE /api/v1/chats/{character}/{*file_name}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     Path((character, file_name)): Path<(String, String)>,
 ) -> Result<Json<DeletedChatResponse>, ApiError> {
     log_api("delete_chat");
@@ -430,6 +438,8 @@ pub async fn delete(
                 "Failed to delete chat {character}/{normalized}"
             ))
         })?;
+    let target = format!("{character}/{normalized}");
+    sync_events::publish_resource_changed(&state, &headers, "chat", "deleted", Some(&target));
     Ok(Json(DeletedChatResponse { deleted: true }))
 }
 

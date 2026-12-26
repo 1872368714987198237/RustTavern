@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
@@ -18,8 +18,10 @@ use tt_application::dto::settings_dto::{
     RustTavernSettingsDto, UpdateRustTavernSettingsDto, UserSettingsPatchDto,
     UserSettingsPatchOpDto, UserSettingsRevisionDto,
 };
+use tt_application::errors::ApplicationError;
 
 use super::regex::body_error;
+use super::sync_events;
 use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
@@ -54,12 +56,14 @@ pub async fn get(State(server): State<Arc<ServerState>>) -> Result<Json<Settings
 /// `PATCH /api/v1/settings`
 pub async fn patch(
     State(server): State<Arc<ServerState>>,
+    headers: HeaderMap,
     payload: Result<Json<PatchSettingsRequest>, JsonRejection>,
 ) -> Result<Json<SettingsResponse>, ApiError> {
     log_api("patch_settings");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     apply_settings_patch(&state, request).await?;
+    sync_events::publish_resource_changed(&state, &headers, "settings", "updated", Some("user"));
     read_settings(&state).await.map(Json)
 }
 
@@ -111,30 +115,52 @@ async fn apply_settings_patch(
 
     let settings_service = &state.services.settings_service;
     if patch.is_some() || ops.is_some() {
-        let current = settings_service
-            .get_sillytavern_settings()
-            .await
-            .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
-        let document: Value = serde_json::from_str(&current.settings).map_err(|error| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                format!("Stored settings are not valid JSON: {error}"),
-            )
-        })?;
-        let patch_ops = match patch {
-            Some(patch) => json_merge_patch_ops(&document, &patch)?,
-            None => ops.unwrap_or_default(),
-        };
-        let revision = current.rusttavern_settings_revision;
-        settings_service
-            .save_user_settings_patch(UserSettingsPatchDto {
-                hash_algorithm: revision.hash_algorithm,
-                base_hash: revision.settings_hash,
-                ops: patch_ops,
-            })
-            .await
-            .map_err(|error| ApiError::from(error).with_context("Failed to patch settings"))?;
+        let mut last_conflict = None;
+        let mut applied = false;
+        for attempt in 0..4 {
+            let current = settings_service
+                .get_sillytavern_settings()
+                .await
+                .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
+            let document: Value = serde_json::from_str(&current.settings).map_err(|error| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("Stored settings are not valid JSON: {error}"),
+                )
+            })?;
+            let patch_ops = match &patch {
+                Some(patch) => json_merge_patch_ops(&document, patch)?,
+                None => ops.clone().unwrap_or_default(),
+            };
+            let revision = current.rusttavern_settings_revision;
+            match settings_service
+                .save_user_settings_patch(UserSettingsPatchDto {
+                    hash_algorithm: revision.hash_algorithm,
+                    base_hash: revision.settings_hash,
+                    ops: patch_ops,
+                })
+                .await
+            {
+                Ok(_) => {
+                    applied = true;
+                    break;
+                }
+                Err(ApplicationError::Conflict(message)) if attempt + 1 < 4 => {
+                    last_conflict = Some(message);
+                    settings_service.clear_cache().await;
+                }
+                Err(error) => {
+                    return Err(ApiError::from(error).with_context("Failed to patch settings"));
+                }
+            }
+        }
+        if !applied {
+            return Err(ApiError::from(ApplicationError::Conflict(
+                last_conflict.unwrap_or_else(|| "The settings changed while saving".to_string()),
+            ))
+            .with_context("Failed to patch settings"));
+        }
     }
 
     if let Some(rusttavern) = rusttavern {
@@ -283,6 +309,76 @@ mod tests {
     fn merge_patch_rejects_non_object_patch() {
         let error = json_merge_patch_ops(&json!({}), &json!([])).unwrap_err();
         assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn concurrent_patches_merge_and_publish_resource_changed_with_client_id() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Method, Request};
+        use tower::ServiceExt;
+
+        let (server, state, root) = crate::server::api::slash::tests::test_state("settings-sync").await;
+        let router = crate::server::api::routes().with_state(server);
+        let mut changes = state.resource_events.subscribe();
+
+        let send = |client: &'static str, field: &'static str, value: &'static str| {
+            let router = router.clone();
+            async move {
+                let body = json!({ "patch": { field: value } });
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::PATCH)
+                            .uri("/api/v1/settings")
+                            .header("content-type", "application/json")
+                            .header("x-rt-client-id", client)
+                            .body(Body::from(body.to_string()))
+                            .expect("request"),
+                    )
+                    .await
+                    .expect("response");
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+                let json: Value = serde_json::from_slice(&bytes).expect("json");
+                (status, json)
+            }
+        };
+        let (phone, pc) = tokio::join!(
+            send("phone-1", "name1", "PhoneUser"),
+            send("pc-1", "name2", "PcChar")
+        );
+        assert_eq!(phone.0, StatusCode::OK, "{}", phone.1);
+        assert_eq!(pc.0, StatusCode::OK, "{}", pc.1);
+
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri("/api/v1/settings").body(Body::empty()).expect("request"))
+            .await
+            .expect("response");
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+        let settings: Value = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(settings["sillytavern"]["name1"], json!("PhoneUser"));
+        assert_eq!(settings["sillytavern"]["name2"], json!("PcChar"));
+
+        let mut seen_clients = Vec::new();
+        let mut last_revision = 0;
+        for _ in 0..2 {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(2), changes.recv())
+                .await
+                .expect("resource event arrives")
+                .expect("resource event");
+            assert_eq!(event.resource, "settings");
+            assert_eq!(event.action, "updated");
+            assert_eq!(event.target.as_deref(), Some("user"));
+            assert!(event.revision > last_revision);
+            last_revision = event.revision;
+            assert!(!event.timestamp.is_empty());
+            seen_clients.push(event.origin_client_id.expect("client id"));
+        }
+        seen_clients.sort();
+        assert_eq!(seen_clients, vec!["pc-1".to_string(), "phone-1".to_string()]);
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

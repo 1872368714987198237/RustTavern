@@ -13,7 +13,7 @@ pub mod scan;
 use tt_domain::models::world_info::WorldInfo;
 use tt_domain::models::world_info_entry::WorldInfoEntry;
 
-pub use scan::{Activation, ActivatedEntry, DepthEntries, GlobalScanData, Hooks, ScanRequest, TimedEffect, TimedEffectsState, activate};
+pub use scan::{Activation, ActivatedEntry, DepthEntries, EntryReport, GlobalScanData, Hooks, ScanRequest, TimedEffect, TimedEffectsState, activate};
 
 /// The books in scope, by where they were selected.
 #[derive(Debug, Clone, Default, PartialEq)]

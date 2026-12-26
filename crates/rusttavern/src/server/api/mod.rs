@@ -35,6 +35,7 @@ pub mod search;
 pub mod settings;
 pub mod slash;
 pub mod stream;
+pub mod sync_events;
 pub mod variables;
 pub mod worldinfo;
 pub mod worldinfo_activation;
