@@ -124,6 +124,17 @@ pub struct RegexApplyResponse {
     pub malformed: usize,
 }
 
+/// The stored file stem of a character card from its avatar filename.
+pub(crate) fn character_storage_stem(avatar: &str, fallback: &str) -> String {
+    let stem = avatar
+        .get(avatar.len().saturating_sub(4)..)
+        .filter(|suffix| suffix.eq_ignore_ascii_case(".png"))
+        .and_then(|_| avatar.get(..avatar.len() - 4))
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or(fallback);
+    stem.to_string()
+}
+
 /// The rules and the macros that apply to the chat a request describes.
 pub(crate) struct Resolved {
     pub scripts: ScriptSet,
@@ -151,6 +162,7 @@ pub(crate) async fn resolve(state: &AppState, scope: &ChatScope) -> Result<Resol
 
     let mut card = None;
     let mut card_json = None;
+    let mut storage_stem = None;
     if let Some(name) = scope.character.as_deref() {
         let loaded = state
             .services
@@ -164,11 +176,12 @@ pub(crate) async fn resolve(state: &AppState, scope: &ChatScope) -> Result<Resol
             loaded.avatar.clone(),
             json!({ "data": { "extensions": loaded.extensions } }),
         ));
+        storage_stem = Some(character_storage_stem(&loaded.avatar, name));
         card = Some(loaded);
     }
 
     let mut chat = None;
-    if let (Some(character), Some(file)) = (scope.character.as_deref(), scope.chat.as_deref()) {
+    if let (Some(character), Some(file)) = (storage_stem.as_deref(), scope.chat.as_deref()) {
         chat = Some(
             state
                 .services

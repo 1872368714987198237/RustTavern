@@ -457,6 +457,8 @@ impl CharacterService {
     pub async fn delete_character(&self, dto: DeleteCharacterDto) -> Result<(), ApplicationError> {
         tracing::debug!("Deleting character: {}", dto.name);
 
+        let character = self.repository.find_by_name(&dto.name).await?;
+        let storage_name = character.get_file_name();
         let execution_guard = self
             .chat_history_coordinator
             .lock_snapshot_execution()
@@ -464,9 +466,15 @@ impl CharacterService {
         self.chat_history_coordinator
             .invalidate_character(&dto.name)
             .await;
-        self.repository.delete(&dto.name, dto.delete_chats).await?;
+        self.chat_history_coordinator
+            .invalidate_character(&storage_name)
+            .await;
+        self.repository.delete(&storage_name, dto.delete_chats).await?;
         self.chat_history_coordinator
             .invalidate_character(&dto.name)
+            .await;
+        self.chat_history_coordinator
+            .invalidate_character(&storage_name)
             .await;
         drop(execution_guard);
         Ok(())
@@ -552,11 +560,12 @@ impl CharacterService {
             ));
         }
         let current = self.repository.find_by_name(&dto.name).await?;
+        let storage_name = current.get_file_name();
         let primary_lorebook = (!current.data.extensions.world.is_empty())
             .then_some(current.data.extensions.world.as_str());
         let character = self
             .repository
-            .replace_character(Path::new(&dto.file_path), &dto.name, primary_lorebook)
+            .replace_character(Path::new(&dto.file_path), &storage_name, primary_lorebook)
             .await?;
 
         Ok(CharacterDto::from(character))

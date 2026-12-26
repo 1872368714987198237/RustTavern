@@ -19,7 +19,7 @@ use tt_application::dto::character_dto::{
 use tt_application::dto::chat_dto::ChatSearchResultDto;
 use tt_domain::models::filename::sanitize_filename;
 
-use super::regex::body_error;
+use super::regex::{body_error, character_storage_stem};
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -116,10 +116,19 @@ pub async fn chats(
     log_api("list_character_chats");
     validate_character_name(&name)?;
     let state = app_state(&server).await?;
+    let character = state
+        .services
+        .character_service
+        .get_character(&name)
+        .await
+        .map_err(|error| {
+            ApiError::from(error).with_context(&format!("Failed to load character {name}"))
+        })?;
+    let storage_name = character_storage_stem(&character.avatar, &name);
     state
         .services
         .chat_service
-        .list_chat_summaries(Some(&name), false)
+        .list_chat_summaries(Some(&storage_name), false)
         .await
         .map(Json)
         .map_err(|error| {
