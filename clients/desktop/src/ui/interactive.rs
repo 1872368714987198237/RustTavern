@@ -1,140 +1,65 @@
-//! Right-hand panel, opened from the top bar: the D&D / COC dice tray and
-//! the open chat's interactive state with its version history.
+//! Right-hand panel, opened from the top bar: the D&D / COC dice tray, the
+//! open chat's interactive state with version rollback, and the tool-loop
+//! toggle.
 
-use egui::{Color32, Context, RichText, Sense, Stroke, Ui};
-
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable, button::*, checkbox::Checkbox, h_flex, switch::Switch, v_flex,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, FontWeight, Hsla, div, px};
 use serde_json::Value;
 
+use super::AppView;
 use crate::api::DiceResult;
-use crate::model::{App, Die, QUICK_DICE, dice_groups};
-use crate::theme::Theme;
+use crate::model::{Die, QUICK_DICE, dice_groups};
+use crate::theme::{Palette, palette};
 
-use super::{caption, pill};
-
-/// Colours of one die chip: (fill, text). A natural 20 on a d20 and every
-/// die of a critical success are gold, a natural 1 and every die of a fumble
+/// Colours of one die chip: `(fill, text)`. A natural 20 on a d20 and every
+/// die of a critical success are gold; a natural 1 and every die of a fumble
 /// crimson; a dropped die fades to its outline.
-pub fn die_colors(die: Die, result: &DiceResult, theme: &Theme) -> (Color32, Color32) {
+pub fn die_colors(die: Die, result: &DiceResult, p: &Palette) -> (Hsla, Hsla) {
     let hot = if result.is_critical_success || (die.sides == 20 && die.value == 20) {
-        Some(theme.gold)
+        Some(p.gold)
     } else if result.is_critical_failure || (die.sides == 20 && die.value == 1) {
-        Some(theme.crimson)
+        Some(p.crimson)
     } else {
         None
     };
     match (die.kept, hot) {
-        (true, Some(color)) => (color, theme.bg),
-        (true, None) => (theme.hover, theme.text),
-        (false, Some(color)) => (theme.panel, color),
-        (false, None) => (theme.panel, theme.muted),
+        (true, Some(color)) => (color, p.bg),
+        (true, None) => (p.hover, p.text),
+        (false, Some(color)) => (p.panel, color),
+        (false, None) => (p.panel, p.muted),
     }
 }
 
 /// One row per dice term, one chip per die.
-pub fn dice_chips(ui: &mut Ui, theme: &Theme, result: &DiceResult) {
-    for group in dice_groups(result) {
-        ui.horizontal(|ui| {
-            for die in group {
-                let (fill, text) = die_colors(die, result, theme);
-                ui.add(
-                    egui::Button::new(
-                        RichText::new(die.value.to_string())
-                            .monospace()
-                            .size(theme.small)
-                            .color(text),
-                    )
-                    .fill(fill)
-                    .stroke(Stroke::new(1.0_f32, theme.border))
-                    .corner_radius(8.0)
-                    .sense(Sense::hover()),
-                )
-                .on_hover_text(if die.kept { "计入" } else { "舍弃" });
-            }
-        });
-    }
+pub fn dice_chips(result: &DiceResult, p: &Palette) -> impl gpui_kit::IntoElement {
+    let groups: Vec<_> = dice_groups(result)
+        .into_iter()
+        .map(|group| {
+            let chips: Vec<_> = group
+                .into_iter()
+                .map(|die| {
+                    let (fill, text) = die_colors(die, result, p);
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(fill)
+                        .text_color(text)
+                        .child(die.value.to_string())
+                })
+                .collect();
+            h_flex().gap_1().flex_wrap().children(chips)
+        })
+        .collect();
+    v_flex().gap_1().children(groups)
 }
 
-/// `成功` / `失败`, the tier, and the critical lines, coloured.
-fn outcome(ui: &mut Ui, theme: &Theme, result: &DiceResult) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(format!("总计 {}", result.total))
-                .strong()
-                .size(theme.body * 1.25),
-        );
-        let verdict = if result.is_critical_success {
-            Some(("大成功", theme.gold))
-        } else if result.is_critical_failure {
-            Some(("大失败", theme.crimson))
-        } else {
-            match result.success {
-                Some(true) => Some(("成功", theme.ok)),
-                Some(false) => Some(("失败", theme.error)),
-                None => None,
-            }
-        };
-        if let Some((text, color)) = verdict {
-            ui.colored_label(color, text);
-        }
-        if let Some(tier) = &result.tier
-            && !tier.is_empty()
-        {
-            ui.colored_label(theme.accent, tier);
-        }
-    });
-    dice_chips(ui, theme, result);
-    if !result.summary.is_empty() {
-        ui.label(RichText::new(&result.summary).small().color(theme.muted));
-    }
-}
-
-fn dice(app: &mut App, ui: &mut Ui, theme: &Theme) {
-    caption(ui, theme, "骰子盘 · D&D / COC");
-    let mut roll = None;
-    ui.horizontal_wrapped(|ui| {
-        for (label, formula) in QUICK_DICE {
-            if pill(ui, theme, label, false)
-                .on_hover_text(formula)
-                .clicked()
-            {
-                roll = Some(formula);
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut app.tray.formula)
-                .hint_text("自定义公式")
-                .desired_width(96.0),
-        );
-        if ui.small_button("掷").clicked() {
-            roll = Some("");
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut app.tray.label)
-                .hint_text("名称（可选）")
-                .desired_width(96.0),
-        );
-        ui.label("DC");
-        ui.add(egui::TextEdit::singleline(&mut app.tray.dc).desired_width(40.0));
-        ui.label("≤");
-        ui.add(egui::TextEdit::singleline(&mut app.tray.target_under).desired_width(40.0));
-    })
-    .response
-    .on_hover_text("DC：总计 ≥ DC 为成功；≤：COC 式检定，总计 ≤ 目标为成功");
-    ui.checkbox(&mut app.tray.record_event, "记入互动事件");
-    if let Some(formula) = roll {
-        app.roll(formula);
-    }
-    if let Some(result) = &app.tray.last {
-        ui.add_space(6.0);
-        outcome(ui, theme, result);
-    }
-}
-
-/// A value as shown in the state table: strings bare, the rest as JSON.
 fn show(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -142,8 +67,7 @@ fn show(value: &Value) -> String {
     }
 }
 
-/// The leaves of a state object: (depth, key, value). A nested object gets
-/// a row of its own and its children below, one level deeper.
+/// The leaves of a state object: `(depth, key, value)`.
 pub fn rows(value: &Value) -> Vec<(usize, String, String)> {
     fn walk(value: &Value, depth: usize, out: &mut Vec<(usize, String, String)>) {
         let Value::Object(fields) = value else {
@@ -164,96 +88,277 @@ pub fn rows(value: &Value) -> Vec<(usize, String, String)> {
     out
 }
 
-fn state(app: &mut App, ui: &mut Ui, theme: &Theme) {
-    caption(ui, theme, "实时状态");
-    let Some(state) = &app.interactive else {
-        ui.label(
-            RichText::new("打开一个聊天后显示它的互动状态")
-                .small()
-                .color(theme.muted),
-        );
-        return;
-    };
-    ui.label(
-        RichText::new(format!(
-            "版本 v{} · {} 条历史",
-            state.version,
-            state.history.len()
-        ))
-        .small()
-        .color(theme.muted),
-    );
-    let leaves = rows(&state.state);
-    if leaves.is_empty() {
-        ui.label(
-            RichText::new("还没有状态：记入一次骰点，或让模型调用 update_state")
-                .small()
-                .color(theme.muted),
-        );
-    } else {
-        egui::Grid::new("interactive_state")
-            .num_columns(2)
-            .spacing([12.0, 3.0])
-            .striped(true)
-            .show(ui, |ui| {
-                for (depth, key, value) in &leaves {
-                    let indent = "  ".repeat(*depth);
-                    ui.label(
-                        RichText::new(format!("{indent}{key}"))
-                            .small()
-                            .color(theme.accent),
-                    );
-                    ui.add(egui::Label::new(RichText::new(value).small().monospace()).wrap());
-                    ui.end_row();
-                }
-            });
-    }
-    let mut back_to = None;
-    ui.add_space(4.0);
-    // Newest first: the first row undoes the latest change.
-    for snapshot in state.history.iter().rev() {
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!("回到 v{} · {}", snapshot.version, snapshot.reason))
-                        .small()
-                        .color(theme.muted),
-                )
-                .truncate(),
-            )
-            .on_hover_text(format!(
-                "{} · {}",
-                snapshot.source,
-                snapshot.timestamp.as_str()
-            ));
-            if ui.small_button("回滚").clicked() {
-                back_to = Some(snapshot.version);
-            }
-        });
-    }
-    if let Some(version) = back_to {
-        app.rollback(version);
-    }
-}
+pub fn render(view: &mut AppView, cx: &mut Context<AppView>) -> impl gpui_kit::IntoElement {
+    let p = *palette();
+    let panel_bg = cx.theme().sidebar;
+    let border = cx.theme().border;
+    let muted = cx.theme().muted_foreground;
 
-pub fn draw(app: &mut App, ctx: &Context, theme: &Theme) {
-    egui::SidePanel::right("interactive")
-        .resizable(true)
-        .default_width(340.0)
-        .width_range(280.0..=560.0)
-        .frame(
-            egui::Frame::default()
-                .fill(theme.panel)
-                .inner_margin(egui::Margin::symmetric(12, 10)),
+    let mut children: Vec<gpui_kit::AnyElement> = Vec::new();
+
+    // Header
+    children.push(
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("互动面板"),
+            )
+            .child(
+                Button::new("close-interactive")
+                    .ghost()
+                    .xsmall()
+                    .label("×")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.app.panel = false;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element(),
+    );
+
+    // ---- Dice tray ----
+    children.push(
+        div()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(muted)
+            .child("骰子盘 · D&D / COC")
+            .into_any_element(),
+    );
+
+    let quick: Vec<_> = QUICK_DICE
+        .iter()
+        .map(|(label, formula)| {
+            Button::new(format!("quick-die-{formula}"))
+                .outline()
+                .xsmall()
+                .label(*label)
+                .tooltip(*formula)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.sync_tray_from_inputs(cx);
+                    view.app.roll(formula);
+                    cx.notify();
+                }))
+        })
+        .collect();
+    children.push(h_flex().flex_wrap().gap_1().children(quick).into_any_element());
+
+    children.push(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(Input::new(&view.tray_formula).small().flex_1())
+            .child(
+                Button::new("roll-custom")
+                    .primary()
+                    .small()
+                    .label("掷")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.sync_tray_from_inputs(cx);
+                        view.app.roll("");
+                        cx.notify();
+                    })),
+            )
+            .into_any_element(),
+    );
+
+    children.push(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(Input::new(&view.tray_label).small().w(px(112.)))
+            .child(div().text_size(px(11.5)).text_color(muted).child("DC"))
+            .child(Input::new(&view.tray_dc).small().w(px(54.)))
+            .child(div().text_size(px(11.5)).text_color(muted).child("≤"))
+            .child(Input::new(&view.tray_target).small().w(px(54.)))
+            .into_any_element(),
+    );
+
+    children.push(
+        Checkbox::new("record-event")
+            .checked(view.app.tray.record_event)
+            .label("记入互动事件")
+            .on_change(cx.listener(|view, checked, _, cx| {
+                view.app.tray.record_event = *checked;
+                cx.notify();
+            }))
+            .into_any_element(),
+    );
+
+    if let Some(result) = view.app.tray.last.clone() {
+        let verdict = if result.is_critical_success {
+            Some(("大成功", p.gold))
+        } else if result.is_critical_failure {
+            Some(("大失败", p.crimson))
+        } else {
+            match result.success {
+                Some(true) => Some(("成功", p.ok)),
+                Some(false) => Some(("失败", p.error)),
+                None => None,
+            }
+        };
+        let mut outcome = h_flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("总计 {}", result.total)),
+            );
+        if let Some((text, color)) = verdict {
+            outcome = outcome.child(div().text_color(color).child(text));
+        }
+        if let Some(tier) = result.tier.clone().filter(|tier| !tier.is_empty()) {
+            outcome = outcome.child(div().text_color(p.accent).child(tier));
+        }
+        let mut card = v_flex()
+            .gap_1()
+            .p_2()
+            .rounded(px(8.))
+            .bg(p.bg)
+            .border_1()
+            .border_color(border)
+            .child(outcome)
+            .child(dice_chips(&result, &p));
+        if !result.summary.is_empty() {
+            card = card.child(div().text_size(px(11.5)).text_color(muted).child(result.summary.clone()));
+        }
+        children.push(card.into_any_element());
+    }
+
+    // ---- Interactive state & rollback ----
+    children.push(
+        div()
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(muted)
+            .child("实时状态")
+            .into_any_element(),
+    );
+
+    match view.app.interactive.clone() {
+        None => {
+            children.push(
+                div()
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child("打开一个聊天后显示它的互动状态")
+                    .into_any_element(),
+            );
+        }
+        Some(state) => {
+            children.push(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(muted)
+                    .child(format!(
+                        "版本 v{} · {} 条历史",
+                        state.version,
+                        state.history.len()
+                    ))
+                    .into_any_element(),
+            );
+            let leaves = rows(&state.state);
+            if leaves.is_empty() {
+                children.push(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(muted)
+                        .child("还没有状态：记入一次骰点，或让模型调用 update_state")
+                        .into_any_element(),
+                );
+            } else {
+                let value_rows: Vec<_> = leaves
+                    .into_iter()
+                    .map(|(depth, key, value)| {
+                        let indent = "  ".repeat(depth);
+                        h_flex()
+                            .gap_2()
+                            .items_start()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.accent)
+                                    .child(format!("{indent}{key}")),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                                    .font_family("monospace")
+                                    .child(value),
+                            )
+                    })
+                    .collect();
+                children.push(v_flex().gap_1().children(value_rows).into_any_element());
+            }
+            for snapshot in state.history.iter().rev() {
+                let version = snapshot.version;
+                children.push(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .text_color(muted)
+                                .child(format!("回到 v{version} · {}", snapshot.reason)),
+                        )
+                        .child(
+                            Button::new(format!("rollback-v{version}"))
+                                .outline()
+                                .xsmall()
+                                .label("回滚")
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.app.rollback(version);
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+
+    // ---- Tool loop toggle ----
+    children.push(
+        Switch::new("tools-loop-panel")
+            .checked(view.app.enable_tools)
+            .label("工具环")
+            .tooltip("允许模型掷骰、读写互动状态（generation/start 的 enable_tools）")
+            .on_change(cx.listener(|view, checked, _, cx| {
+                view.app.enable_tools = *checked;
+                cx.notify();
+            }))
+            .into_any_element(),
+    );
+
+    div()
+        .id("interactive-panel")
+        .w(px(330.))
+        .h_full()
+        .flex_none()
+        .bg(panel_bg)
+        .border_l_1()
+        .border_color(border)
+        .overflow_y_scroll()
+        .child(
+            v_flex()
+                .w_full()
+                .p_3()
+                .gap_3()
+                .children(children),
         )
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    dice(app, ui, theme);
-                    state(app, ui, theme);
-                });
-        });
 }
 
 #[cfg(test)]
@@ -266,11 +371,10 @@ mod tests {
 
     #[test]
     fn natural_twenty_and_one_are_gold_and_crimson_and_dropped_dice_fade() {
-        let theme = crate::theme::get();
+        let p = palette();
         let result: DiceResult = serde_json::from_value(json!({
-            "formula": "2d20kh1", "normalized": "2d20kh1", "label": null, "secret": false,
-            "total": 20, "terms": [], "is_critical_success": false, "is_critical_failure": false,
-            "dc": null, "target_under": null, "success": null, "tier": null, "summary": ""
+            "formula": "2d20kh1", "total": 20, "terms": [],
+            "is_critical_success": false, "is_critical_failure": false, "summary": ""
         }))
         .unwrap();
         let die = |value, kept| Die {
@@ -278,36 +382,16 @@ mod tests {
             kept,
             sides: 20,
         };
-        assert_eq!(
-            die_colors(die(20, true), &result, theme),
-            (theme.gold, theme.bg)
-        );
-        assert_eq!(
-            die_colors(die(1, true), &result, theme),
-            (theme.crimson, theme.bg)
-        );
-        assert_eq!(
-            die_colors(die(14, true), &result, theme),
-            (theme.hover, theme.text)
-        );
-        // A dropped die keeps a hint of what it would have been.
-        assert_eq!(
-            die_colors(die(20, false), &result, theme),
-            (theme.panel, theme.gold)
-        );
-        assert_eq!(
-            die_colors(die(4, false), &result, theme),
-            (theme.panel, theme.muted)
-        );
-        // A fumble colours every die, whatever its face.
+        assert_eq!(die_colors(die(20, true), &result, p), (p.gold, p.bg));
+        assert_eq!(die_colors(die(1, true), &result, p), (p.crimson, p.bg));
+        assert_eq!(die_colors(die(14, true), &result, p), (p.hover, p.text));
+        assert_eq!(die_colors(die(20, false), &result, p), (p.panel, p.gold));
+        assert_eq!(die_colors(die(4, false), &result, p), (p.panel, p.muted));
         let fumble = DiceResult {
             is_critical_failure: true,
             ..result.clone()
         };
-        assert_eq!(
-            die_colors(die(7, true), &fumble, theme),
-            (theme.crimson, theme.bg)
-        );
+        assert_eq!(die_colors(die(7, true), &fumble, p), (p.crimson, p.bg));
     }
 
     #[test]
@@ -316,13 +400,12 @@ mod tests {
             rows(
                 &json!({ "hp": 10, "hero": { "name": "Ada", "bag": { "gold": 3 } }, "tags": ["a"] })
             ),
-            // Keys come out sorted: JSON objects are maps.
             vec![
+                (0, "hp".to_string(), "10".to_string()),
                 (0, "hero".to_string(), String::new()),
+                (1, "name".to_string(), "Ada".to_string()),
                 (1, "bag".to_string(), String::new()),
                 (2, "gold".to_string(), "3".to_string()),
-                (1, "name".to_string(), "Ada".to_string()),
-                (0, "hp".to_string(), "10".to_string()),
                 (0, "tags".to_string(), "[\"a\"]".to_string()),
             ]
         );

@@ -1,116 +1,485 @@
-//! The message list: only the bubbles in view are laid out. Tool calls are
-//! drawn as collapsible cards above the reply, live from the stream or
-//! stored in `extra.tool_runs`.
+//! The virtualized message list. Only the bubbles in view are built and laid
+//! out (`v_virtual_list`), so a 500+ message chat stays cheap. Tool calls are
+//! rendered as collapsible cards above the reply; a `card_kind: "dice"` result
+//! gets the D&D dice-chip layout (NAT 20 gold, NAT 1 crimson).
 
-use egui::{Align, Layout, Margin, RichText, Stroke, Ui};
+use std::rc::Rc;
 
+use gpui_kit::component::{Sizable, button::*, h_flex, v_flex, v_virtual_list};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, ClipboardItem, Context, FontWeight, Size, Window, div, px};
+
+use super::AppView;
 use crate::api::{DiceResult, Message, ToolRun};
 use crate::markdown;
-use crate::model::{App, Live};
-use crate::theme::Theme;
+use crate::model::Live;
+use crate::theme::palette;
 
-/// Rough height before a row was ever drawn: characters per line at the
-/// bubble width, times the line height, plus the bubble's own margins.
-fn estimate(row: usize, messages: &[Message]) -> f32 {
-    // The streaming bubble is the row past the history.
-    let chars = messages
-        .get(row)
-        .map_or(400.0, |message| message.mes.chars().count() as f32);
-    let lines = (chars / 34.0).ceil().max(1.0);
-    lines * 25.0 + 70.0
+fn text_lines(chars: usize, chars_per_line: f32) -> f32 {
+    ((chars as f32) / chars_per_line).ceil().max(1.0)
 }
 
-pub fn draw(app: &mut App, ui: &mut Ui, theme: &Theme) {
-    let live = app.live.as_ref();
-    let messages = app
-        .chat
+fn markdown_height(text: &str, content_width: f32, reasoning_open: bool) -> f32 {
+    let cpl = (content_width / 11.0).max(16.0);
+    let mut height = 0.0;
+    for block in markdown::parse_message(text) {
+        height += match block {
+            markdown::Block::Think(body) => {
+                if reasoning_open {
+                    34.0 + text_lines(body.chars().count(), cpl) * 21.0
+                } else {
+                    30.0
+                }
+            }
+            markdown::Block::Heading(level, text) => {
+                12.0 + match level {
+                    1 => 30.0,
+                    2 => 26.0,
+                    _ => 23.0,
+                } + text_lines(text.chars().count(), cpl) * 22.0
+            }
+            markdown::Block::Paragraph(text) => {
+                6.0 + text_lines(text.chars().count(), cpl) * 22.0
+            }
+            markdown::Block::Code { code, .. } => {
+                42.0 + code.lines().count().max(1) as f32 * 18.0
+            }
+            markdown::Block::Quote(text) => 18.0 + text_lines(text.chars().count(), cpl) * 22.0,
+            markdown::Block::List(items) => items
+                .iter()
+                .map(|item| 8.0 + text_lines(item.chars().count(), cpl) * 22.0)
+                .sum(),
+            markdown::Block::Table(rows) => rows.len() as f32 * 28.0 + 10.0,
+            markdown::Block::Rule => 14.0,
+        };
+    }
+    height.max(24.0)
+}
+
+fn estimate_message(message: &Message, content_width: f32) -> f32 {
+    let extra = message.extra.as_ref();
+    let runs = extra.map_or(0, |extra| extra.tool_runs.len());
+    let reasoning = extra.and_then(|extra| extra.reasoning.as_deref());
+    let reasoning_h = if reasoning.is_some_and(|r| !r.trim().is_empty()) {
+        32.0
+    } else {
+        0.0
+    };
+    let tools_h = runs as f32 * 30.0;
+    let header = if message.is_system { 0.0 } else { 64.0 };
+    header
+        + reasoning_h
+        + tools_h
+        + markdown_height(&message.mes, content_width, false)
+        + 14.0
+}
+
+fn estimate_live(live: &Live, content_width: f32) -> f32 {
+    let reasoning = if live.reasoning.is_empty() {
+        ""
+    } else {
+        live.reasoning.as_str()
+    };
+    let reasoning_h = if reasoning.is_empty() {
+        0.0
+    } else {
+        markdown_height(reasoning, content_width, true) + 36.0
+    };
+    let tools_h = live.runs.len() as f32 * 34.0;
+    64.0 + reasoning_h + tools_h + markdown_height(&live.text, content_width, true) + 20.0
+}
+
+/// Recomputes conservative row heights only when the chat, message count,
+/// live text length or window width changed. No work on static frames.
+pub(super) fn ensure_sizes(view: &mut AppView, window: &mut Window, _cx: &mut Context<AppView>) {
+    let width = window.viewport_size().width.as_f32();
+    let messages = view.app.chat.as_ref().map(|chat| chat.messages.len()).unwrap_or(0);
+    let live_len = view.app.live.as_ref().map_or(0, |live| live.text.len());
+    let live_reasoning = view
+        .app
+        .live
         .as_ref()
-        .map_or(&[][..], |chat| chat.messages.as_slice());
-    let count = messages.len() + usize::from(live.is_some());
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
-            ui.add_space(14.0);
-            app.rows.show(
-                ui,
-                count,
-                |row| estimate(row, messages),
-                |ui, row| {
-                    ui.add_space(6.0);
-                    if let Some(message) = messages.get(row) {
-                        stored(ui, theme, message, row);
-                    } else if let Some(live) = live {
-                        let name = app
-                            .chat
-                            .as_ref()
-                            .map_or("", |chat| chat.character_name.as_str());
-                        streaming(ui, theme, name, live);
-                    }
-                },
-            );
-            ui.add_space(10.0);
-        });
-}
-
-fn stored(ui: &mut Ui, theme: &Theme, message: &Message, row: usize) {
-    if message.is_system {
-        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-            ui.add_space(ui.available_width() * 0.2);
-            let mut job = markdown::inline(&message.mes, theme.small, theme);
-            job.wrap.max_width = ui.available_width() * 0.6;
-            ui.label(job);
-        });
+        .map_or(0, |live| live.reasoning.len());
+    let key = (
+        view.app.chat_file.clone().unwrap_or_default(),
+        messages,
+        live_len,
+        live_reasoning,
+        width.round() as u32,
+    );
+    if view.sizes_key == key {
         return;
     }
-    let extra = message.extra.as_ref();
-    let tokens = extra
-        .and_then(|extra| extra.token_count)
-        .map(|tokens| format!("{tokens} tok"));
-    bubble(
-        ui,
-        theme,
-        &message.name,
-        message.is_user,
-        &[
+    view.sizes_key = key;
+    let content_width = (width * 0.62).clamp(320.0, 760.0);
+    let mut sizes: Vec<Size<gpui_kit::Pixels>> = Vec::with_capacity(messages + 1);
+    if let Some(chat) = &view.app.chat {
+        for message in &chat.messages {
+            let height = if message.is_system {
+                markdown_height(&message.mes, content_width * 0.6, false) + 20.0
+            } else {
+                estimate_message(message, content_width)
+            };
+            sizes.push(Size {
+                width: px(width),
+                height: px(height.max(44.0)),
+            });
+        }
+    }
+    if let Some(live) = &view.app.live {
+        sizes.push(Size {
+            width: px(width),
+            height: px(estimate_live(live, content_width).max(64.0)),
+        });
+    }
+    view.item_sizes = Rc::new(sizes);
+}
+
+pub fn render(
+    view: &mut AppView,
+    window: &mut Window,
+    cx: &mut Context<AppView>,
+) -> impl gpui_kit::IntoElement {
+    let _ = window;
+    let p = *palette();
+    let count = view.item_sizes.len();
+    let empty = count == 0;
+    let scroll = view.messages_scroll.clone();
+    let list = v_virtual_list(
+        cx.entity(),
+        "messages",
+        view.item_sizes.clone(),
+        |view, range, window, cx| view.render_messages(range, window, cx),
+    )
+    .track_scroll(&scroll);
+
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .bg(p.bg)
+        .when(empty, |this| {
+            this.flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child("选择左侧角色开始聊天，或点「＋ 纯助手新话题」"),
+                )
+        })
+        .when(!empty, |this| this.child(list))
+}
+
+impl AppView {
+    /// Renders the visible range of the virtualized chat list.
+    pub(super) fn render_messages(
+        &mut self,
+        range: std::ops::Range<usize>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::with_capacity(range.len());
+        for row in range {
+            out.push(self.render_row(row, cx));
+        }
+        out
+    }
+
+    fn render_row(&mut self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let stored = self
+            .app
+            .chat
+            .as_ref()
+            .and_then(|chat| chat.messages.get(row).cloned());
+        if let Some(message) = stored {
+            return self.stored_bubble(row, message, cx);
+        }
+        let live = self.app.live.clone();
+        let name = self
+            .app
+            .chat
+            .as_ref()
+            .map(|chat| chat.character_name.clone())
+            .unwrap_or_default();
+        match live {
+            Some(live) => self.live_bubble(row, &name, &live, cx),
+            None => div()
+                .w_full()
+                .h(px(40.))
+                .child(div().text_size(px(12.)).text_color(palette().muted).child(""))
+                .into_any_element(),
+        }
+    }
+
+    fn stored_bubble(
+        &mut self,
+        row: usize,
+        message: Message,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *palette();
+        if message.is_system {
+            return h_flex()
+                .w_full()
+                .justify_center()
+                .px_6()
+                .py_2()
+                .child(
+                    div()
+                        .max_w(px(520.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child(markdown::inline_el(&message.mes, &p)),
+                )
+                .into_any_element();
+        }
+        let extra = message.extra.as_ref();
+        let meta = [
+            extra.and_then(|extra| extra.model.clone()),
             extra
-                .and_then(|extra| extra.model.as_deref())
-                .map(str::to_string),
-            tokens,
+                .and_then(|extra| extra.token_count)
+                .map(|tokens| format!("{tokens} tok")),
             (!message.send_date.is_empty()).then(|| message.send_date.clone()),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
-        .join(" · "),
-        extra.and_then(|extra| extra.reasoning.as_deref()),
-        extra.map_or(&[][..], |extra| extra.tool_runs.as_slice()),
-        row,
-        false,
-        &message.mes,
-    );
-}
+        .join(" · ");
+        let reasoning = extra.and_then(|extra| extra.reasoning.clone());
+        let runs = extra.map(|extra| extra.tool_runs.clone()).unwrap_or_default();
+        self.bubble(
+            row,
+            &message.name,
+            message.is_user,
+            &meta,
+            reasoning.as_deref(),
+            &runs,
+            false,
+            &message.mes,
+            cx,
+        )
+    }
 
-fn streaming(ui: &mut Ui, theme: &Theme, name: &str, live: &Live) {
-    bubble(
-        ui,
-        theme,
-        name,
-        false,
-        &if live.estimated_prompt_tokens > 0 {
+    fn live_bubble(&mut self, row: usize, name: &str, live: &Live, cx: &mut Context<Self>) -> AnyElement {
+        let meta = if live.estimated_prompt_tokens > 0 {
             format!("生成中 · 提示词约 {} tok", live.estimated_prompt_tokens)
         } else {
             "生成中".to_string()
-        },
-        (!live.reasoning.is_empty()).then_some(live.reasoning.as_str()),
-        &live.runs,
-        usize::MAX,
-        true,
-        &live.text,
-    );
+        };
+        let reasoning = (!live.reasoning.is_empty()).then_some(live.reasoning.as_str());
+        self.bubble(
+            row,
+            name,
+            false,
+            &meta,
+            reasoning,
+            &live.runs,
+            true,
+            &live.text,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bubble(
+        &mut self,
+        row: usize,
+        name: &str,
+        is_user: bool,
+        meta: &str,
+        reasoning: Option<&str>,
+        runs: &[ToolRun],
+        streaming: bool,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *palette();
+        let bubble_bg = if is_user { p.bubble_user } else { p.bubble_ai };
+        let bubble_border = if is_user {
+            p.accent
+        } else {
+            p.border
+        };
+
+        let mut blocks: Vec<AnyElement> = Vec::new();
+        blocks.push(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if is_user { p.text } else { p.accent })
+                        .child(name.to_string()),
+                )
+                .when(!meta.is_empty(), |this| {
+                    this.child(div().text_size(px(11.)).text_color(p.muted).child(meta.to_string()))
+                })
+                .into_any_element(),
+        );
+
+        if let Some(reasoning) = reasoning.filter(|r| !r.trim().is_empty()) {
+            let key = ((row as u64) << 8) | 1;
+            let default_open = streaming;
+            let open = default_open ^ self.toggled.contains(&key);
+            let header = div()
+                .id(format!("reasoning-hdr-{row}"))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .text_size(px(12.))
+                .text_color(p.reasoning)
+                .child(format!("{} 思考过程", if open { "▾" } else { "▸" }))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !view.toggled.insert(key) {
+                        view.toggled.remove(&key);
+                    }
+                    cx.notify();
+                }));
+            let mut card = v_flex()
+                .gap_1()
+                .p_2()
+                .rounded(px(8.))
+                .bg(p.reasoning_bg)
+                .border_1()
+                .border_color(p.border)
+                .child(header);
+            if open {
+                card = card.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(p.reasoning)
+                        .child(markdown::inline_el(reasoning, &p)),
+                );
+            }
+            blocks.push(card.into_any_element());
+        }
+
+        if !runs.is_empty() {
+            for (n, run) in runs.iter().enumerate() {
+                let key = ((row as u64) << 8) | (2 + n as u64);
+                let dice = (run.card_kind.as_deref() == Some("dice"))
+                    .then(|| serde_json::from_value::<DiceResult>(run.data.clone()).ok())
+                    .flatten();
+                let default_open = run.ok.is_none() || dice.is_some();
+                let open = default_open ^ self.toggled.contains(&key);
+                let (mark, color) = status(run, &p);
+                let title = format!(
+                    "{} {} · {mark}",
+                    if dice.is_some() { "骰" } else { "工具" },
+                    run.name
+                );
+                let header = div()
+                    .id(format!("tool-hdr-{row}-{n}"))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(color)
+                    .child(format!("{} {title}", if open { "▾" } else { "▸" }))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !view.toggled.insert(key) {
+                            view.toggled.remove(&key);
+                        }
+                        cx.notify();
+                    }));
+                let mut card = v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded(px(8.))
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(header);
+                if open {
+                    if let Some(result) = &dice {
+                        card = card.child(super::interactive::dice_chips(result, &p));
+                        if !result.summary.is_empty() {
+                            card = card.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted)
+                                    .child(result.summary.clone()),
+                            );
+                        }
+                    }
+                    if !run.arguments.is_empty() {
+                        card = card.child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_family("monospace")
+                                .text_color(p.muted)
+                                .child(pretty(&run.arguments)),
+                        );
+                    }
+                    if !run.content.is_empty() && dice.is_none() {
+                        card = card.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(p.muted)
+                                .child(run.content.clone()),
+                        );
+                    }
+                }
+                blocks.push(card.into_any_element());
+            }
+        }
+
+        blocks.push(markdown::render(text, cx, &p));
+
+        let footer = h_flex()
+            .items_center()
+            .gap_2()
+            .when(streaming, |this| {
+                this.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(p.muted)
+                        .child(format!("{} 字 · 生成中", text.chars().count())),
+                )
+            })
+            .when(!text.is_empty(), |this| {
+                let text = text.to_string();
+                this.child(
+                    Button::new(format!("copy-msg-{row}"))
+                        .ghost()
+                        .xsmall()
+                        .label("复制")
+                        .tooltip("复制这条消息")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                        }),
+                )
+            });
+        blocks.push(footer.into_any_element());
+
+        let bubble = v_flex()
+            .max_w(px(780.))
+            .p_3()
+            .gap_2()
+            .rounded(px(14.))
+            .bg(bubble_bg)
+            .border_1()
+            .border_color(bubble_border)
+            .children(blocks);
+
+        let wrapper = if is_user {
+            h_flex().w_full().justify_end().px_4().py_1()
+        } else {
+            h_flex().w_full().justify_start().px_4().py_1()
+        };
+        wrapper.child(bubble).into_any_element()
+    }
 }
 
-/// The arguments as the model sent them, indented when they are JSON.
 fn pretty(arguments: &str) -> String {
     serde_json::from_str::<serde_json::Value>(arguments)
         .ok()
@@ -118,185 +487,34 @@ fn pretty(arguments: &str) -> String {
         .unwrap_or_else(|| arguments.to_string())
 }
 
-/// (title mark, colour) of a run's state.
-fn status(run: &ToolRun, theme: &Theme) -> (&'static str, egui::Color32) {
+/// `(status label, colour)` of one tool run.
+pub fn status(run: &ToolRun, p: &crate::theme::Palette) -> (&'static str, gpui_kit::Hsla) {
     match run.ok {
-        Some(true) => ("成功", theme.ok),
-        Some(false) => ("失败", theme.error),
-        None => ("运行中", theme.muted),
+        Some(true) => ("成功", p.ok),
+        Some(false) => ("失败", p.error),
+        None => ("运行中", p.muted),
     }
-}
-
-/// One collapsible card per tool call. A dice result (`card_kind: "dice"`)
-/// is laid out as dice chips; anything else shows its arguments and output.
-fn tool_cards(ui: &mut Ui, theme: &Theme, runs: &[ToolRun], id: usize) {
-    for (n, run) in runs.iter().enumerate() {
-        let dice = (run.card_kind.as_deref() == Some("dice"))
-            .then(|| serde_json::from_value::<DiceResult>(run.data.clone()).ok())
-            .flatten();
-        let (mark, color) = status(run, theme);
-        let title = RichText::new(format!(
-            "{} {} · {mark}",
-            if dice.is_some() { "骰" } else { "工具" },
-            run.name
-        ))
-        .size(theme.small)
-        .color(color);
-        egui::CollapsingHeader::new(title)
-            .id_salt(("tool", id, n))
-            // A running call and a dice result are what the reader wants now.
-            .default_open(run.ok.is_none() || dice.is_some())
-            .show_unindented(ui, |ui| {
-                if let Some(result) = &dice {
-                    super::interactive::dice_chips(ui, theme, result);
-                    ui.label(RichText::new(&result.summary).small().color(theme.muted));
-                }
-                if !run.arguments.is_empty() {
-                    ui.add(
-                        egui::Label::new(RichText::new(pretty(&run.arguments)).small().monospace())
-                            .wrap(),
-                    );
-                }
-                if !run.content.is_empty() && dice.is_none() {
-                    ui.add(
-                        egui::Label::new(RichText::new(&run.content).small().color(theme.muted))
-                            .wrap(),
-                    );
-                }
-            });
-        ui.add_space(2.0);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn bubble(
-    ui: &mut Ui,
-    theme: &Theme,
-    name: &str,
-    is_user: bool,
-    meta: &str,
-    reasoning: Option<&str>,
-    runs: &[ToolRun],
-    id: usize,
-    streaming: bool,
-    text: &str,
-) {
-    let layout = if is_user {
-        Layout::right_to_left(Align::Min)
-    } else {
-        Layout::left_to_right(Align::Min)
-    };
-    // The alignment wrapper holds one vertical block, so the bubble hugs
-    // its text on the user's side and stacks header / body / footer.
-    ui.with_layout(layout, |ui| {
-        ui.set_max_width((ui.available_width() * 0.86).min(840.0));
-        bubble_body(
-            ui, theme, name, is_user, meta, reasoning, runs, id, streaming, text,
-        );
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn bubble_body(
-    ui: &mut Ui,
-    theme: &Theme,
-    name: &str,
-    is_user: bool,
-    meta: &str,
-    reasoning: Option<&str>,
-    runs: &[ToolRun],
-    id: usize,
-    streaming: bool,
-    text: &str,
-) {
-    let fill = if is_user {
-        theme.bubble_user
-    } else {
-        theme.bubble_ai
-    };
-    let stroke = if is_user {
-        Stroke::new(1.0_f32, theme.accent.linear_multiply(0.5))
-    } else {
-        Stroke::new(1.0_f32, theme.border)
-    };
-    egui::Frame::default()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(16.0)
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(name)
-                            .size(theme.small)
-                            .strong()
-                            .color(if is_user { theme.text } else { theme.accent }),
-                    );
-                    if !meta.is_empty() {
-                        ui.label(RichText::new(meta).size(theme.small).color(theme.muted));
-                    }
-                });
-                if let Some(reasoning) = reasoning.filter(|reasoning| !reasoning.trim().is_empty())
-                {
-                    egui::CollapsingHeader::new(
-                        RichText::new("思考过程")
-                            .size(theme.small)
-                            .color(theme.reasoning),
-                    )
-                    .id_salt(("reasoning", id))
-                    .default_open(streaming)
-                    .show_unindented(ui, |ui| {
-                        let mut job = markdown::inline(reasoning, theme.small, theme);
-                        job.wrap.max_width = ui.available_width().max(1.0);
-                        ui.label(job);
-                    });
-                    ui.add_space(4.0);
-                }
-                if !runs.is_empty() {
-                    tool_cards(ui, theme, runs, id);
-                }
-                markdown::draw(ui, text, theme);
-                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                    if streaming {
-                        ui.label(
-                            RichText::new(format!("{} 字 · 生成中", text.chars().count()))
-                                .size(theme.small)
-                                .color(theme.muted),
-                        );
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("复制").size(theme.small)).frame(false),
-                        )
-                        .on_hover_text("复制这条消息")
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(text.to_string());
-                    }
-                });
-            })
-        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::palette;
 
     #[test]
     fn a_run_is_running_successful_or_failed() {
-        let theme = crate::theme::get();
+        let p = palette();
         let run = ToolRun::default();
-        assert_eq!(status(&run, theme), ("运行中", theme.muted));
+        assert_eq!(status(&run, p), ("运行中", p.muted));
         assert_eq!(
             status(
                 &ToolRun {
                     ok: Some(true),
                     ..run.clone()
                 },
-                theme
+                p
             ),
-            ("成功", theme.ok)
+            ("成功", p.ok)
         );
         assert_eq!(
             status(
@@ -304,9 +522,9 @@ mod tests {
                     ok: Some(false),
                     ..run
                 },
-                theme
+                p
             ),
-            ("失败", theme.error)
+            ("失败", p.error)
         );
     }
 
@@ -318,5 +536,20 @@ mod tests {
         );
         assert_eq!(pretty(""), "");
         assert_eq!(pretty("not json"), "not json");
+    }
+
+    #[test]
+    fn row_height_estimates_grow_with_content() {
+        let short = Message {
+            name: "A".to_string(),
+            mes: "hi".to_string(),
+            ..Message::default()
+        };
+        let long = Message {
+            name: "A".to_string(),
+            mes: "line\n".repeat(80),
+            ..Message::default()
+        };
+        assert!(estimate_message(&long, 600.0) > estimate_message(&short, 600.0));
     }
 }

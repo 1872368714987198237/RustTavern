@@ -3,17 +3,19 @@
 //! The UI thread never blocks on the network: it posts [`Job`]s and applies
 //! the [`Effect`]s that come back on the next frame.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::api::{
-    ApiError, Assistant, Character, Chat, ChatSummary, Client, Connection, Connections, DiceResult,
-    DiceRoll, InteractiveState, Message, MessageExtra, QuickSwitch, ReactionMode, Rolled, Started,
-    StreamFrame, ToolRun,
+    ApiError, Assistant, BackupCreated, BackupItem, BackupRestored, BackupsList, Character, Chat,
+    ChatSummary, CherryImportSummary, Client, Connection, Connections, DiceResult, DiceRoll,
+    GlobalEvent, InteractiveState, Message, MessageExtra, QuickSwitch, ReactionMode,
+    ResourceChanged, Rolled, Started, StreamFrame, ToolRun,
 };
-use crate::virtual_list::RowList;
 
 /// Reasoning efforts offered in the quick-switch menu; `""` is the server's
 /// "auto" (no effort sent).
@@ -178,6 +180,23 @@ pub enum JobKind {
         character: String,
         chat: String,
     },
+    Backups {
+        character: Option<String>,
+        chat: Option<String>,
+    },
+    CreateBackup {
+        character: String,
+        chat: String,
+    },
+    RestoreBackup {
+        file_name: String,
+        character: String,
+        chat: String,
+    },
+    ImportCherry {
+        data: Value,
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -215,6 +234,12 @@ pub enum Effect {
     /// The state after a patch or a rollback.
     StateWritten(Result<InteractiveState, ApiError>),
     Consumed(Result<(), ApiError>),
+    Backups(Result<BackupsList, ApiError>),
+    BackupCreated(Result<BackupCreated, ApiError>),
+    BackupRestored(Result<BackupRestored, ApiError>),
+    CherryImported(Result<CherryImportSummary, ApiError>),
+    /// A `resource_changed` frame from another device on `/api/v1/events`.
+    Remote(ResourceChanged),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,6 +247,15 @@ pub enum Link {
     Checking,
     Online,
     Offline(String),
+}
+
+/// An automatic retry scheduled by the generation engine (`retry_scheduled`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryNotice {
+    pub attempt: u32,
+    pub max_retries: u32,
+    pub delay_ms: u64,
+    pub reason: String,
 }
 
 /// The reply being streamed, drawn as the last bubble.
@@ -234,6 +268,8 @@ pub struct Live {
     pub reasoning: String,
     /// Tool calls as they arrive; a run is complete once `ok` is set.
     pub runs: Vec<ToolRun>,
+    /// Set while an auto-retry countdown is pending; cleared on the next delta.
+    pub retry: Option<RetryNotice>,
 }
 
 /// The dice tray of the interactive panel.
@@ -254,6 +290,27 @@ pub enum Modal {
     None,
     Connection,
     Settings,
+    Backups,
+    CherryImport,
+}
+
+/// Sends an effect to the view and wakes it through the async channel. Only
+/// called from the API worker / stream / events threads; never mutates GPUI
+/// state directly.
+#[derive(Debug, Clone)]
+struct EffectSender {
+    tx: Sender<Effect>,
+    wake: Option<async_channel::Sender<()>>,
+}
+
+impl EffectSender {
+    fn send(&self, effect: Effect) -> bool {
+        let sent = self.tx.send(effect).is_ok();
+        if sent && let Some(wake) = &self.wake {
+            let _ = wake.try_send(());
+        }
+        sent
+    }
 }
 
 #[derive(Debug)]
@@ -286,25 +343,56 @@ pub struct App {
     pub server: Option<crate::server_launcher::Server>,
     /// The assistant topic to open once the character list has arrived.
     assistant_target: Option<(String, Option<String>)>,
-    /// The connection as edited in the modal; applied on save.
-    pub draft: Connection,
-    pub filter: String,
     pub notice: Option<(String, bool)>,
-    pub rows: RowList,
-    rows_file: String,
+    /// Known server URLs for the sidebar quick switcher.
+    pub servers: Vec<String>,
+    /// Cold backups (for the open chat, or all when no chat is open).
+    pub backups: Vec<BackupItem>,
+    pub backups_error: Option<String>,
+    /// Last Cherry Studio dry-run / import summary.
+    pub cherry_preview: Option<CherryImportSummary>,
+    event_cancel: Option<Arc<AtomicBool>>,
+    event_connection: Option<String>,
     /// The user message shown before the server confirms it was appended.
     optimistic: Option<usize>,
     tx: Sender<Job>,
-    effect_tx: Sender<Effect>,
+    effect_tx: EffectSender,
     rx: Receiver<Effect>,
     pending: usize,
 }
 
+/// Outcome of draining the effect queue.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Drain {
+    pub any: bool,
+    pub stream: bool,
+    pub active: bool,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.stop_events_listener();
+    }
+}
+
 impl App {
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::new_inner(None)
+    }
+
+    /// Creates the app with an async wake channel fired whenever the worker,
+    /// a stream reader, or the events listener queues an effect. The GPUI
+    /// view awaits this channel instead of polling.
+    pub fn new_with_wake(wake: async_channel::Sender<()>) -> Self {
+        Self::new_inner(Some(wake))
+    }
+
+    fn new_inner(wake: Option<async_channel::Sender<()>>) -> Self {
         let (tx, rx) = mpsc::channel();
         let (effects, effect_rx) = mpsc::channel::<Effect>();
-        let worker_tx = effects.clone();
+        let effect_tx = EffectSender { tx: effects, wake };
+        let worker_tx = effect_tx.clone();
         std::thread::Builder::new()
             .name("rusttavern-api".to_string())
             .spawn(move || worker(rx, worker_tx))
@@ -334,14 +422,16 @@ impl App {
             enable_tools: true,
             server: None,
             assistant_target: None,
-            draft: Connection::local(),
-            filter: String::new(),
             notice: None,
-            rows: RowList::default(),
-            rows_file: String::new(),
+            servers: vec![Connection::local().base_url],
+            backups: Vec::new(),
+            backups_error: None,
+            cherry_preview: None,
+            event_cancel: None,
+            event_connection: None,
             optimistic: None,
             tx,
-            effect_tx: effects,
+            effect_tx,
             rx: effect_rx,
             pending: 0,
         };
@@ -349,6 +439,8 @@ impl App {
             Ok(connection) => app.connection = connection,
             Err(message) => app.notify(message, true),
         }
+        let current = app.connection.base_url.clone();
+        app.remember_server(&current);
         app.server = crate::server_launcher::auto_start(&app.connection);
         app.connect();
         app
@@ -496,20 +588,123 @@ impl App {
         self.notice = Some((message.into(), error));
     }
 
+    /// The URL opened by the "浏览器 WebUI" button: the server's web root.
+    pub fn webui_url(&self) -> String {
+        let base = self.connection.base_url.trim().trim_end_matches('/');
+        format!("{base}/")
+    }
+
+    fn remember_server(&mut self, url: &str) {
+        let url = url.trim().trim_end_matches('/').to_string();
+        if !url.is_empty() && !self.servers.contains(&url) {
+            self.servers.push(url);
+        }
+    }
+
+    /// Switches the active server (e.g. local PC ↔ phone Termux LAN IP) and
+    /// reconnects with the saved credentials.
+    pub fn switch_server(&mut self, url: &str) {
+        if self.connection.base_url.trim_end_matches('/') == url.trim_end_matches('/') {
+            return;
+        }
+        let mut connection = self.connection.clone();
+        connection.base_url = url.trim().trim_end_matches('/').to_string();
+        self.apply_connection(connection);
+    }
+
+    /// Fetches cold backups for the open chat (or all when none is open).
+    pub fn refresh_backups(&mut self) {
+        let (character, chat) = self.scope().unzip();
+        self.post(JobKind::Backups { character, chat });
+    }
+
+    /// Creates an explicit cold backup of the open chat.
+    pub fn create_backup(&mut self) {
+        let Some((character, chat)) = self.scope() else {
+            self.notify("先打开一个聊天再创建冷备份", true);
+            return;
+        };
+        self.post(JobKind::CreateBackup { character, chat });
+    }
+
+    /// Restores one cold backup into the open chat; the server first saves a
+    /// safety backup of the live chat.
+    pub fn restore_backup(&mut self, file_name: &str) {
+        let Some((character, chat)) = self.scope() else {
+            self.notify("先打开一个聊天再回滚冷备份", true);
+            return;
+        };
+        self.post(JobKind::RestoreBackup {
+            file_name: file_name.to_string(),
+            character,
+            chat,
+        });
+    }
+
+    /// Sends a Cherry Studio JSON document for a dry-run preview or a real
+    /// import (`POST /api/v1/import/cherry-studio`).
+    pub fn import_cherry(&mut self, data: Value, dry_run: bool) {
+        self.post(JobKind::ImportCherry { data, dry_run });
+    }
+
+    fn ensure_events_listener(&mut self) {
+        let identity = self.connection.base_url.clone();
+        if self.event_cancel.is_some() && self.event_connection.as_deref() == Some(identity.as_str())
+        {
+            return;
+        }
+        self.stop_events_listener();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.event_cancel = Some(cancel.clone());
+        self.event_connection = Some(identity);
+        let connection = self.connection.clone();
+        let tx = self.effect_tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("rusttavern-events".to_string())
+            .spawn(move || {
+                while !cancel.load(Ordering::Relaxed) {
+                    let result = Client::new(&connection).stream_events(&cancel, |event| {
+                        if let GlobalEvent::ResourceChanged(changed) = event {
+                            tx.send(Effect::Remote(changed));
+                        }
+                    });
+                    if result.is_err() && !cancel.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(1500));
+                    }
+                }
+            });
+        if spawned.is_err() {
+            self.event_cancel = None;
+            self.event_connection = None;
+        }
+    }
+
+    fn stop_events_listener(&mut self) {
+        if let Some(cancel) = self.event_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.event_connection = None;
+    }
+
     pub fn character(&self) -> Option<&Character> {
         self.characters.get(self.selected?)
     }
 
-    /// Applies the effects that arrived since the last frame; `true` while
-    /// a reply is streaming or an answer is still outstanding.
-    pub fn poll(&mut self) -> bool {
+    /// Applies every effect that arrived since the last wake-up.
+    pub fn drain(&mut self) -> Drain {
+        let mut out = Drain::default();
         while let Ok(effect) = self.rx.try_recv() {
             if !matches!(effect, Effect::Stream(_)) {
                 self.pending = self.pending.saturating_sub(1);
             }
+            if matches!(effect, Effect::Stream(_)) {
+                out.stream = true;
+            }
             self.apply(effect);
+            out.any = true;
         }
-        self.live.is_some() || self.pending > 0
+        out.active = self.live.is_some() || self.pending > 0;
+        out
     }
 
     pub fn post(&mut self, kind: JobKind) {
@@ -554,7 +749,10 @@ impl App {
 
     /// Reconnects with the edited fields of the connection modal.
     pub fn apply_connection(&mut self, connection: Connection) {
+        self.stop_events_listener();
         self.connection = connection;
+        let current = self.connection.base_url.clone();
+        self.remember_server(&current);
         self.modal = Modal::None;
         self.chat = None;
         self.interactive = None;
@@ -563,13 +761,12 @@ impl App {
         self.selected = None;
         self.chat_file = None;
         self.live = None;
+        self.backups.clear();
+        self.backups_error = None;
         self.connect();
     }
 
     pub fn open_modal(&mut self, modal: Modal) {
-        if modal == Modal::Connection {
-            self.draft = self.connection.clone();
-        }
         self.modal = modal;
     }
 
@@ -741,6 +938,7 @@ impl App {
             text: String::new(),
             reasoning: String::new(),
             runs: Vec::new(),
+            retry: None,
         });
         std::thread::Builder::new()
             .name("rusttavern-stream".to_string())
@@ -806,6 +1004,7 @@ impl App {
         match effect {
             Effect::Health(Ok(())) => {
                 self.link = Link::Online;
+                self.ensure_events_listener();
                 self.post(JobKind::Characters);
                 self.post(JobKind::Presets);
                 self.post(JobKind::Settings);
@@ -847,10 +1046,6 @@ impl App {
             Effect::Chat { file, result } => match result {
                 Ok(chat) => {
                     if self.chat_file.as_deref() == Some(file.as_str()) {
-                        if self.rows_file != file {
-                            self.rows = RowList::default();
-                            self.rows_file = file;
-                        }
                         self.chat = Some(chat);
                         self.optimistic = None;
                         // Dice, tools and patches may have changed it since.
@@ -928,8 +1123,25 @@ impl App {
             Effect::Stream(StreamFrame::Started) => {}
             Effect::Stream(StreamFrame::Delta { text, reasoning }) => {
                 if let Some(live) = &mut self.live {
+                    live.retry = None;
                     live.text.push_str(&text);
                     live.reasoning.push_str(&reasoning);
+                }
+            }
+            Effect::Stream(StreamFrame::RetryScheduled {
+                attempt,
+                max_retries,
+                delay_ms,
+                reason,
+                ..
+            }) => {
+                if let Some(live) = &mut self.live {
+                    live.retry = Some(RetryNotice {
+                        attempt,
+                        max_retries,
+                        delay_ms,
+                        reason,
+                    });
                 }
             }
             Effect::Stream(StreamFrame::Done {
@@ -1015,6 +1227,91 @@ impl App {
             }
             Effect::Presets(Ok(presets)) => self.presets = presets,
             Effect::Presets(Err(error)) => self.notify(error.to_string(), true),
+            Effect::Backups(Ok(list)) => {
+                self.backups = list.backups;
+                self.backups_error = None;
+            }
+            Effect::Backups(Err(error)) => self.backups_error = Some(error.to_string()),
+            Effect::BackupCreated(Ok(created)) => {
+                if created.created {
+                    self.notify("已创建冷备份", false);
+                } else {
+                    self.notify(format!("创建冷备份失败：{}", "server reported no backup"), true);
+                }
+                self.refresh_backups();
+            }
+            Effect::BackupCreated(Err(error)) => self.notify(error.to_string(), true),
+            Effect::BackupRestored(Ok(restored)) => {
+                if restored.restored {
+                    self.notify(
+                        format!(
+                            "已回滚 {} / {}（{} 条消息）",
+                            restored.character, restored.chat, restored.message_count
+                        ),
+                        false,
+                    );
+                } else {
+                    self.notify("回滚没有生效", true);
+                }
+                self.refresh_backups();
+                self.refresh_chat();
+                self.refresh_state();
+            }
+            Effect::BackupRestored(Err(error)) => self.notify(error.to_string(), true),
+            Effect::CherryImported(Ok(summary)) => {
+                if !summary.dry_run {
+                    self.notify(
+                        format!(
+                            "Cherry Studio 导入完成：{} 个助手、{} 个话题、{} 条消息",
+                            summary.assistants_imported,
+                            summary.topics_imported,
+                            summary.messages_imported
+                        ),
+                        false,
+                    );
+                    self.post(JobKind::Characters);
+                    if let Some(character) = self.character().map(|c| c.name.clone()) {
+                        self.post(JobKind::Chats(character));
+                    }
+                }
+                self.cherry_preview = Some(summary);
+            }
+            Effect::CherryImported(Err(error)) => self.notify(error.to_string(), true),
+            Effect::Remote(changed) => self.apply_remote_change(changed),
+        }
+    }
+
+    /// Refreshes the affected slice when another device edits data, skipping
+    /// our own echo. Zero polling: only arrives on real `resource_changed`.
+    fn apply_remote_change(&mut self, changed: ResourceChanged) {
+        if changed.origin_client_id.as_deref() == Some(crate::api::client_id()) {
+            return;
+        }
+        match changed.resource.as_str() {
+            "settings" => self.post(JobKind::Settings),
+            "connections" => self.post(JobKind::Connections),
+            "preset" => self.post(JobKind::Presets),
+            "character" => {
+                self.post(JobKind::Characters);
+                if let Some(character) = self.character().map(|c| c.name.clone()) {
+                    self.post(JobKind::Chats(character));
+                }
+            }
+            "chat" => {
+                if let Some(character) = self.character().map(|c| c.name.clone()) {
+                    self.post(JobKind::Chats(character));
+                }
+                let touches_open = changed.target.as_deref().is_none_or(|target| {
+                    Some(target) == self.chat_file.as_deref()
+                        || Some(target) == self.character().map(|c| c.name.as_str())
+                });
+                if touches_open {
+                    self.refresh_chat();
+                    self.refresh_state();
+                }
+            }
+            "backup" if self.modal == Modal::Backups => self.refresh_backups(),
+            _ => {}
         }
     }
 
@@ -1101,7 +1398,7 @@ fn land(history: &mut Chat, index: usize, text: String, reasoning: Option<String
 /// Runs every job to completion, one at a time, in the order posted. The
 /// server is local; requests take milliseconds, and a slow one only delays
 /// the ones behind it, never the UI.
-fn worker(rx: Receiver<Job>, tx: Sender<Effect>) {
+fn worker(rx: Receiver<Job>, tx: EffectSender) {
     for Job { connection, kind } in rx {
         let client = Client::new(&connection);
         let effect = match kind {
@@ -1171,8 +1468,22 @@ fn worker(rx: Receiver<Job>, tx: Sender<Effect>) {
             JobKind::Settings => Effect::Settings(client.settings()),
             JobKind::PatchSettings(patch) => Effect::Patched(client.patch_settings(patch)),
             JobKind::Presets => Effect::Presets(client.presets()),
+            JobKind::Backups { character, chat } => {
+                Effect::Backups(client.backups(character.as_deref(), chat.as_deref()))
+            }
+            JobKind::CreateBackup { character, chat } => {
+                Effect::BackupCreated(client.create_backup(&character, &chat))
+            }
+            JobKind::RestoreBackup {
+                file_name,
+                character,
+                chat,
+            } => Effect::BackupRestored(client.restore_backup(&file_name, &character, &chat)),
+            JobKind::ImportCherry { data, dry_run } => {
+                Effect::CherryImported(client.import_cherry_studio(&data, dry_run))
+            }
         };
-        if tx.send(effect).is_err() {
+        if !tx.send(effect) {
             return;
         }
     }
@@ -1287,6 +1598,7 @@ mod tests {
             estimated_prompt_tokens: 0,
             text: String::new(),
             reasoning: String::new(),
+            retry: None,
             runs: vec![ToolRun {
                 call_id: "c1".to_string(),
                 name: "roll_dice".to_string(),
@@ -1324,6 +1636,83 @@ mod tests {
     fn operation_labels_round_trip() {
         assert_eq!(operation_label("swipe"), "重摇 Swipe");
         assert_eq!(operation_label("nope"), "发送");
+    }
+
+    #[test]
+    fn a_retry_notice_is_set_and_cleared_by_the_next_delta() {
+        let mut app = App::new();
+        app.live = Some(Live {
+            generation_id: "g".to_string(),
+            estimated_prompt_tokens: 0,
+            text: String::new(),
+            reasoning: String::new(),
+            runs: Vec::new(),
+            retry: None,
+        });
+        app.apply(Effect::Stream(StreamFrame::RetryScheduled {
+            attempt: 1,
+            max_retries: 3,
+            delay_ms: 1500,
+            reason: "输出为空".to_string(),
+            observed_tokens: None,
+        }));
+        let retry = app.live.as_ref().and_then(|live| live.retry.clone());
+        assert_eq!(
+            retry,
+            Some(RetryNotice {
+                attempt: 1,
+                max_retries: 3,
+                delay_ms: 1500,
+                reason: "输出为空".to_string(),
+            })
+        );
+        app.apply(Effect::Stream(StreamFrame::Delta {
+            text: "好".to_string(),
+            reasoning: String::new(),
+        }));
+        assert!(app.live.as_ref().is_some_and(|live| live.retry.is_none()));
+    }
+
+    #[test]
+    fn remote_resource_changes_ignore_self_and_refresh_the_affected_slice() {
+        let mut app = App::new();
+        let before = app.pending;
+        app.apply(Effect::Remote(ResourceChanged {
+            resource: "settings".to_string(),
+            action: "updated".to_string(),
+            target: Some("user".to_string()),
+            origin_client_id: Some(crate::api::client_id().to_string()),
+            timestamp: "t".to_string(),
+            revision: Some(1),
+        }));
+        assert_eq!(app.pending, before, "own echo must not trigger a refresh");
+
+        app.apply(Effect::Remote(ResourceChanged {
+            resource: "settings".to_string(),
+            action: "updated".to_string(),
+            target: None,
+            origin_client_id: Some("phone-1".to_string()),
+            timestamp: "t".to_string(),
+            revision: Some(2),
+        }));
+        assert!(app.pending > before);
+
+        app.apply(Effect::Remote(ResourceChanged {
+            resource: "preset".to_string(),
+            action: "updated".to_string(),
+            target: Some("Default".to_string()),
+            origin_client_id: Some("phone-1".to_string()),
+            timestamp: "t".to_string(),
+            revision: None,
+        }));
+        assert!(app.pending >= before + 2);
+    }
+
+    #[test]
+    fn the_webui_url_is_the_server_root() {
+        let mut app = App::new();
+        app.connection.base_url = "http://192.168.1.8:8000/".to_string();
+        assert_eq!(app.webui_url(), "http://192.168.1.8:8000/");
     }
 
     #[test]

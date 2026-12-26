@@ -1,13 +1,18 @@
-//! Chat text as native widgets. A small block parser (headings, paragraphs,
-//! fenced code, quotes, lists, tables, `<think>` blocks) feeds egui
-//! `LayoutJob`s with inline bold / italic / strike / code / math. The server
-//! stays the owner of regex rules and HTML (`POST /api/v1/render`); this
-//! only lays out the text it is given.
+//! Chat text as native GPUI elements. A small block parser (headings,
+//! paragraphs, fenced code, quotes, lists, tables, `<think>` blocks) feeds
+//! `StyledText` spans with inline bold / italic / strike / code / math. The
+//! server stays the owner of regex rules and HTML (`POST /api/v1/render`);
+//! this only lays out the text it is given.
 
-use egui::text::LayoutJob;
-use egui::{FontFamily, FontId, Label, RichText, Stroke, TextFormat, TextWrapMode, Ui};
+use std::ops::Range;
 
-use crate::theme::Theme;
+use gpui_kit::component::{ActiveTheme as _, Sizable, button::*, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, FontStyle, FontWeight, HighlightStyle, StyledText, div, px,
+};
+
+use crate::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Block {
@@ -200,59 +205,49 @@ pub fn parse_message(text: &str) -> Vec<Block> {
     out
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct Inline {
-    bold: bool,
-    italic: bool,
-    strike: bool,
-    code: bool,
-    math: bool,
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InlineStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    pub math: bool,
 }
 
-fn format_of(state: Inline, size: f32, theme: &Theme) -> TextFormat {
-    let mut format = TextFormat {
-        font_id: FontId::new(size, FontFamily::Proportional),
-        color: theme.text,
-        ..Default::default()
-    };
-    if state.bold {
-        format.font_id.family = FontFamily::Name(theme.bold_family().into());
+impl InlineStyle {
+    fn is_plain(self) -> bool {
+        self == Self::default()
     }
-    if state.code {
-        format.font_id.family = FontFamily::Monospace;
-        format.background = theme.code_bg;
-    }
-    if state.italic || state.math {
-        format.italics = true;
-    }
-    if state.math {
-        format.color = theme.math;
-    }
-    if state.strike {
-        format.strikethrough = Stroke::new(1.0_f32, theme.muted);
-    }
-    format
 }
 
-/// Inline formatting into one job: `**bold**`, `*italic*`, `~~strike~~`,
-/// `` `code` ``, `$math$` (shown as the formula's source until native math
-/// layout lands; see `docs/plan/native-clients.md`).
-pub fn inline(text: &str, size: f32, theme: &Theme) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let mut state = Inline::default();
+/// Inline formatting: `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``,
+/// `$math$` (shown as the formula's source until native math layout lands).
+/// Returns the marker-stripped plain text and the styled byte ranges into it.
+pub fn inline_runs(text: &str) -> (String, Vec<(Range<usize>, InlineStyle)>) {
+    let mut plain = String::with_capacity(text.len());
+    let mut ranges = Vec::new();
+    let mut state = InlineStyle::default();
     let mut plain_start = 0;
     let bytes = text.as_bytes();
     let mut i = 0;
-    let flush = |job: &mut LayoutJob, from: usize, to: usize, state: Inline| {
+    let flush = |plain: &mut String,
+                     ranges: &mut Vec<(Range<usize>, InlineStyle)>,
+                     from: usize,
+                     to: usize,
+                     state: InlineStyle| {
         if from < to {
-            job.append(&text[from..to], 0.0, format_of(state, size, theme));
+            let start = plain.len();
+            plain.push_str(&text[from..to]);
+            if !state.is_plain() {
+                ranges.push((start..plain.len(), state));
+            }
         }
     };
     while i < bytes.len() {
         let pair = bytes[i..].starts_with(b"**") || bytes[i..].starts_with(b"~~");
         let single = bytes[i] == b'*' || bytes[i] == b'`' || bytes[i] == b'$';
         if pair || single {
-            flush(&mut job, plain_start, i, state);
+            flush(&mut plain, &mut ranges, plain_start, i, state);
             match &bytes[i..] {
                 b if b.starts_with(b"**") => state.bold = !state.bold,
                 b if b.starts_with(b"~~") => state.strike = !state.strike,
@@ -267,134 +262,221 @@ pub fn inline(text: &str, size: f32, theme: &Theme) -> LayoutJob {
             i += 1;
         }
     }
-    flush(&mut job, plain_start, bytes.len(), state);
-    job
+    flush(&mut plain, &mut ranges, plain_start, bytes.len(), state);
+    (plain, ranges)
 }
 
-/// Wrapped rich text at the available width.
-pub fn paragraph(ui: &mut Ui, text: &str, theme: &Theme) {
-    let mut job = inline(text, theme.body, theme);
-    job.wrap.max_width = ui.available_width().max(1.0);
-    ui.label(job);
-}
-
-fn code_block(ui: &mut Ui, lang: &str, code: &str, theme: &Theme) {
-    let frame = egui::Frame::default()
-        .fill(theme.code_bg)
-        .stroke(Stroke::new(1.0_f32, theme.border))
-        .corner_radius(10.0)
-        .inner_margin(8.0);
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(lang).monospace().small().color(theme.muted));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(egui::Button::new(RichText::new("复制").small()).frame(false))
-                    .on_hover_text("复制代码")
-                    .clicked()
-                {
-                    ui.ctx().copy_text(code.to_string());
-                }
-            });
-        });
-        let size = theme.body * 0.9;
-        egui::ScrollArea::horizontal().show(ui, |ui| {
-            // A known language is coloured span by span; anything else is
-            // drawn as it is.
-            let text = crate::highlight::job(lang, code, size, theme)
-                .map(Label::new)
-                .unwrap_or_else(|| {
-                    Label::new(
-                        RichText::new(code)
-                            .monospace()
-                            .color(theme.code_text)
-                            .size(size),
-                    )
-                });
-            ui.add(text.wrap_mode(TextWrapMode::Extend));
-        });
+/// A `StyledText` for a run of inline markdown, applying bold / italic /
+/// strike / inline-code / math colours. The parent element owns text colour
+/// and size.
+pub fn inline_el(text: &str, p: &Palette) -> StyledText {
+    let (plain, ranges) = inline_runs(text);
+    let highlights = ranges.into_iter().map(|(range, style)| {
+        let mut hl = HighlightStyle::default();
+        if style.bold {
+            hl.font_weight = Some(FontWeight::BOLD);
+        }
+        if style.italic || style.math {
+            hl.font_style = Some(FontStyle::Italic);
+        }
+        if style.strike {
+            hl.strikethrough = Some(Default::default());
+        }
+        if style.code {
+            hl.background_color = Some(p.code_bg);
+            hl.color = Some(p.code_text);
+        }
+        if style.math {
+            hl.color = Some(p.math);
+        }
+        (range, hl)
     });
+    StyledText::new(plain).with_highlights(highlights)
 }
 
-/// Draws the blocks of a chat text.
-pub fn draw(ui: &mut Ui, text: &str, theme: &Theme) {
-    for (n, block) in parse_message(text).iter().enumerate() {
+/// Renders the blocks of a chat text as native GPUI elements.
+pub fn render(text: &str, cx: &App, p: &Palette) -> AnyElement {
+    let mono = cx.theme().mono_font_family.clone();
+    let mut children: Vec<AnyElement> = Vec::new();
+    for (n, block) in parse_message(text).into_iter().enumerate() {
         match block {
             Block::Think(body) => {
-                let frame = egui::Frame::default()
-                    .fill(theme.reasoning_bg)
-                    .stroke(Stroke::new(1.0_f32, theme.border))
-                    .corner_radius(10.0)
-                    .inner_margin(8.0);
-                frame.show(ui, |ui| {
-                    egui::CollapsingHeader::new(
-                        RichText::new("思考过程").small().color(theme.reasoning),
-                    )
-                    .id_salt(("think", n))
-                    .default_open(false)
-                    .show_unindented(ui, |ui| {
-                        ui.add_space(4.0);
-                        let mut job = inline(body, theme.small, theme);
-                        job.wrap.max_width = ui.available_width().max(1.0);
-                        ui.label(job);
-                    });
-                });
+                children.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .bg(p.reasoning_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(p.reasoning)
+                                .child("思考过程"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(p.reasoning)
+                                .child(inline_el(&body, p)),
+                        )
+                        .into_any_element(),
+                );
             }
             Block::Heading(level, text) => {
-                let size = theme.body
-                    * match level {
-                        1 => 1.5,
-                        2 => 1.3,
-                        _ => 1.15,
-                    };
-                let mut job = inline(text, size, theme);
-                job.wrap.max_width = ui.available_width().max(1.0);
-                ui.add_space(theme.body * 0.3);
-                ui.label(job);
+                let size = match level {
+                    1 => 21.0,
+                    2 => 18.5,
+                    _ => 16.5,
+                };
+                children.push(
+                    div()
+                        .text_size(px(size))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text)
+                        .child(inline_el(&text, p))
+                        .into_any_element(),
+                );
             }
-            Block::Paragraph(text) => paragraph(ui, text, theme),
-            Block::Code { lang, code } => code_block(ui, lang, code, theme),
+            Block::Paragraph(text) => {
+                children.push(
+                    div()
+                        .text_size(px(15.))
+                        .text_color(p.text)
+                        .child(inline_el(&text, p))
+                        .into_any_element(),
+                );
+            }
+            Block::Code { lang, code } => {
+                let code_for_copy = code.clone();
+                let body: AnyElement = match crate::highlight::styled(&lang, &code, &mono, p) {
+                    Some(styled) => div()
+                        .text_size(px(13.))
+                        .text_color(p.code_text)
+                        .font_family(mono.clone())
+                        .child(styled)
+                        .into_any_element(),
+                    None => div()
+                        .text_size(px(13.))
+                        .text_color(p.code_text)
+                        .font_family(mono.clone())
+                        .child(code.clone())
+                        .into_any_element(),
+                };
+                children.push(
+                    v_flex()
+                        .gap_1()
+                        .w_full()
+                        .p_2()
+                        .rounded(px(10.))
+                        .bg(p.code_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(p.muted)
+                                        .child(lang.clone()),
+                                )
+                                .child(
+                                    Button::new(("copy-code", n))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("复制")
+                                        .tooltip("复制代码")
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                code_for_copy.clone(),
+                                            ));
+                                        }),
+                                ),
+                        )
+                        .child(body)
+                        .into_any_element(),
+                );
+            }
             Block::Quote(text) => {
-                let frame = egui::Frame::default()
-                    .fill(theme.quote_bg)
-                    .stroke(Stroke::new(2.0_f32, theme.accent))
-                    .corner_radius(6.0)
-                    .inner_margin(8.0);
-                frame.show(ui, |ui| paragraph(ui, text, theme));
+                children.push(
+                    div()
+                        .pl_2()
+                        .py_1()
+                        .border_l_2()
+                        .border_color(p.accent)
+                        .bg(p.quote_bg)
+                        .rounded(px(6.))
+                        .text_size(px(14.5))
+                        .text_color(p.text)
+                        .child(inline_el(&text, p))
+                        .into_any_element(),
+                );
             }
             Block::List(items) => {
-                for item in items {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("•").color(theme.accent).strong());
-                        let width = ui.available_width();
-                        ui.scope(|ui| {
-                            ui.set_max_width(width);
-                            paragraph(ui, item, theme)
-                        });
-                    });
-                }
+                let rows: Vec<AnyElement> = items
+                    .into_iter()
+                    .map(|item| {
+                        h_flex()
+                            .gap_2()
+                            .items_start()
+                            .child(div().text_color(p.accent).child("•"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(15.))
+                                    .text_color(p.text)
+                                    .child(inline_el(&item, p)),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                children.push(v_flex().gap_1().children(rows).into_any_element());
             }
             Block::Table(rows) => {
-                egui::Grid::new(("md_table", n))
-                    .striped(true)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        for row in rows {
-                            for cell in row {
-                                let job = inline(cell, theme.small, theme);
-                                ui.label(job);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                let rendered: Vec<AnyElement> = rows
+                    .into_iter()
+                    .map(|row| {
+                        let cells: Vec<AnyElement> = row
+                            .into_iter()
+                            .map(|cell| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.5))
+                                    .text_color(p.text)
+                                    .child(inline_el(&cell, p))
+                                    .into_any_element()
+                            })
+                            .collect();
+                        h_flex().gap_2().children(cells).into_any_element()
+                    })
+                    .collect();
+                children.push(
+                    v_flex()
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.border)
+                        .children(rendered)
+                        .into_any_element(),
+                );
             }
             Block::Rule => {
-                ui.add_space(4.0);
-                ui.separator();
+                children.push(div().h(px(1.)).w_full().bg(p.border).into_any_element());
             }
         }
-        ui.add_space(theme.body * 0.25);
     }
+    v_flex()
+        .gap_2()
+        .w_full()
+        .min_w_0()
+        .children(children)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -458,38 +540,33 @@ mod tests {
 
     #[test]
     fn inline_markers_split_into_formatted_sections() {
-        let theme = crate::theme::get();
-        let job = inline("a **b** `c` $x$ *i* ~~d~~", 14.0, theme);
-        let marked: Vec<(String, TextFormat)> = job
-            .sections
-            .iter()
-            .filter(|section| !section.byte_range.is_empty())
-            .map(|section| {
-                (
-                    job.text[section.byte_range.clone()].trim().to_string(),
-                    section.format.clone(),
-                )
-            })
-            .filter(|(text, _)| !text.is_empty())
-            .collect();
-        let parts: Vec<&str> = marked.iter().map(|(text, _)| text.as_str()).collect();
-        assert_eq!(parts, vec!["a", "b", "c", "x", "i", "d"]);
-        let family = |n: usize| marked[n].1.font_id.family.clone();
-        assert_eq!(family(1), FontFamily::Name(theme.bold_family().into()));
-        assert_eq!(family(2), FontFamily::Monospace);
-        assert_eq!(family(0), FontFamily::Proportional);
-        assert_eq!(marked[3].1.color, theme.math);
-        assert!(marked[4].1.italics);
-        assert!(marked[5].1.strikethrough != Stroke::NONE);
-        assert!(!marked[0].1.italics);
+        let (plain, runs) = inline_runs("a **b** `c` $x$ *i* ~~d~~");
+        assert_eq!(plain, "a b c x i d");
+        let style_of = |needle: &str| {
+            let start = plain.find(needle).expect("needle in plain text");
+            runs.iter()
+                .find(|(range, _)| range.start <= start && start < range.end)
+                .map(|(_, style)| *style)
+                .unwrap_or_default()
+        };
+        assert!(style_of("b").bold);
+        let code = style_of("c");
+        assert!(code.code);
+        assert!(style_of("x").math);
+        assert!(style_of("i").italic);
+        assert!(style_of("d").strike);
+        assert_eq!(style_of("a"), InlineStyle::default());
     }
 
     #[test]
     fn list_markers_are_stripped_and_cjk_text_is_not_split() {
         assert_eq!(strip_item("- 一"), "一");
         assert_eq!(strip_item("  12. 二"), "二");
-        let job = inline("中文**加粗**，标点。", 14.0, crate::theme::get());
-        let text = job.text.clone();
-        assert_eq!(text, "中文加粗，标点。");
+        let (plain, runs) = inline_runs("中文**加粗**，标点。");
+        assert_eq!(plain, "中文加粗，标点。");
+        assert_eq!(runs.len(), 1);
+        let (range, style) = &runs[0];
+        assert_eq!(&plain[range.clone()], "加粗");
+        assert!(style.bold);
     }
 }

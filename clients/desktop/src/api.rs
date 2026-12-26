@@ -468,6 +468,15 @@ pub enum StreamFrame {
         data: Value,
         card_kind: Option<String>,
     },
+    /// The generation engine scheduled an automatic retry after a failed or
+    /// empty attempt.
+    RetryScheduled {
+        attempt: u32,
+        max_retries: u32,
+        delay_ms: u64,
+        reason: String,
+        observed_tokens: Option<u32>,
+    },
 }
 
 impl StreamFrame {
@@ -507,6 +516,19 @@ impl StreamFrame {
                     .filter(|kind| !kind.is_empty())
                     .map(str::to_string),
             }),
+            "retry_scheduled" => Some(Self::RetryScheduled {
+                attempt: value.get("attempt").and_then(Value::as_u64).unwrap_or(0) as u32,
+                max_retries: value
+                    .get("max_retries")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32,
+                delay_ms: value.get("delay_ms").and_then(Value::as_u64).unwrap_or(0),
+                reason: text("reason"),
+                observed_tokens: value
+                    .get("observed_tokens")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32),
+            }),
             // `html`, `tool_call` and `usage` are not shown by this client.
             "done" => Some(Self::Done {
                 text: text("text"),
@@ -528,12 +550,33 @@ impl StreamFrame {
     }
 }
 
+/// A stable per-process identifier attached to write requests as
+/// `X-RT-Client-Id`, so the server can tag `resource_changed` events with
+/// their origin and this client can ignore its own echo.
+pub fn client_id() -> &'static str {
+    static ID: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        format!("desktop-{}-{nanos:x}", std::process::id())
+    });
+    ID.as_str()
+}
+
 /// Every request carries the CSRF header and, when set, the credentials.
+/// Write requests also carry `X-RT-Client-Id` for conflict-free multi-client
+/// sync.
 fn prepared<S>(
     request: ureq::RequestBuilder<S>,
     authorization: &Option<String>,
+    write: bool,
 ) -> ureq::RequestBuilder<S> {
     let request = request.header("x-tt-invoke", "1");
+    let request = if write {
+        request.header("X-RT-Client-Id", client_id())
+    } else {
+        request
+    };
     match authorization {
         Some(authorization) => request.header("Authorization", authorization.as_str()),
         None => request,
@@ -542,6 +585,109 @@ fn prepared<S>(
 
 fn on_frame(message: &SseMessage) -> Option<StreamFrame> {
     StreamFrame::parse(&message.data)
+}
+
+/// Payload of a `resource_changed` frame on `GET /api/v1/events`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ResourceChanged {
+    pub resource: String,
+    pub action: String,
+    #[serde(alias = "id", alias = "secondary_id")]
+    pub target: Option<String>,
+    #[serde(alias = "client_id")]
+    pub origin_client_id: Option<String>,
+    pub timestamp: String,
+    pub revision: Option<u64>,
+}
+
+/// One frame of the global `/api/v1/events` SSE feed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GlobalEvent {
+    ResourceChanged(ResourceChanged),
+    Other { event: String, data: String },
+}
+
+impl GlobalEvent {
+    pub fn parse(message: &SseMessage) -> Option<Self> {
+        match message.event.as_deref() {
+            Some("resource_changed") => serde_json::from_str::<ResourceChanged>(&message.data)
+                .ok()
+                .map(Self::ResourceChanged),
+            Some(event) => Some(Self::Other {
+                event: event.to_string(),
+                data: message.data.clone(),
+            }),
+            None => None,
+        }
+    }
+}
+
+fn on_global_event(message: &SseMessage) -> Option<GlobalEvent> {
+    GlobalEvent::parse(message)
+}
+
+/// One cold backup entry of `GET /api/v1/backups`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct BackupItem {
+    #[serde(alias = "id")]
+    pub file_name: String,
+    pub character: String,
+    #[serde(alias = "chat")]
+    pub chat_name: String,
+    pub created_at: String,
+    #[serde(alias = "size")]
+    pub size_bytes: u64,
+    pub message_count: Option<usize>,
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BackupsList {
+    pub backups: Vec<BackupItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BackupCreated {
+    pub created: bool,
+    pub backup: Option<BackupItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BackupRestored {
+    pub restored: bool,
+    pub character: String,
+    pub chat: String,
+    pub message_count: usize,
+    pub safety_backup: Option<String>,
+}
+
+/// One topic of a Cherry Studio import preview/result.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CherryTopicSummary {
+    pub topic_id: String,
+    pub title: String,
+    pub assistant_name: String,
+    pub character_name: String,
+    pub chat_file: Option<String>,
+    pub message_count: usize,
+}
+
+/// `POST /api/v1/import/cherry-studio` (`dry_run: true` previews).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CherryImportSummary {
+    pub dry_run: bool,
+    pub assistants_imported: usize,
+    pub topics_imported: usize,
+    pub messages_imported: usize,
+    pub warnings: Vec<String>,
+    pub topics: Vec<CherryTopicSummary>,
 }
 
 pub struct Client {
@@ -582,15 +728,17 @@ impl Client {
         body: Option<&Value>,
     ) -> Result<ureq::http::Response<ureq::Body>, ApiError> {
         let url = format!("{}{}", self.base, path);
+        let write = method != "GET";
         let response = match (method, body) {
             ("POST", Some(body)) => {
-                prepared(self.call.post(&url), &self.authorization).send_json(body)
+                prepared(self.call.post(&url), &self.authorization, write).send_json(body)
             }
             ("PATCH", Some(body)) => {
-                prepared(self.call.patch(&url), &self.authorization).send_json(body)
+                prepared(self.call.patch(&url), &self.authorization, write).send_json(body)
             }
-            ("POST", None) => prepared(self.call.post(&url), &self.authorization).send_empty(),
-            _ => prepared(self.call.get(&url), &self.authorization).call(),
+            ("POST", None) => prepared(self.call.post(&url), &self.authorization, write)
+                .send_empty(),
+            _ => prepared(self.call.get(&url), &self.authorization, false).call(),
         }
         .map_err(ApiError::from)?;
         let status = response.status().as_u16();
@@ -787,6 +935,97 @@ impl Client {
         self.json("POST", "/api/v1/interactive/events/consume", Some(&body))
     }
 
+    /// `GET /api/v1/events`: the global SSE feed. Carries `resource_changed`
+    /// when another device (or the server) edits characters, chats, settings,
+    /// connections or presets. Runs until `cancel` is raised or the socket
+    /// closes; callers reconnect while active.
+    pub fn stream_events(
+        &self,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut deliver: impl FnMut(GlobalEvent),
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/events", self.base);
+        let request = prepared(self.stream.get(&url), &self.authorization, false);
+        let response = request.call().map_err(ApiError::from)?;
+        if !(200..300).contains(&response.status().as_u16()) {
+            let status = response.status().as_u16();
+            let text = response.into_body().read_to_string().unwrap_or_default();
+            return Err(ApiError::from_body(status, &text));
+        }
+        let reader = BufReader::new(response.into_body().into_reader());
+        let mut parser = SseParser::new();
+        for line in reader.lines() {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return Ok(());
+            }
+            let line = line.map_err(|error| ApiError::transport(error.to_string()))?;
+            let Some(message) = parser.push_line(&line) else {
+                continue;
+            };
+            if let Some(event) = on_global_event(&message) {
+                deliver(event);
+            }
+        }
+        if let Some(event) = parser.finish().and_then(|message| on_global_event(&message)) {
+            deliver(event);
+        }
+        Ok(())
+    }
+
+    /// `GET /api/v1/backups?character=&chat=`
+    pub fn backups(
+        &self,
+        character: Option<&str>,
+        chat: Option<&str>,
+    ) -> Result<BackupsList, ApiError> {
+        let mut query = Vec::new();
+        if let Some(character) = character.filter(|value| !value.is_empty()) {
+            query.push(format!("character={}", enc(character)));
+        }
+        if let Some(chat) = chat.filter(|value| !value.is_empty()) {
+            query.push(format!("chat={}", enc(chat)));
+        }
+        let path = if query.is_empty() {
+            "/api/v1/backups".to_string()
+        } else {
+            format!("/api/v1/backups?{}", query.join("&"))
+        };
+        self.json("GET", &path, None)
+    }
+
+    /// `POST /api/v1/backups/create`
+    pub fn create_backup(&self, character: &str, chat: &str) -> Result<BackupCreated, ApiError> {
+        let body = serde_json::json!({ "character": character, "chat": chat });
+        self.json("POST", "/api/v1/backups/create", Some(&body))
+    }
+
+    /// `POST /api/v1/backups/restore`: the server saves a safety backup of
+    /// the live chat before restoring `file_name`.
+    pub fn restore_backup(
+        &self,
+        file_name: &str,
+        character: &str,
+        chat: &str,
+    ) -> Result<BackupRestored, ApiError> {
+        let body = serde_json::json!({
+            "file_name": file_name,
+            "character": character,
+            "chat": chat,
+        });
+        self.json("POST", "/api/v1/backups/restore", Some(&body))
+    }
+
+    /// `POST /api/v1/import/cherry-studio`: with `dry_run` it only reports
+    /// what would be imported.
+    pub fn import_cherry_studio(
+        &self,
+        data: &Value,
+        dry_run: bool,
+    ) -> Result<CherryImportSummary, ApiError> {
+        let body = serde_json::json!({ "data": data, "dry_run": dry_run });
+        self.json("POST", "/api/v1/import/cherry-studio", Some(&body))
+    }
+
     /// `POST /api/v1/generation/abort`
     pub fn abort(&self, generation_id: Option<&str>) -> Result<bool, ApiError> {
         #[derive(Deserialize)]
@@ -837,7 +1076,7 @@ impl Client {
         mut deliver: impl FnMut(StreamFrame),
     ) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/stream/{}", self.base, enc(generation_id));
-        let request = prepared(self.stream.get(&url), &self.authorization);
+        let request = prepared(self.stream.get(&url), &self.authorization, false);
         let response = request.call().map_err(ApiError::from)?;
         if !(200..300).contains(&response.status().as_u16()) {
             let status = response.status().as_u16();
@@ -1430,5 +1669,138 @@ mod tests {
             .stream("x", &AtomicBool::new(true), |_| frames += 1)
             .unwrap();
         assert_eq!(frames, 0);
+    }
+
+    #[test]
+    fn retry_scheduled_frames_are_parsed_and_are_not_terminal() {
+        let frame = StreamFrame::parse(
+            r#"{"type":"retry_scheduled","attempt":2,"max_retries":3,"delay_ms":1500,"reason":"输出为空","observed_tokens":0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            frame,
+            StreamFrame::RetryScheduled {
+                attempt: 2,
+                max_retries: 3,
+                delay_ms: 1500,
+                reason: "输出为空".to_string(),
+                observed_tokens: Some(0),
+            }
+        );
+        assert!(!frame.is_terminal());
+        // Optional observed_tokens may be omitted.
+        let bare = StreamFrame::parse(
+            r#"{"type":"retry_scheduled","attempt":1,"max_retries":2,"delay_ms":500,"reason":"API 错误"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            bare,
+            StreamFrame::RetryScheduled {
+                observed_tokens: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn write_requests_tag_the_client_id_and_get_requests_do_not() {
+        let (address, requests) = answer("{}");
+        let client = client(&address);
+        client.settings().unwrap();
+        client.patch_settings(json!({ "x": 1 })).unwrap();
+        drop(client);
+        let mut seen = Vec::new();
+        while let Ok((head, _body)) = requests.try_recv() {
+            let line = head.lines().next().unwrap_or_default().to_string();
+            seen.push((line, head.contains("x-rt-client-id:")));
+        }
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].0.starts_with("get /api/v1/settings"));
+        assert!(!seen[0].1, "GET must not carry a client id header");
+        assert!(seen[1].0.starts_with("patch /api/v1/settings"));
+        assert!(seen[1].1, "write request must carry x-rt-client-id");
+        assert!(client_id().starts_with("desktop-"));
+        assert_eq!(client_id(), client_id());
+    }
+
+    #[test]
+    fn backups_and_cherry_import_requests_carry_their_method_path_and_body() {
+        let (address, requests) = answer(r#"{"backups":[]}"#);
+        let client = client(&address);
+        let listed = client.backups(Some("Alice"), Some("c.jsonl")).unwrap();
+        assert!(listed.backups.is_empty());
+        client.create_backup("Alice", "c.jsonl").unwrap();
+        client.restore_backup("Alice-c.jsonl.bak", "Alice", "c.jsonl").unwrap();
+        client
+            .import_cherry_studio(&json!({ "messages": [] }), true)
+            .unwrap();
+        drop(client);
+        let mut seen: Vec<(String, Value)> = Vec::new();
+        while let Ok((head, body)) = requests.try_recv() {
+            let mut words = head.split_whitespace();
+            let request = format!(
+                "{} {}",
+                words.next().unwrap_or_default().to_uppercase(),
+                words.next().unwrap_or_default()
+            );
+            let body = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
+            seen.push((request, body));
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    "GET /api/v1/backups?character=alice&chat=c.jsonl".to_string(),
+                    Value::Null
+                ),
+                (
+                    "POST /api/v1/backups/create".to_string(),
+                    json!({ "character": "Alice", "chat": "c.jsonl" })
+                ),
+                (
+                    "POST /api/v1/backups/restore".to_string(),
+                    json!({ "file_name": "Alice-c.jsonl.bak", "character": "Alice", "chat": "c.jsonl" })
+                ),
+                (
+                    "POST /api/v1/import/cherry-studio".to_string(),
+                    json!({ "data": { "messages": [] }, "dry_run": true })
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn global_resource_changed_events_parse_with_aliases() {
+        let message = SseMessage {
+            event: Some("resource_changed".to_string()),
+            data: r#"{"resource":"chat","action":"updated","target":"c.jsonl","origin_client_id":"pc-1","timestamp":"t","revision":4}"#.to_string(),
+        };
+        let event = GlobalEvent::parse(&message).unwrap();
+        assert_eq!(
+            event,
+            GlobalEvent::ResourceChanged(ResourceChanged {
+                resource: "chat".to_string(),
+                action: "updated".to_string(),
+                target: Some("c.jsonl".to_string()),
+                origin_client_id: Some("pc-1".to_string()),
+                timestamp: "t".to_string(),
+                revision: Some(4),
+            })
+        );
+        // Sibling backend spelling (`client_id`, `id`, `secondary_id`) also reads.
+        let aliased = GlobalEvent::parse(&SseMessage {
+            event: Some("resource_changed".to_string()),
+            data: r#"{"resource":"settings","action":"updated","id":"user","client_id":"phone-2"}"#.to_string(),
+        })
+        .unwrap();
+        assert!(matches!(
+            &aliased,
+            GlobalEvent::ResourceChanged(ResourceChanged {
+                origin_client_id: Some(id),
+                target: Some(target),
+                ..
+            }) if id == "phone-2" && target == "user"
+        ));
+        assert!(GlobalEvent::parse(&SseMessage { event: None, data: "{}".into() }).is_none());
     }
 }

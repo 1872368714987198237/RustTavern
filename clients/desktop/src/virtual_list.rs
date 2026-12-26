@@ -1,68 +1,27 @@
-//! A variable-height list that only lays out the rows in view.
-//!
-//! Row heights come from the last frame that drew them (an estimate until
-//! then), which keeps a thousand-message chat at frame cost proportional to
-//! the screen, not to the history.
-
-use egui::{Pos2, Rect, Ui, UiBuilder, vec2};
-
-#[derive(Debug, Default)]
-pub struct RowList {
-    heights: Vec<f32>,
-}
-
-impl RowList {
-    /// Draws `len` rows inside the current (scrolling) `ui`.
-    pub fn show<R>(
-        &mut self,
-        ui: &mut Ui,
-        len: usize,
-        estimate: impl Fn(usize) -> f32,
-        mut add: impl FnMut(&mut Ui, usize) -> R,
-    ) {
-        self.heights.resize_with(len, || 0.0);
-        for (row, height) in self.heights.iter_mut().enumerate() {
-            if *height <= 0.0 {
-                *height = estimate(row).max(1.0);
-            }
-        }
-        let starts = cumulative(&self.heights);
-        let total = starts[len];
-        let width = ui.available_width();
-        ui.allocate_space(vec2(width, total));
-
-        let clip = ui.clip_rect();
-        let first = starts
-            .partition_point(|&start| start <= clip.min.y)
-            .saturating_sub(1);
-        let last = starts.partition_point(|&start| start < clip.max.y);
-        let left = ui.max_rect().left();
-        for row in first..last.min(len) {
-            let rect =
-                Rect::from_min_size(Pos2::new(left, starts[row]), vec2(width, self.heights[row]));
-            let drawn = ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt(row), |ui| {
-                add(ui, row)
-            });
-            let measured = drawn.response.rect.height();
-            if measured > 0.0 && rect.top() >= clip.min.y - 1.0 {
-                self.heights[row] = measured;
-            }
-        }
-    }
-}
+//! Pure row-height geometry (retained from the pre-GPUI client; the viewport
+//! now uses GPUI's `v_virtual_list` which owns the same math).
 
 /// `starts[i]` is where row `i` begins; `starts[len]` is the total height.
-fn cumulative(heights: &[f32]) -> Vec<f32> {
+pub fn cumulative(heights: &[f32]) -> Vec<f32> {
     let mut starts = Vec::with_capacity(heights.len() + 1);
     starts.push(0.0);
     for height in heights {
-        starts.push(starts[last(&starts)] + height);
+        let last = *starts.last().unwrap_or(&0.0);
+        starts.push(last + height);
     }
     starts
 }
 
-fn last(values: &[f32]) -> usize {
-    values.len() - 1
+/// The half-open row range intersecting `[view_min, view_max)`.
+pub fn visible_range(starts: &[f32], len: usize, view_min: f32, view_max: f32) -> std::ops::Range<usize> {
+    if len == 0 || starts.len() <= len {
+        return 0..0;
+    }
+    let first = starts
+        .partition_point(|&start| start <= view_min)
+        .saturating_sub(1);
+    let last = starts.partition_point(|&start| start < view_max).min(len);
+    first.min(last)..last
 }
 
 #[cfg(test)]
@@ -76,5 +35,7 @@ mod tests {
         let first = starts.partition_point(|&s| s <= 25.0) - 1;
         let last = starts.partition_point(|&s| s < 41.0);
         assert_eq!((first, last), (1, 3));
+        assert_eq!(visible_range(&starts, 3, 25.0, 41.0), 1..3);
+        assert_eq!(visible_range(&starts, 0, 0.0, 10.0), 0..0);
     }
 }
