@@ -21,6 +21,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
+use ts_rs::TS;
 use tt_domain::models::world_info_entry::{EntryPosition, EntryRole, SelectiveLogic, WorldInfoEntry, WorldInfoSettings};
 
 use crate::services::native_regex_service::RegexCache;
@@ -48,7 +49,7 @@ pub struct GlobalScanData {
 }
 
 /// A stored sticky or cooldown interval. The clock is the chat's length.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct TimedEffect {
     /// What the legacy frontend stored to recognise the entry; kept, not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,7 +63,7 @@ pub struct TimedEffect {
 }
 
 /// `chat_metadata.timedWorldInfo`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 pub struct TimedEffectsState {
     #[serde(default)]
     pub sticky: BTreeMap<String, TimedEffect>,
@@ -148,7 +149,7 @@ pub struct Hooks<'a> {
 }
 
 /// An entry that fired.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ActivatedEntry {
     pub world: String,
     pub uid: u64,
@@ -160,7 +161,7 @@ pub struct ActivatedEntry {
 }
 
 /// Entries placed at a depth in the chat.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct DepthEntries {
     pub depth: f64,
     pub role: EntryRole,
@@ -168,7 +169,7 @@ pub struct DepthEntries {
     pub entries: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 pub struct Activation {
     /// Goes before the character definitions.
     pub before: Vec<String>,

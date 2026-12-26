@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Serialize;
+use ts_rs::TS;
 
 use super::budget::{BudgetExceeded, ChatCompletion, Insert, Message, MessageCollection, OutgoingMessage, TokenCounts, TokenCounter};
 use super::collection::{InjectAt, Prompt, PromptCollection};
@@ -156,7 +157,7 @@ pub struct AssembleRequest {
 }
 
 /// What came out of it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AssembledPrompt {
     /// Oldest first, ready for the API.
     pub messages: Vec<OutgoingMessage>,

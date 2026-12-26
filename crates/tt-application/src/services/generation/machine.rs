@@ -14,6 +14,7 @@
 use std::time::Instant;
 
 use serde::Serialize;
+use ts_rs::TS;
 use tt_domain::models::chat::message_date_format;
 
 use super::cleanup::{StoppingStrings, strip_trailing_partial};
@@ -21,7 +22,7 @@ use crate::services::prompt_assembly::GenerationType;
 
 /// Which chat operation a generation is part of; decides how the chat is
 /// treated before the prompt and how the reply is persisted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     /// A new reply after everything that is in the chat.
@@ -76,7 +77,7 @@ impl Operation {
 }
 
 /// Where a generation is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// Registered, the request not yet answered.
@@ -108,12 +109,13 @@ impl Phase {
 }
 
 /// Token counts the API reported; zero where it reported nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, TS)]
 pub struct TokenUsage {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
     /// Part of the prompt that was served from the provider's cache.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub cached_tokens: Option<u32>,
 }
 
@@ -137,12 +139,14 @@ impl TokenUsage {
 }
 
 /// One tool call, as the Function Calling loop will receive it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, TS)]
 pub struct ToolCall {
     pub index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub name: Option<String>,
     /// The JSON arguments, concatenated as they streamed.
     pub arguments: String,
@@ -192,7 +196,7 @@ pub struct MachineOptions {
 }
 
 /// The calibration numbers of one request, for `done`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct CalibrationReport {
     /// The multiplier the prompt estimate was scaled by.
     pub applied: f64,
@@ -202,7 +206,7 @@ pub struct CalibrationReport {
 }
 
 /// A frame of `GET /api/v1/stream/{id}` for a generation, in wire shape.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GenerationEvent {
     Started {
@@ -212,8 +216,10 @@ pub enum GenerationEvent {
     /// Incremental text or reasoning; the empty one is left out.
     Delta {
         #[serde(skip_serializing_if = "String::is_empty")]
+        #[ts(optional = nullable)]
         text: String,
         #[serde(skip_serializing_if = "String::is_empty")]
+        #[ts(optional = nullable)]
         reasoning: String,
     },
     /// The message rendered so far, with the text it was rendered from.
@@ -247,6 +253,7 @@ pub enum GenerationEvent {
         /// The stored `mes` of the reply: the text after the cleanup rules
         /// ran, and for a continuation the whole message.
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         message_text: Option<String>,
         /// The token-usage calibration this request applied, and the one
         /// its usage produced.
@@ -273,7 +280,7 @@ impl GenerationEvent {
 }
 
 /// A failure as the status and the `error` frame carry it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct GenerationError {
     pub code: String,
     pub message: String,
@@ -289,7 +296,7 @@ pub struct PersistedMessage {
 }
 
 /// What `GET /api/v1/generation/status` sees.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct GenerationSnapshot {
     pub generation_id: String,
     pub operation: Operation,

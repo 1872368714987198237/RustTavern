@@ -8,11 +8,12 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::models::world_info::WorldInfo;
 
 /// Where an activated entry goes. The numbers are the stored codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryPosition {
     /// 0: before the character definitions.
@@ -75,7 +76,7 @@ impl SelectiveLogic {
 }
 
 /// The role an entry at a depth speaks with; the legacy `extension_prompt_roles`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryRole {
     System,
@@ -294,7 +295,7 @@ impl WorldInfoEntry {
 
 /// The settings the activation runs with; the `world_info_*` keys of the
 /// settings document.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct WorldInfoSettings {
     /// How many of the newest messages are scanned.
     pub depth: f64,

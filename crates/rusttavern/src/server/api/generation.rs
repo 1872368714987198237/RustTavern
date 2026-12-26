@@ -14,6 +14,7 @@ use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_application::dto::chat_dto::AddMessageDto;
 use tt_application::errors::ApplicationError;
 use tt_application::services::generation::calibration::Calibration;
@@ -53,12 +54,14 @@ fn normal_operation() -> String {
 }
 
 /// `POST /api/v1/generation/start`
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct GenerationStartRequest {
     #[serde(flatten)]
     pub scope: ChatScope,
     /// `normal` when omitted.
     #[serde(default = "normal_operation")]
+    #[ts(optional = nullable)]
     pub operation: String,
     /// A user message to append before the prompt is assembled (normal only).
     #[serde(default)]
@@ -74,7 +77,7 @@ pub struct GenerationStartRequest {
     pub stream_id: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct GenerationStartResponse {
     pub generation_id: String,
     pub stream_id: String,
@@ -85,20 +88,22 @@ pub struct GenerationStartResponse {
 }
 
 /// `POST /api/v1/generation/abort`
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct GenerationAbortRequest {
     #[serde(default)]
     pub generation_id: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct GenerationAbortResponse {
     pub aborted: bool,
     pub generation_id: Option<String>,
 }
 
 /// `POST /api/v1/generation/branch`
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct GenerationBranchRequest {
     pub character: String,
     pub chat: String,
@@ -108,7 +113,7 @@ pub struct GenerationBranchRequest {
     pub swipe_id: Option<usize>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct GenerationBranchResponse {
     pub chat: String,
 }

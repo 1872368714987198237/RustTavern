@@ -10,6 +10,7 @@ use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
 use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 use tt_domain::models::preset::{Preset, PresetType};
 
 use super::regex::body_error;
@@ -19,13 +20,13 @@ use crate::server::router::ServerState;
 const EXPECTED_PRESET_TYPES: &str =
     "Unknown preset type; expected one of chat_completion, instruct, context, sysprompt, reasoning";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SavedPresetResponse {
     pub saved: bool,
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DeletedPresetResponse {
     pub deleted: bool,
 }

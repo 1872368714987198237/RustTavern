@@ -13,6 +13,7 @@ use axum::extract::{State, rejection::JsonRejection};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_application::dto::settings_dto::{
     RustTavernSettingsDto, UpdateRustTavernSettingsDto, UserSettingsPatchDto,
     UserSettingsPatchOpDto, UserSettingsRevisionDto,
@@ -23,7 +24,7 @@ use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SettingsResponse {
     pub rusttavern: RustTavernSettingsDto,
     pub sillytavern: Value,
@@ -32,7 +33,8 @@ pub struct SettingsResponse {
 
 /// `PATCH /api/v1/settings` — patch the SillyTavern document with a JSON merge
 /// patch (`patch`) or explicit ops (`ops`), and/or update RustTavern settings.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct PatchSettingsRequest {
     #[serde(default)]
     pub patch: Option<Value>,

@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use ts_rs::TS;
 use tt_domain::macros::{Scope, VariableValue, js_number};
 use tt_ports::generation_control::{GenerationControl, GenerationScope};
 
@@ -38,7 +39,7 @@ pub enum CommandSource {
 }
 
 /// What a command changed; the display layer reads these, nothing else.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Effect {
     Hide { message: usize, hidden: bool },
@@ -54,7 +55,7 @@ pub enum Effect {
 
 /// The outcome of a script, in the shape of the legacy
 /// `SlashCommandClosureResult` plus what it did.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 pub struct ExecutionResult {
     /// The last command's text.
     pub pipe: String,

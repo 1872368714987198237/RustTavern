@@ -1,6 +1,7 @@
 use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_domain::json_merge::merge_json_value;
 use tt_domain::models::character::{Character, CharacterExtensions};
 use tt_ports::repositories::character_repository::{
@@ -8,7 +9,7 @@ use tt_ports::repositories::character_repository::{
 };
 
 /// Character response DTO
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct CharacterDto {
     pub shallow: bool,
     pub name: String,
@@ -99,7 +100,8 @@ pub struct CreateCharacterDto {
 }
 
 /// Character update DTO
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateCharacterDto {
     pub name: Option<String>,
     pub chat: Option<String>,

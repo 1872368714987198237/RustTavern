@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use ts_rs::TS;
 
 /// Represents different types of presets based on API source
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 pub enum PresetType {
     /// Kobold AI presets (includes KoboldHorde)
     Kobold,
@@ -80,7 +81,7 @@ impl fmt::Display for PresetType {
 }
 
 /// Represents a preset configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Preset {
     /// Name of the preset
     pub name: String,

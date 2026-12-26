@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use ts_rs::TS;
 
 
 
@@ -36,7 +37,7 @@ pub const DEFAULT_CHAT_BACKUP_MAX_FILES_PER_PREFIX: i64 = 20;
 pub const DEFAULT_CHAT_BACKUP_MAX_TOTAL_FILES: i64 = 500;
 pub const DEFAULT_CHAT_BACKUP_MAX_TOTAL_BYTES: i64 = 1024 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, TS)]
 pub enum PromptCacheTtl {
     #[serde(rename = "off")]
     #[default]

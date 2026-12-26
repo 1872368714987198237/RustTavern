@@ -158,5 +158,13 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - **H1**：新增 `tt-ports::generation_control::GenerationControl` 端口与 `crates/tt-application/src/services/slash_command/`（`parser` / `catalog` / `executor` / `mod`），实现全部首批命令（可见性、编辑、发送/生成、无 eval `/if`、本地与全局变量共享宏环境并持久化）以及消息落地嵌入式命令白名单（`/hide` 等允许，`/del` 等拦截），13 项单测全绿。
 - **H2**：在 `crates/rusttavern/src/server/api/slash.rs` 实现 `HostGenerationControl` 桥接 G 步 `GenerationService`，注册 `POST /api/v1/slash/execute`（支持 `dry_run` 与 `source: "message"` 白名单）及 `GET /api/v1/slash/commands`，同步更新 `docs/api/v1.md` 与 `scripts/api-v1-smoke.mjs`（56 项 `server::api` 测试 + 4/4 路由契约测试全绿）。
 
+### Milestone 4：Phase 2 I（`ts-rs` 12 类型导出 + 漂移校验 + 依赖精简 — Phase 2 全面结项 ✅）
+
+- 引入 `ts-rs` 12（`serde-compat`、`serde-json-impl`、`chrono-impl`，`Config::with_large_int("number")`），为全部 `/api/v1` 请求/响应 DTO 派生 `TS`，新增 `crates/rusttavern/src/server/api/bindings.rs` 的 `export_bindings_v1`。
+- 导出 **111 个 TypeScript 类型（112 文件含 `index.ts` 与 `serde_json/JsonValue.ts`）** 到 `web/src/generated/`，并通过 `tsc --noEmit --strict --exactOptionalPropertyTypes` 零错校验。
+- 新增 `scripts/export-ts-bindings.mjs`（原子写入 + `--check` 漂移检测），在 `package.json` 暴露 `export:types` / `check:ts-bindings`，在 `.github/workflows/ci.yml` 的 `rust` job 接入 CI 漂移校验，并更新 `docs/api/v1.md`。
+- 运行 `node scripts/local-rust-tools/prune-deps.mjs` 确认工作区 **0 冗余依赖**。
+
+
 
 

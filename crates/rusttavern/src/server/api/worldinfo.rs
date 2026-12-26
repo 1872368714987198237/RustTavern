@@ -9,23 +9,24 @@ use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
 use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 use super::regex::body_error;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct WorldInfoSummary {
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SavedWorldInfoResponse {
     pub saved: bool,
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DeletedWorldInfoResponse {
     pub deleted: bool,
 }

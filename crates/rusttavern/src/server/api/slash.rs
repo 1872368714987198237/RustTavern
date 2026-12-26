@@ -13,6 +13,7 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use ts_rs::TS;
 use tt_application::errors::ApplicationError;
 use tt_application::services::slash_command::{
     ExecuteRequest, ExecuteResponse, ExecuteSource, SlashScope,
@@ -124,7 +125,8 @@ fn application_error_to_domain(error: ApplicationError) -> DomainError {
 }
 
 /// `POST /api/v1/slash/execute`
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct SlashExecuteRequest {
     #[serde(flatten)]
     pub scope: ChatScope,
@@ -140,6 +142,7 @@ pub struct SlashExecuteRequest {
     #[serde(default)]
     pub message_index: Option<usize>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub dry_run: bool,
 }
 

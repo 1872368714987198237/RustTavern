@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use tt_application::services::message_renderer::{RenderRequest, RenderedMessage};
 use tt_application::services::regex_service::{MacroExpander, ScriptRun};
 
@@ -18,7 +19,8 @@ use super::regex::{ChatScope, RegexPlacementName, RegexSourceCounts, body_error,
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct RenderRequestDto {
     /// What the message says: its display text when it has one, else its text.
     pub text: String,
@@ -31,17 +33,20 @@ pub struct RenderRequestDto {
     pub depth: Option<usize>,
     /// The first message of the chat skips the rules.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub is_first: bool,
     /// System messages skip the rules.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub is_system: bool,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub streaming: bool,
     #[serde(flatten)]
     pub scope: ChatScope,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RenderResponse {
     /// Safe HTML for the page; HTML documents in code blocks carry `data-render="html"`.
     pub html: String,

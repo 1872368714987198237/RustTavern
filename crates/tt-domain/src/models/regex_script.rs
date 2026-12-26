@@ -25,6 +25,7 @@ use std::fmt;
 // `Deserialize` names both the derive and the trait.
 use serde::de::{Error as DeError, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use ts_rs::TS;
 
 /// Where a piece of text comes from. The numbers are the stored codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -404,7 +405,7 @@ impl RegexScript {
 }
 
 /// Why a script stayed out of a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum InactiveReason {
     Disabled,

@@ -1,0 +1,110 @@
+//! TypeScript export of the `/api/v1` request and response types via `ts-rs`.
+//!
+//! `scripts/export-ts-bindings.mjs` runs [`export_bindings_v1`] with
+//! `TS_RS_EXPORT_DIR` pointing at `web/src/generated/`. An ordinary
+//! `cargo test` writes to a per-process temporary directory instead, so the
+//! worktree stays clean.
+
+use std::path::PathBuf;
+
+use ts_rs::{Config, TS};
+
+fn export<T: TS + 'static>(cfg: &Config) {
+    T::export_all(cfg).unwrap_or_else(|error| {
+        panic!("failed to export {}: {error}", std::any::type_name::<T>())
+    });
+}
+
+#[test]
+fn export_bindings_v1() {
+    let explicit_dir = std::env::var_os("TS_RS_EXPORT_DIR").map(PathBuf::from);
+    let dir = explicit_dir.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("rt-ts-bindings-{}", std::process::id()))
+    });
+    std::fs::create_dir_all(&dir).expect("create the TypeScript export directory");
+    let cfg = Config::new().with_out_dir(&dir).with_large_int("number");
+
+    // Errors.
+    export::<super::error::ErrorBody<'static>>(&cfg);
+
+    // Characters, chats, groups, personas and presets.
+    export::<super::characters::ListCharactersQuery>(&cfg);
+    export::<super::characters::DeleteCharacterQuery>(&cfg);
+    export::<super::characters::ImportCharacterRequest>(&cfg);
+    export::<super::characters::DeletedCharacterResponse>(&cfg);
+    export::<tt_application::dto::character_dto::CharacterDto>(&cfg);
+    export::<tt_application::dto::character_dto::UpdateCharacterDto>(&cfg);
+    export::<super::chats::ListChatsQuery>(&cfg);
+    export::<super::chats::ChatMessageInput>(&cfg);
+    export::<super::chats::CreateChatRequest>(&cfg);
+    export::<super::chats::SaveChatRequest>(&cfg);
+    export::<super::chats::CreateChatResponse>(&cfg);
+    export::<super::chats::SavedChatResponse>(&cfg);
+    export::<super::chats::DeletedChatResponse>(&cfg);
+    export::<tt_application::dto::chat_dto::ChatDto>(&cfg);
+    export::<tt_application::dto::chat_dto::ChatMessageDto>(&cfg);
+    export::<tt_application::dto::chat_dto::MessageExtraDto>(&cfg);
+    export::<tt_application::dto::chat_dto::ChatSearchResultDto>(&cfg);
+    export::<tt_domain::models::group::Group>(&cfg);
+    export::<super::personas::PersonaSummary>(&cfg);
+    export::<tt_domain::models::preset::Preset>(&cfg);
+    export::<super::presets::SavedPresetResponse>(&cfg);
+    export::<super::presets::DeletedPresetResponse>(&cfg);
+
+    // World info.
+    export::<super::worldinfo::WorldInfoSummary>(&cfg);
+    export::<super::worldinfo::SavedWorldInfoResponse>(&cfg);
+    export::<super::worldinfo::DeletedWorldInfoResponse>(&cfg);
+    export::<super::worldinfo_activation::ActivateRequest>(&cfg);
+    export::<super::worldinfo_activation::ActivateResponse>(&cfg);
+    export::<tt_application::services::world_info_activation::Activation>(&cfg);
+    export::<tt_domain::models::world_info_entry::WorldInfoSettings>(&cfg);
+
+    // Settings and variables.
+    export::<super::settings::SettingsResponse>(&cfg);
+    export::<super::settings::PatchSettingsRequest>(&cfg);
+    export::<tt_application::dto::settings_dto::RustTavernSettingsDto>(&cfg);
+    export::<tt_application::dto::settings_dto::UpdateRustTavernSettingsDto>(&cfg);
+    export::<tt_application::dto::settings_dto::UserSettingsPatchOpDto>(&cfg);
+    export::<tt_application::dto::settings_dto::UserSettingsRevisionDto>(&cfg);
+    export::<super::variables::VariablesResponse>(&cfg);
+    export::<super::variables::VariablesQuery>(&cfg);
+    export::<super::variables::PutVariablesRequest>(&cfg);
+
+    // Regex, render, macros, prompt assembly.
+    export::<super::regex::RegexPlacementName>(&cfg);
+    export::<super::regex::RegexTargetName>(&cfg);
+    export::<super::regex::ChatScope>(&cfg);
+    export::<super::regex::RegexApplyRequest>(&cfg);
+    export::<super::regex::RegexSourceCounts>(&cfg);
+    export::<super::regex::RegexApplyResponse>(&cfg);
+    export::<tt_application::services::regex_service::ScriptRun>(&cfg);
+    export::<tt_application::services::regex_service::RunState>(&cfg);
+    export::<super::render::RenderRequestDto>(&cfg);
+    export::<super::render::RenderResponse>(&cfg);
+    export::<super::macros::ExpandRequest>(&cfg);
+    export::<super::macros::ExpandResponse>(&cfg);
+    export::<super::prompt::AssembleBody>(&cfg);
+    export::<super::prompt::BodyMessage>(&cfg);
+    export::<super::prompt::AssembleResponse>(&cfg);
+    export::<tt_application::services::prompt_assembly::AssembledPrompt>(&cfg);
+
+    // Generation and SSE frames.
+    export::<super::generation::GenerationStartRequest>(&cfg);
+    export::<super::generation::GenerationStartResponse>(&cfg);
+    export::<super::generation::GenerationAbortRequest>(&cfg);
+    export::<super::generation::GenerationAbortResponse>(&cfg);
+    export::<super::generation::GenerationBranchRequest>(&cfg);
+    export::<super::generation::GenerationBranchResponse>(&cfg);
+    export::<tt_application::services::generation::GenerationStatus>(&cfg);
+    export::<tt_application::services::generation::GenerationEvent>(&cfg);
+
+    // Slash commands.
+    export::<super::slash::SlashExecuteRequest>(&cfg);
+    export::<tt_application::services::slash_command::ExecuteResponse>(&cfg);
+    export::<tt_application::services::slash_command::CommandSpec>(&cfg);
+
+    if explicit_dir.is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

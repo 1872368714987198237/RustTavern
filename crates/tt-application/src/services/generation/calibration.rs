@@ -13,6 +13,7 @@
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use ts_rs::TS;
 
 use crate::dto::settings_dto::UserSettingsPatchOpDto;
 
@@ -28,7 +29,7 @@ pub const MIN_RATIO: f64 = 0.25;
 pub const MAX_RATIO: f64 = 4.0;
 
 /// The calibration of one connection.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
 pub struct Calibration {
     /// Mean of `reported prompt tokens ÷ estimate`.
     pub ratio: f64,

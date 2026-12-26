@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use ts_rs::TS;
 use tt_domain::errors::DomainError;
 use tt_domain::macros::{Scope as VariableScope, VariableValue, format_js_number, js_number};
 use tt_domain::models::chat::{Chat, ChatMetadata, ChatMessage, message_date_format};
@@ -34,7 +35,7 @@ use crate::services::macro_service::{MacroService, SettingsFacts, SystemExtras};
 use crate::services::regex_service::RegexService;
 use crate::services::regex_service::sources::{CharacterRegex, RegexSettings, active_scripts};
 use crate::services::settings_service::{SettingsService, USER_SETTINGS_HASH_ALGORITHM};
-use crate::services::slash_command::catalog::CommandSpec;
+pub use crate::services::slash_command::catalog::{ArgType, CommandSpec, NamedSpec, Purpose, UnnamedSpec};
 use crate::services::slash_command::executor::{
     AddRole, ArgValue, Args, CommandSource, Effect, ExecutionResult, Flow, Runner, is_true_boolean,
     parse_int,
@@ -95,7 +96,7 @@ pub struct ExecuteRequest {
 }
 
 /// A parse error as the UI reads it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ParseErrorInfo {
     pub message: String,
     pub position: usize,
@@ -104,26 +105,30 @@ pub struct ParseErrorInfo {
 }
 
 /// How a script splits, for the input box's preview.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ParsePreview {
     pub input: String,
     pub is_valid: bool,
     /// Every command in the script, including those inside closures.
     pub commands: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub closure: Option<Closure>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub error: Option<ParseErrorInfo>,
 }
 
 /// What `/slash/execute` returns.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ExecuteResponse {
     pub result: ExecutionResult,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub preview: Option<ParsePreview>,
     /// The chat after the script ran, when the request named one.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub chat: Option<ChatDto>,
 }
 

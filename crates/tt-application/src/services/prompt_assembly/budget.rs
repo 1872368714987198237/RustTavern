@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use ts_rs::TS;
 
 /// What a message's tokens are booked as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,7 +42,7 @@ impl CountKind {
 }
 
 /// Tokens by part of the prompt.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 pub struct TokenCounts {
     pub start_chat: usize,
     pub prompt: usize,
@@ -104,11 +105,12 @@ pub trait TokenCounter: Send + Sync {
 }
 
 /// A message as it leaves for the API.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct OutgoingMessage {
     pub role: String,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub name: Option<String>,
     /// Which prompt it came from; for the UI and the report, not the API.
     #[serde(skip)]

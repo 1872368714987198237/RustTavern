@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
+use ts_rs::TS;
 use tt_application::errors::ApplicationError;
 use tt_domain::errors::DomainError;
 
@@ -23,13 +24,15 @@ pub struct ApiError {
     pub message: String,
 }
 
-#[derive(Serialize)]
-struct ErrorBody<'a> {
+#[derive(Serialize, TS)]
+#[ts(rename = "ApiErrorBody")]
+pub(super) struct ErrorBody<'a> {
     error: ErrorObject<'a>,
 }
 
-#[derive(Serialize)]
-struct ErrorObject<'a> {
+#[derive(Serialize, TS)]
+#[ts(rename = "ApiErrorObject")]
+pub(super) struct ErrorObject<'a> {
     code: &'a str,
     message: &'a str,
 }

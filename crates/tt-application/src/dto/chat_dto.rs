@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use ts_rs::TS;
 use tt_domain::models::chat::{Chat, ChatMessage, MessageExtra};
 use tt_ports::repositories::chat_repository::{
     ChatSearchResult, PinnedCharacterChat, PinnedGroupChat,
 };
 
 /// DTO for chat message extra data
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct MessageExtraDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
@@ -56,7 +57,7 @@ pub struct MessageExtraDto {
 }
 
 /// DTO for chat message
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ChatMessageDto {
     pub name: String,
     pub is_user: bool,
@@ -70,7 +71,7 @@ pub struct ChatMessageDto {
 }
 
 /// DTO for chat
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ChatDto {
     pub character_name: String,
     pub user_name: String,
@@ -83,7 +84,7 @@ pub struct ChatDto {
 }
 
 /// DTO for chat search result
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ChatSearchResultDto {
     pub character_name: String,
     pub file_name: String,

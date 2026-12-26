@@ -11,6 +11,7 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use ts_rs::TS;
 use tt_application::dto::tokenization_dto::OpenAiTokenCountRequestDto;
 use tt_application::services::generation::calibration::{self, Calibration};
 use tt_application::services::prompt_assembly::{
@@ -29,7 +30,8 @@ use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(as = "AssembleBodyShape")]
 pub struct AssembleBody {
     #[serde(flatten)]
     pub scope: ChatScope,
@@ -47,13 +49,34 @@ pub struct AssembleBody {
     pub max_reply: Option<usize>,
 }
 
+/// TypeScript wire shape of [`AssembleBody`]. Its `preset` field wins over the
+/// flattened [`ChatScope`]'s `preset` during deserialization, so the generated
+/// type carries only one `preset` (and the remaining scope fields inlined).
+// Only read by the derived `TS` impl, which `dead_code` does not count.
+#[allow(dead_code)]
+#[derive(TS)]
+#[ts(optional_fields = nullable)]
+struct AssembleBodyShape {
+    character: Option<String>,
+    user_name: Option<String>,
+    preset: Option<String>,
+    chat: Option<String>,
+    #[ts(optional = nullable)]
+    generation_type: String,
+    messages: Option<Vec<BodyMessage>>,
+    max_context: Option<usize>,
+    max_reply: Option<usize>,
+}
+
 fn normal_type() -> String {
     "normal".to_string()
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct BodyMessage {
     #[serde(default = "assistant_role")]
+    #[ts(optional = nullable)]
     pub role: String,
     pub content: String,
     #[serde(default)]
@@ -64,7 +87,7 @@ fn assistant_role() -> String {
     "assistant".to_string()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AssembleResponse {
     #[serde(flatten)]
     pub prompt: AssembledPrompt,

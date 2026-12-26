@@ -16,6 +16,7 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use ts_rs::TS;
 use tt_application::dto::character_dto::CharacterDto;
 use tt_application::dto::chat_dto::ChatDto;
 use tt_application::services::macro_service::{MacroService, SettingsFacts, SharedMacros, SystemExtras};
@@ -33,7 +34,7 @@ use crate::server::router::ServerState;
 /// The chat-completion preset kind, as the settings allow-list keys it.
 pub(crate) const CHAT_COMPLETION_API_ID: &str = "openai";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RegexPlacementName {
     UserInput,
@@ -55,7 +56,7 @@ impl From<RegexPlacementName> for RegexPlacement {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RegexTargetName {
     Display,
@@ -74,7 +75,8 @@ impl From<RegexTargetName> for RegexTarget {
 }
 
 /// The parts of a request that say whose chat the text belongs to.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChatScope {
     /// The open character: loads its card rules and fills `{{char}}`.
@@ -88,7 +90,8 @@ pub struct ChatScope {
     pub chat: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct RegexApplyRequest {
     pub text: String,
     pub placement: RegexPlacementName,
@@ -97,19 +100,20 @@ pub struct RegexApplyRequest {
     /// Distance from the newest message; omitted means no depth window.
     pub depth: Option<usize>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub streaming: bool,
     #[serde(flatten)]
     pub scope: ChatScope,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 pub struct RegexSourceCounts {
     pub global: usize,
     pub preset: usize,
     pub character: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegexApplyResponse {
     pub text: String,
     /// Whether at least one rule replaced something.

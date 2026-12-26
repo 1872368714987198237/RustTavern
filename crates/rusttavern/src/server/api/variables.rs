@@ -13,6 +13,7 @@ use axum::extract::{Query, State, rejection::JsonRejection};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue};
+use ts_rs::TS;
 use tt_application::dto::settings_dto::{UserSettingsPatchDto, UserSettingsPatchOpDto};
 
 use super::regex::body_error;
@@ -20,7 +21,7 @@ use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, TS)]
 pub struct VariablesResponse {
     /// `chat_metadata.variables` of the chat; empty without one.
     pub local: BTreeMap<String, JsonValue>,
@@ -28,7 +29,8 @@ pub struct VariablesResponse {
     pub global: BTreeMap<String, JsonValue>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct VariablesQuery {
     /// With `chat`: the character the chat belongs to.
     pub character: Option<String>,
@@ -36,7 +38,8 @@ pub struct VariablesQuery {
     pub chat: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct PutVariablesRequest {
     #[serde(default)]
     pub character: Option<String>,

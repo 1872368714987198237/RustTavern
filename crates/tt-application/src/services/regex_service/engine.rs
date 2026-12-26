@@ -22,6 +22,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
+use ts_rs::TS;
 use tt_domain::models::regex_script::{FindSubstitution, InactiveReason, RegexContext, RegexScript};
 
 use crate::services::native_regex_service::{
@@ -31,7 +32,7 @@ use crate::services::regex_service::js_regex;
 
 /// What a script run ended as. Serialized as `{"state": "...", "detail": …}`
 /// so an API client can show a per-script explanation.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "snake_case", tag = "state", content = "detail")]
 pub enum RunState {
     Applied { replacements: usize },
@@ -41,9 +42,10 @@ pub enum RunState {
     Failed { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ScriptRun {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub id: Option<String>,
     pub name: String,
     #[serde(flatten)]

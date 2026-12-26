@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use ts_rs::TS;
 
 /// Group model representing a character group in SillyTavern format
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct Group {
     /// Unique identifier for the group
     pub id: String,
@@ -75,15 +76,19 @@ pub struct Group {
 
     /// Fields added by the backend for UI display
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub date_added: Option<i64>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub create_date: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub chat_size: Option<u64>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub date_last_chat: Option<i64>,
 
     /// Preserve unknown group JSON fields (payload-first).

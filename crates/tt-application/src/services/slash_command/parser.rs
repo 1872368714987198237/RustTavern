@@ -14,9 +14,10 @@
 use std::fmt;
 
 use serde::Serialize;
+use ts_rs::TS;
 
 /// What an argument holds: text, or a closure that runs where it is used.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Argument {
     Text { text: String },
@@ -42,7 +43,7 @@ impl Argument {
 }
 
 /// A `key=value` in a command.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Assignment {
     pub name: String,
     pub value: Argument,
@@ -51,7 +52,7 @@ pub struct Assignment {
 }
 
 /// One `/command` with its arguments.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Executor {
     pub name: String,
     pub start: usize,
@@ -64,7 +65,7 @@ pub struct Executor {
 }
 
 /// A whole script, or a `{: … :}` inside one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Closure {
     pub start: usize,
     pub end: usize,

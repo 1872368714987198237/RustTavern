@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Value, json};
+use ts_rs::TS;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::{broadcast, watch};
 use tt_domain::models::chat::Chat;
@@ -148,7 +149,7 @@ pub struct GenerationRequest {
 }
 
 /// What `status` answers: which chat, and the machine's state.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct GenerationStatus {
     #[serde(flatten)]
     pub snapshot: GenerationSnapshot,

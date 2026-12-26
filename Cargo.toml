@@ -22,6 +22,7 @@ rand = "0.9"
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ts-rs = { version = "12", features = ["serde-compat", "serde-json-impl", "no-serde-warnings"] }
 # Global allocator. The Windows/glibc system heap is the bottleneck for this
 # workload (many small JSON/cache allocations), and mimalloc returns freed
 # pages to the OS promptly, which matters on the 1-2GB devices this ships to.

@@ -7,11 +7,12 @@
 //! plan's first batch lists them) and are marked below.
 
 use serde::Serialize;
+use ts_rs::TS;
 
 use super::parser::CommandShape;
 
 /// Why a command exists; the `GET /slash/commands` grouping.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {
     /// Showing, hiding and pinning messages.
@@ -26,7 +27,7 @@ pub enum Purpose {
     Variables,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ArgType {
     String,
@@ -55,44 +56,52 @@ impl ArgType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct NamedSpec {
     pub name: &'static str,
     pub help: &'static str,
     #[serde(rename = "type")]
     pub kind: ArgType,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub required: bool,
     /// Other names the command reads the same argument under.
     #[serde(skip_serializing_if = "<[&str]>::is_empty")]
+    #[ts(optional = nullable)]
     pub aliases: &'static [&'static str],
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub default: Option<&'static str>,
     #[serde(skip_serializing_if = "<[&str]>::is_empty")]
+    #[ts(optional = nullable)]
     pub enum_values: &'static [&'static str],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct UnnamedSpec {
     pub name: &'static str,
     pub help: &'static str,
     #[serde(rename = "type")]
     pub kind: ArgType,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable)]
     pub required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct CommandSpec {
     pub name: &'static str,
     #[serde(skip_serializing_if = "<[&str]>::is_empty")]
+    #[ts(optional = nullable)]
     pub aliases: &'static [&'static str],
     pub purpose: Purpose,
     pub help: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub returns: Option<&'static str>,
     pub named: &'static [NamedSpec],
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub unnamed: Option<UnnamedSpec>,
     /// Runs when found in a message's text as the message lands.
     pub embedded: bool,

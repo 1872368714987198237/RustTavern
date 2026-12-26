@@ -10,20 +10,21 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::regex::{ChatScope, body_error, resolve, variables_of};
 use super::variables::VariablesResponse;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
 pub struct ExpandRequest {
     pub text: String,
     #[serde(flatten)]
     pub scope: ChatScope,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ExpandResponse {
     pub text: String,
     /// The variables after expanding, in memory.

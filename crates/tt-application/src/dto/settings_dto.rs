@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use {
     tt_domain::models::settings::ChatBackupSettings,
     tt_domain::models::settings::ClaudeModelSettings,
@@ -15,7 +16,7 @@ use {
     tt_domain::models::settings::UserSettings,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct RustTavernSettingsDto {
     pub updates: RustTavernUpdateSettingsDto,
     pub perf_profile: String,
@@ -33,17 +34,18 @@ pub struct RustTavernSettingsDto {
     pub models: ModelSettingsDto,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct RustTavernUpdateSettingsDto {
     pub startup_popup: StartupUpdatePopupSettingsDto,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct StartupUpdatePopupSettingsDto {
     pub dismissed_release_token: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateRustTavernSettingsDto {
     pub updates: Option<RustTavernUpdateSettingsDto>,
     pub perf_profile: Option<String>,
@@ -61,7 +63,7 @@ pub struct UpdateRustTavernSettingsDto {
     pub models: Option<UpdateModelSettingsDto>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ChatBackupSettingsDto {
     pub automatic_enabled: bool,
     pub zstd_compression_enabled: bool,
@@ -70,7 +72,8 @@ pub struct ChatBackupSettingsDto {
     pub max_total_bytes: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateChatBackupSettingsDto {
     pub automatic_enabled: Option<bool>,
     pub zstd_compression_enabled: Option<bool>,
@@ -79,19 +82,20 @@ pub struct UpdateChatBackupSettingsDto {
     pub max_total_bytes: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct DevLoggingSettingsDto {
     pub frontend_console_capture: bool,
     pub llm_api_keep: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateDevLoggingSettingsDto {
     pub frontend_console_capture: Option<bool>,
     pub llm_api_keep: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct DynamicThemeSettingsDto {
     pub enabled: bool,
     pub day_theme: String,
@@ -101,7 +105,8 @@ pub struct DynamicThemeSettingsDto {
     pub night_wallpaper: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateDynamicThemeSettingsDto {
     pub enabled: Option<bool>,
     pub day_theme: Option<String>,
@@ -111,29 +116,31 @@ pub struct UpdateDynamicThemeSettingsDto {
     pub night_wallpaper: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct RequestProxySettingsDto {
     pub enabled: bool,
     pub url: String,
     pub bypass: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ClaudeModelSettingsDto {
     pub prompt_cache_ttl: PromptCacheTtl,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ModelSettingsDto {
     pub claude: ClaudeModelSettingsDto,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateClaudeModelSettingsDto {
     pub prompt_cache_ttl: Option<PromptCacheTtl>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct UpdateModelSettingsDto {
     pub claude: Option<UpdateClaudeModelSettingsDto>,
 }
@@ -151,7 +158,7 @@ pub struct UserSettingsPatchDto {
     pub ops: Vec<UserSettingsPatchOpDto>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum UserSettingsPatchOpDto {
     Set { path: Vec<String>, value: Value },
@@ -166,7 +173,7 @@ pub struct UserSettingsSaveResultDto {
     pub settings_hash: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct UserSettingsRevisionDto {
     pub hash_algorithm: String,
     pub settings_hash: String,

@@ -11,6 +11,7 @@ use axum::Json;
 use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_application::services::regex_service::MacroContext;
 use tt_application::services::world_info_activation::{
     Activation, ChatLine, GlobalScanData, Hooks, LoreBooks, ScanRequest, TimedEffectsState,
@@ -26,16 +27,19 @@ use crate::server::router::ServerState;
 
 const DEFAULT_CONTEXT: f64 = 4096.0;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct ActivateRequest {
     #[serde(flatten)]
     pub scope: ChatScope,
     /// Read the timed effects without acting on them.
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub dry_run: bool,
     /// `normal` (the default), `continue`, `impersonate`, `swipe`,
     /// `regenerate` or `quiet`.
     #[serde(default = "normal_trigger")]
+    #[ts(optional = nullable)]
     pub trigger: String,
     /// Texts to scan instead of the chat's messages, oldest first.
     #[serde(default)]
@@ -49,7 +53,7 @@ fn normal_trigger() -> String {
     "normal".to_string()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ActivateResponse {
     #[serde(flatten)]
     pub activation: Activation,

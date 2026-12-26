@@ -12,6 +12,7 @@ use axum::extract::{Path, Query, State, rejection::JsonRejection};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_application::dto::character_dto::{
     CharacterDto, DeleteCharacterDto, ImportCharacterDto, UpdateCharacterDto,
 };
@@ -22,14 +23,16 @@ use super::regex::body_error;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct ListCharactersQuery {
     /// Whole cards instead of list entries.
     #[serde(default)]
     pub full: Option<bool>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct DeleteCharacterQuery {
     /// Also delete the character's chat directory.
     #[serde(default)]
@@ -38,7 +41,8 @@ pub struct DeleteCharacterQuery {
 
 /// Body of `POST /api/v1/characters/import`. Provide either `card` (a V1/V2
 /// JSON card value) or `data_base64` (base64 PNG/JSON bytes).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct ImportCharacterRequest {
     #[serde(default)]
     pub format: Option<String>,
@@ -50,7 +54,7 @@ pub struct ImportCharacterRequest {
     pub card: Option<Value>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DeletedCharacterResponse {
     pub deleted: bool,
 }

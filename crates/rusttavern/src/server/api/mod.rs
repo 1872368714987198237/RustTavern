@@ -30,6 +30,9 @@ pub mod variables;
 pub mod worldinfo;
 pub mod worldinfo_activation;
 
+#[cfg(test)]
+mod bindings;
+
 use std::sync::Arc;
 
 use axum::Router;

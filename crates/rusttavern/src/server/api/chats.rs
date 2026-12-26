@@ -16,6 +16,7 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 use tt_application::dto::chat_dto::{ChatDto, ChatSearchResultDto, MessageExtraDto};
 use tt_application::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
 use tt_application::errors::ApplicationError;
@@ -29,7 +30,8 @@ use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct ListChatsQuery {
     /// Restrict the list to one character; omitted lists every chat.
     pub character: Option<String>,
@@ -40,17 +42,23 @@ pub struct ListChatsQuery {
 
 /// One chat message on the wire. Every field has a default so a new message
 /// can omit timestamps/extra; `extra` is converted to the domain type.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct ChatMessageInput {
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub name: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub is_user: bool,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub is_system: bool,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub send_date: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub mes: String,
     #[serde(default)]
     pub extra: Option<MessageExtraDto>,
@@ -72,7 +80,8 @@ impl From<ChatMessageInput> for ChatMessage {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct CreateChatRequest {
     #[serde(default)]
     pub file_name: Option<String>,
@@ -84,7 +93,8 @@ pub struct CreateChatRequest {
     pub messages: Option<Vec<ChatMessageInput>>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
 pub struct SaveChatRequest {
     #[serde(default)]
     pub user_name: Option<String>,
@@ -98,19 +108,19 @@ pub struct SaveChatRequest {
     pub chat_id: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct CreateChatResponse {
     pub file_name: String,
     pub chat: ChatDto,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SavedChatResponse {
     pub saved: bool,
     pub file_name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DeletedChatResponse {
     pub deleted: bool,
 }
