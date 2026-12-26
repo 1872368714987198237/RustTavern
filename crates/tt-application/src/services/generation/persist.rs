@@ -65,7 +65,7 @@ pub fn apply(chat: &mut Chat, operation: Operation, result: &GenerationResult, s
         // new reply instead.
         Operation::Continue if chat.messages.last().is_none_or(|message| message.is_user) => Ok(push_reply(chat, &result.text, result, settings)),
         Operation::Continue => continue_reply(chat, &result.text, result, settings),
-        Operation::Impersonate => Ok(Persisted::default()),
+        Operation::Impersonate | Operation::Quiet => Ok(Persisted::default()),
     }
 }
 

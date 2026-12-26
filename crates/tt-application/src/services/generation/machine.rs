@@ -38,6 +38,9 @@ pub enum Operation {
     Impersonate,
     /// The last reply is replaced by a new one.
     Regenerate,
+    /// A normal prompt whose reply is not written to the chat (side-by-side
+    /// comparison and other read-only generations).
+    Quiet,
 }
 
 impl Operation {
@@ -48,6 +51,7 @@ impl Operation {
             "continue" => Some(Self::Continue),
             "impersonate" => Some(Self::Impersonate),
             "regenerate" => Some(Self::Regenerate),
+            "quiet" => Some(Self::Quiet),
             _ => None,
         }
     }
@@ -59,13 +63,14 @@ impl Operation {
             Self::Continue => "continue",
             Self::Impersonate => "impersonate",
             Self::Regenerate => "regenerate",
+            Self::Quiet => "quiet",
         }
     }
 
     /// The kind the prompt assembler builds for.
     pub fn generation_type(self) -> GenerationType {
         match self {
-            Self::Normal | Self::Regenerate => GenerationType::Normal,
+            Self::Normal | Self::Regenerate | Self::Quiet => GenerationType::Normal,
             Self::Swipe => GenerationType::Swipe,
             Self::Continue => GenerationType::Continue,
             Self::Impersonate => GenerationType::Impersonate,
@@ -74,7 +79,7 @@ impl Operation {
 
     /// Whether the reply ends up in the chat.
     pub fn persists(self) -> bool {
-        self != Self::Impersonate
+        !matches!(self, Self::Impersonate | Self::Quiet)
     }
 }
 
@@ -1046,8 +1051,11 @@ mod tests {
         assert_eq!(Operation::parse("SWIPE"), Some(Operation::Swipe));
         assert_eq!(Operation::parse(""), Some(Operation::Normal));
         assert_eq!(Operation::parse("nope"), None);
+        assert_eq!(Operation::parse("quiet"), Some(Operation::Quiet));
         assert!(!Operation::Impersonate.persists() && Operation::Regenerate.persists());
+        assert!(!Operation::Quiet.persists(), "quiet generations never write to the chat");
         assert_eq!(Operation::Regenerate.generation_type(), GenerationType::Normal);
+        assert_eq!(Operation::Quiet.generation_type(), GenerationType::Normal);
     }
 
     #[test]
