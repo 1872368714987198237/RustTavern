@@ -429,6 +429,29 @@ async function main() {
         branchMissingChatProblem ?? '',
     );
 
+    const slashCommands = await request('/api/v1/slash/commands');
+    const commandNames = Array.isArray(slashCommands.json?.commands)
+        ? slashCommands.json.commands.map((command) => command.name)
+        : [];
+    report(
+        'GET /slash/commands lists the first command batch',
+        slashCommands.status === 200 && commandNames.includes('hide') && commandNames.includes('setvar'),
+        `${commandNames.length} commands`,
+    );
+
+    const slashPreview = await request('/api/v1/slash/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+            command: '/echo hello | /if left=1 rule=eq right=1 {: /echo ok :}',
+            dry_run: true,
+        }),
+    });
+    report(
+        'POST /slash/execute dry_run previews a valid script',
+        slashPreview.status === 200 && slashPreview.json?.preview?.is_valid === true,
+        `${slashPreview.json?.preview?.commands?.length ?? '?'} commands parsed`,
+    );
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 

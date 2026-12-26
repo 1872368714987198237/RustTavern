@@ -188,6 +188,18 @@ impl SlashCommandService {
         self
     }
 
+    /// Swaps the generation control, e.g. to bind the host's control for one
+    /// request while sharing the other services.
+    pub fn with_generation(&self, generation: Arc<dyn GenerationControl>) -> Self {
+        Self {
+            chat_repository: Arc::clone(&self.chat_repository),
+            generation,
+            settings: Arc::clone(&self.settings),
+            regex: self.regex.as_ref().map(Arc::clone),
+            characters: self.characters.as_ref().map(Arc::clone),
+        }
+    }
+
     /// The first batch's command table, for `GET /api/v1/slash/commands`.
     pub fn commands(&self) -> &'static [CommandSpec] {
         catalog::COMMANDS

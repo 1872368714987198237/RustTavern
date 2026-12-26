@@ -23,6 +23,7 @@ use tt_application::services::regex_service::RegexService;
 use tt_application::services::quick_reply_service::QuickReplyService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::SettingsService;
+use tt_application::services::slash_command::SlashCommandService;
 use tt_application::services::theme_service::ThemeService;
 use tt_application::services::tokenization_service::TokenizationService;
 use tt_application::services::user_directory_service::UserDirectoryService;
@@ -73,6 +74,8 @@ pub(crate) struct AppServices {
     pub(crate) quick_reply_service: Arc<QuickReplyService>,
     pub(crate) secret_service: Arc<SecretService>,
     pub(crate) settings_service: Arc<SettingsService>,
+    /// Slash commands: `POST /api/v1/slash/execute` and the command catalog.
+    pub(crate) slash_command_service: Arc<SlashCommandService>,
     pub(crate) theme_service: Arc<ThemeService>,
     pub(crate) tokenization_service: Arc<TokenizationService>,
     pub(crate) user_directory_service: Arc<UserDirectoryService>,
