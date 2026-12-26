@@ -27,6 +27,9 @@ pub struct ChatCompletionStatusRequestDto {
     pub aws_bedrock_region: String,
     #[serde(default)]
     pub secret_id: Option<String>,
+    /// Temporary API key override for a status/model-list request. Never persisted.
+    #[serde(default)]
+    pub custom_api_key: Option<String>,
     #[serde(default)]
     pub bypass_status_check: bool,
 }
