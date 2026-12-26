@@ -18,6 +18,9 @@ export interface ChatPresetDraft {
   sampling: SamplingValues;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 function numeric(value: unknown, fallback: number): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '') {
@@ -155,56 +158,37 @@ export function serializePresetDraft(draft: ChatPresetDraft, sampling: SamplingV
   const rowById = new Map(draft.prompts.map((row) => [row.identifier, row]));
   const written = new Set<string>();
   const rawPrompts = Array.isArray(draft.raw.prompts) ? draft.raw.prompts : [];
+  const groups: unknown[] = Array.isArray(draft.raw.prompt_order) ? [...draft.raw.prompt_order] : [];
+  const previousById = new Map<string, Record<string, unknown>>();
+  // The user's order lives in the 100001 group; older presets only have the 100000 one.
+  const selectedGroup =
+    groups.find((group) => isRecord(group) && group.character_id === 100001 && Array.isArray(group.order)) ??
+    groups.find((group) => isRecord(group) && Array.isArray(group.order));
+  const selected = isRecord(selectedGroup) ? selectedGroup : null;
+  const groupIndex = selectedGroup === undefined ? -1 : groups.indexOf(selectedGroup);
+  const previousOrder = selected && Array.isArray(selected.order) ? selected.order : [];
+  for (const item of Array.isArray(previousOrder) ? previousOrder : []) {
+    if (isRecord(item) && typeof item.identifier === 'string') previousById.set(item.identifier, item);
+  }
   const prompts: unknown[] = rawPrompts.map((item) => {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) return item;
     const record = item as Record<string, unknown>;
     if (typeof record.identifier !== 'string') return item;
     const row = rowById.get(record.identifier);
-    if (!row) return item;
+    // A definition that was in the order but has no row any more was deleted by the user.
+    if (!row) return previousById.has(record.identifier) ? null : item;
     written.add(row.identifier);
-    const updated: Record<string, unknown> = { ...record };
-    if ('name' in record || row.name !== row.identifier) updated.name = row.name;
-    if ('content' in record || row.content !== '') updated.content = row.content;
-    return updated;
-  });
+    // Marker definitions carry no content key; keep them key-for-key as they were.
+    return row.content === '' && !('content' in record) && !('content' in row.raw)
+      ? { ...record, ...row.raw, name: row.name }
+      : { ...record, ...row.raw, name: row.name, content: row.content };
+  }).filter((item) => item !== null);
   for (const row of draft.prompts) {
     if (written.has(row.identifier)) continue;
     prompts.push({ ...row.raw, identifier: row.identifier, name: row.name, content: row.content });
   }
   next.prompts = prompts;
 
-  const groups: unknown[] = Array.isArray(draft.raw.prompt_order) ? [...draft.raw.prompt_order] : [];
-  let groupIndex = groups.findIndex(
-    (group) =>
-      typeof group === 'object' &&
-      group !== null &&
-      !Array.isArray(group) &&
-      (group as Record<string, unknown>).character_id === 100001 &&
-      Array.isArray((group as Record<string, unknown>).order),
-  );
-  if (groupIndex < 0) {
-    groupIndex = groups.findIndex(
-      (group) =>
-        typeof group === 'object' &&
-        group !== null &&
-        !Array.isArray(group) &&
-        Array.isArray((group as Record<string, unknown>).order),
-    );
-  }
-
-  const previousById = new Map<string, Record<string, unknown>>();
-  const selectedGroup = groupIndex >= 0 ? groups[groupIndex] : undefined;
-  if (typeof selectedGroup === 'object' && selectedGroup !== null && !Array.isArray(selectedGroup)) {
-    const previousOrder = (selectedGroup as Record<string, unknown>).order;
-    if (Array.isArray(previousOrder)) {
-      for (const item of previousOrder) {
-        if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-          const record = item as Record<string, unknown>;
-          if (typeof record.identifier === 'string') previousById.set(record.identifier, record);
-        }
-      }
-    }
-  }
   const order = draft.prompts.map((row) => ({
     ...(previousById.get(row.identifier) ?? {}),
     identifier: row.identifier,
@@ -213,10 +197,8 @@ export function serializePresetDraft(draft: ChatPresetDraft, sampling: SamplingV
 
   if (groupIndex >= 0) {
     const group = groups[groupIndex];
-    if (typeof group === 'object' && group !== null && !Array.isArray(group)) {
-      groups[groupIndex] = { ...(group as Record<string, unknown>), order };
-    }
-  } else {
+    if (isRecord(group)) groups[groupIndex] = { ...group, order };
+  } else if (groupIndex < 0) {
     groups.push({ character_id: 100001, order });
   }
   next.prompt_order = groups;

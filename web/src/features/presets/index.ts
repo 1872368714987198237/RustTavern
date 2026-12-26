@@ -18,6 +18,10 @@ export {
 } from './model/usePresetQueries';
 export { PresetEditorDrawer } from './ui/PresetEditorDrawer';
 export type { PresetEditorDrawerProps } from './ui/PresetEditorDrawer';
+export { PresetStudio } from './ui/studio/PresetStudio';
+export type { PresetStudioProps } from './ui/studio/PresetStudio';
+export { REMOTE_RESOURCE_EVENT } from './model/remoteResource';
+export type { RemoteResourceChange } from './model/remoteResource';
 export { PresetsPanel } from './ui/PresetsPanel';
 export {
   PRESET_TYPES,

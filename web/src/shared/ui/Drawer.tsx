@@ -30,6 +30,8 @@ export interface DrawerProps {
   footer?: ReactNode;
   /** `sheet` = bottom sheet; `side` = slide-over on ≥ md, sheet on phones. */
   variant?: DrawerVariant;
+  /** Extra panel classes, e.g. a wider `md:w-…` for developer drawers. */
+  className?: string;
 }
 
 /** Tavo-style editor drawer: header with title + Save, scrollable body, footer slot. */
@@ -42,6 +44,7 @@ export function Drawer({
   saveLabel = '保存',
   footer,
   variant = 'sheet',
+  className,
   children,
 }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -61,6 +64,7 @@ export function Drawer({
         className={cn(
           'absolute flex flex-col overscroll-contain glass-strong shadow-float outline-none',
           PANEL[variant],
+          className,
         )}
       >
         <div aria-hidden="true" className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-white/20" />
