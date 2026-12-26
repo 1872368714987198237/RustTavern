@@ -71,6 +71,7 @@ pub async fn get(
 /// `PUT /api/v1/variables` — replace local and/or global variables.
 pub async fn put(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     payload: Result<Json<PutVariablesRequest>, JsonRejection>,
 ) -> Result<Json<VariablesResponse>, ApiError> {
     log_api("put_variables");
@@ -144,6 +145,15 @@ pub async fn put(
                 ApiError::from(error).with_context("Failed to write global variables")
             })?;
     }
+
+    let target = local_locator.map(|(character, chat)| format!("{character}/{chat}"));
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "variables",
+        "updated",
+        target.as_deref(),
+    );
 
     read_variables(&state, character.as_deref(), chat.as_deref())
         .await

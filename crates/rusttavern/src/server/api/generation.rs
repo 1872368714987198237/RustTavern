@@ -637,6 +637,8 @@ pub(crate) async fn start_for(
         .unwrap_or(settings_auto_retry)
         .normalized();
 
+    let event_target = chat.as_ref().map(|chat_file| format!("{character}/{chat_file}"));
+    let event_client_id = client_id.clone();
     let generation_request = GenerationRequest {
         id: generation_id.clone(),
         operation,
@@ -675,6 +677,15 @@ pub(crate) async fn start_for(
         server.streams.close(&generation_id).await;
         return Err(ApiError::from(error).with_context("Failed to start generation"));
     }
+
+    sync_events::publish_resource_changed_with_generation(
+        state,
+        "chat",
+        "generation_started",
+        event_target.as_deref(),
+        event_client_id,
+        Some(generation_id.clone()),
+    );
 
     Ok(GenerationStartResponse {
         generation_id: generation_id.clone(),
@@ -861,6 +872,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[tokio::test]
+    async fn generation_started_event_carries_the_stream_id_for_cross_device_follow() {
+        use crate::server::api::sync_events;
+
+        let (_server, state, root) =
+            crate::server::api::slash::tests::test_state("generation-started-event").await;
+        let mut events = state.resource_events.subscribe();
+        sync_events::publish_resource_changed_with_generation(
+            &state,
+            "chat",
+            "generation_started",
+            Some("Alice/story.jsonl"),
+            Some("desktop".to_string()),
+            Some("gen-follow".to_string()),
+        );
+        let event = events.try_recv().expect("broadcast");
+        assert_eq!(event.resource, "chat");
+        assert_eq!(event.action, "generation_started");
+        assert_eq!(event.target.as_deref(), Some("Alice/story.jsonl"));
+        assert_eq!(event.origin_client_id.as_deref(), Some("desktop"));
+        assert_eq!(event.generation_id.as_deref(), Some("gen-follow"));
+        assert_eq!(event.revision, 1);
+
+        let replayed = sync_events::replay_since(&state, 0).expect("ring covers revision 0");
+        assert_eq!(replayed, vec![event]);
+        let json = serde_json::to_string(&replayed[0]).expect("json");
+        assert!(json.contains("\"generation_id\":\"gen-follow\""), "{json}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn attachments_alone_make_an_empty_text_user_message_eligible_to_append() {
         use tt_application::services::prompt_assembly::{AttachmentKind, ChatAttachment};
@@ -955,6 +996,7 @@ mod tests {
             crate::server::api::slash::tests::test_state("host-pi-tools").await;
         let Json(ensured) = assistant::ensure(
             State(Arc::clone(&server)),
+            axum::http::HeaderMap::new(),
             Ok(Json(AssistantEnsureRequest {
                 create_chat: true,
                 title: Some("Tools".to_string()),
@@ -1027,6 +1069,7 @@ mod tests {
             crate::server::api::slash::tests::test_state("host-pi-concurrent-patch").await;
         let Json(ensured) = assistant::ensure(
             State(Arc::clone(&server)),
+            axum::http::HeaderMap::new(),
             Ok(Json(AssistantEnsureRequest {
                 create_chat: true,
                 title: Some("Concurrent".to_string()),
@@ -1128,6 +1171,7 @@ mod tests {
             crate::server::api::slash::tests::test_state("host-pi-event-consume").await;
         let Json(ensured) = assistant::ensure(
             State(Arc::clone(&server)),
+            axum::http::HeaderMap::new(),
             Ok(Json(AssistantEnsureRequest {
                 create_chat: true,
                 title: Some("Events".to_string()),

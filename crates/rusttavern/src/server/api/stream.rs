@@ -17,9 +17,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -29,6 +30,14 @@ use tt_application::services::generation::GenerationEvent;
 use crate::app::AppState;
 use crate::server::router::ServerState;
 
+/// Query parameters of `GET /api/v1/events`.
+#[derive(Debug, Default, Deserialize)]
+pub struct EventsQuery {
+    /// Last resource revision the client has already applied.
+    #[serde(default)]
+    pub since_revision: Option<u64>,
+}
+
 /// Same idle wake-up rate as the legacy feeds (see `server::events`).
 const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How long the backend-ready check waits before falling back to the legacy
@@ -37,7 +46,11 @@ const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
 const BACKEND_PEEK_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// `GET /api/v1/events` — global feed plus committed resource changes.
-pub async fn events(State(state): State<Arc<ServerState>>) -> Response {
+pub async fn events(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    Query(query): Query<EventsQuery>,
+) -> Response {
     let Some(app_state) = peek_app_state(&state).await else {
         let mut response = crate::server::api::ApiError::backend_unavailable(
             "Backend is still starting; retry the event stream",
@@ -48,11 +61,22 @@ pub async fn events(State(state): State<Arc<ServerState>>) -> Response {
             .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         return response;
     };
-    resource_events_sse(state, app_state)
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    let since = query.since_revision.or(last_event_id);
+    resource_events_sse(state, app_state, since)
 }
 
 fn resync_frame(skipped: u64) -> String {
     format!("event: resync\ndata: {{\"reason\":\"lagged\",\"skipped\":{skipped}}}\n\n")
+}
+
+fn history_gap_frame(current_revision: u64) -> String {
+    format!(
+        "event: resync\ndata: {{\"reason\":\"history_gap\",\"current_revision\":{current_revision}}}\n\n"
+    )
 }
 
 fn resource_event_frame(
@@ -66,7 +90,33 @@ fn resource_event_frame(
     })
 }
 
-fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>) -> Response {
+/// Frames replayed before the live feed plus the last replayed revision (if
+/// any) so a live broadcast already included in the replay is not sent twice.
+fn sync_prelude(app_state: &AppState, since: Option<u64>) -> (Vec<String>, Option<u64>) {
+    let Some(since_revision) = since else {
+        return (Vec::new(), None);
+    };
+    match crate::server::api::sync_events::replay_since(app_state, since_revision) {
+        Ok(missed) => {
+            let mut frames = Vec::with_capacity(missed.len());
+            let mut last_replayed = None;
+            for event in &missed {
+                if let Some(frame) = resource_event_frame(event) {
+                    frames.push(frame);
+                }
+                last_replayed = Some(event.revision);
+            }
+            (frames, last_replayed)
+        }
+        Err(current_revision) => (vec![history_gap_frame(current_revision)], None),
+    }
+}
+
+fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>, since: Option<u64>) -> Response {
+    // Subscribe before replaying so a commit racing with the replay is either
+    // in the ring or queued on the broadcast; the dedup below handles both.
+    let live_resources = app_state.resource_events.subscribe();
+    let (prelude, last_replayed) = sync_prelude(&app_state, since);
     let bus = BroadcastStream::new(server.events.subscribe()).filter_map(|result| match result {
         Ok(message) => {
             let payload = message.payload.replace('\n', "\\n");
@@ -79,15 +129,24 @@ fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>) -> Re
             Some(Ok::<String, Infallible>(resync_frame(skipped)))
         }
     });
-    let resources = BroadcastStream::new(app_state.resource_events.subscribe()).filter_map(|result| match result {
-        Ok(event) => resource_event_frame(&event).map(Ok::<String, Infallible>),
+    let resources = BroadcastStream::new(live_resources).filter_map(move |result| match result {
+        Ok(event) => {
+            if last_replayed.is_some_and(|replayed| event.revision <= replayed) {
+                return None;
+            }
+            resource_event_frame(&event).map(Ok::<String, Infallible>)
+        }
         Err(BroadcastStreamRecvError::Lagged(skipped)) => {
             Some(Ok::<String, Infallible>(resync_frame(skipped)))
         }
     });
     let keepalive = tokio_stream::wrappers::IntervalStream::new(tokio::time::interval(Duration::from_secs(25)))
         .map(|_| Ok::<String, Infallible>(": ping\n\n".to_string()));
-    let stream = tokio_stream::StreamExt::merge(tokio_stream::StreamExt::merge(bus, resources), keepalive);
+    let merged = tokio_stream::StreamExt::merge(tokio_stream::StreamExt::merge(bus, resources), keepalive);
+    let stream = futures_util::StreamExt::chain(
+        futures_util::stream::iter(prelude.into_iter().map(Ok::<String, Infallible>)),
+        merged,
+    );
     let shutdown = server.shutdown.subscribe();
     let body = Body::from_stream(futures_util::StreamExt::take_until(stream, async move {
         let mut shutdown = shutdown;
@@ -313,6 +372,7 @@ mod tests {
             action: "updated".to_string(),
             target: Some("Alice/story.jsonl".to_string()),
             origin_client_id: None,
+            generation_id: None,
             timestamp: "2026-01-01T00:00:00.000Z".to_string(),
             revision: 42,
         };
@@ -423,6 +483,160 @@ mod tests {
             .await
             .expect("a lagged generation stream must close");
         assert!(body.contains("Stream interrupted"), "{body}");
+        sender.abort();
+    }
+
+    #[tokio::test]
+    async fn events_replays_from_last_event_id_and_emits_history_gap_resync() {
+        use axum::extract::Query;
+        use http_body_util::BodyExt as _;
+
+        let (server, state, root) =
+            crate::server::api::slash::tests::test_state("stream-events-replay").await;
+        crate::server::api::sync_events::publish_resource_changed(
+            &state,
+            &HeaderMap::new(),
+            "chat",
+            "updated",
+            Some("Alice/story.jsonl"),
+        );
+        crate::server::api::sync_events::publish_resource_changed_with_generation(
+            &state,
+            "chat",
+            "generation_started",
+            Some("Alice/story.jsonl"),
+            None,
+            Some("gen-1".to_string()),
+        );
+
+        let mut headers = HeaderMap::new();
+        headers.insert("last-event-id", HeaderValue::from_static("0"));
+        let response = events(
+            State(Arc::clone(&server)),
+            headers,
+            Query(EventsQuery {
+                since_revision: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let mut body = response.into_body();
+        let mut frames = String::new();
+        for _ in 0..2 {
+            let frame = tokio::time::timeout(Duration::from_secs(1), body.frame())
+                .await
+                .expect("frame timeout")
+                .expect("frame")
+                .expect("frame body");
+            if let Ok(data) = frame.into_data() {
+                frames.push_str(&String::from_utf8_lossy(&data));
+            }
+        }
+        assert!(
+            frames.contains("id: 1\nevent: resource_changed"),
+            "{frames}"
+        );
+        assert!(
+            frames.contains("id: 2\nevent: resource_changed"),
+            "{frames}"
+        );
+        assert!(frames.contains("\"generation_id\":\"gen-1\""), "{frames}");
+
+        let response = events(
+            State(Arc::clone(&server)),
+            HeaderMap::new(),
+            Query(EventsQuery {
+                since_revision: Some(1),
+            }),
+        )
+        .await;
+        let mut body = response.into_body();
+        let frame = tokio::time::timeout(Duration::from_secs(1), body.frame())
+            .await
+            .expect("frame timeout")
+            .expect("frame")
+            .expect("frame body");
+        let data = match frame.into_data() {
+            Ok(data) => data,
+            Err(_) => panic!("expected a data frame"),
+        };
+        let text = String::from_utf8_lossy(&data);
+        assert!(text.contains("id: 2\nevent: resource_changed"), "{text}");
+        assert!(!text.contains("id: 1\n"), "{text}");
+
+        for _ in 0..crate::server::api::sync_events::RESOURCE_EVENT_CAPACITY {
+            crate::server::api::sync_events::publish_resource_changed(
+                &state,
+                &HeaderMap::new(),
+                "chat",
+                "updated",
+                None,
+            );
+        }
+        let current = 2 + crate::server::api::sync_events::RESOURCE_EVENT_CAPACITY as u64;
+        let response = events(
+            State(Arc::clone(&server)),
+            HeaderMap::new(),
+            Query(EventsQuery {
+                since_revision: Some(0),
+            }),
+        )
+        .await;
+        let mut body = response.into_body();
+        let frame = tokio::time::timeout(Duration::from_secs(1), body.frame())
+            .await
+            .expect("frame timeout")
+            .expect("frame")
+            .expect("frame body");
+        let data = match frame.into_data() {
+            Ok(data) => data,
+            Err(_) => panic!("expected a data frame"),
+        };
+        let text = String::from_utf8_lossy(&data);
+        assert_eq!(
+            text,
+            format!(
+                "event: resync\ndata: {{\"reason\":\"history_gap\",\"current_revision\":{current}}}\n\n"
+            )
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_second_subscriber_replays_history_and_follows_live_frames_through_done() {
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (live_tx, first_rx) = broadcast::channel(16);
+        let history = std::sync::Mutex::new(Vec::new());
+        let started_event = started();
+        let early = delta("Hel");
+        history
+            .lock()
+            .expect("history lock")
+            .extend([started_event.clone(), early.clone()]);
+        // First device was subscribed from the start and consumed these live.
+        let _ = live_tx.send(started_event);
+        let _ = live_tx.send(early);
+        drop(first_rx);
+
+        // Second device joins while the generation is in progress: it receives
+        // the history snapshot plus the remaining live frames.
+        let snapshot = history.lock().expect("history lock").clone();
+        let second_rx = live_tx.subscribe();
+        let response = generation_response(shutdown_rx, snapshot, second_rx);
+        let sender = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = live_tx.send(delta("lo"));
+            let _ = live_tx.send(done());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let body = tokio::time::timeout(Duration::from_secs(2), body_text(response))
+            .await
+            .expect("the second subscriber must close after done");
+        assert!(body.contains("\"type\":\"started\""), "{body}");
+        assert!(body.contains("\"text\":\"Hel\""), "{body}");
+        assert!(body.contains("\"text\":\"lo\""), "{body}");
+        assert!(body.contains("\"type\":\"done\""), "{body}");
         sender.abort();
     }
 }

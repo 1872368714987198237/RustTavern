@@ -179,6 +179,7 @@ pub async fn list(State(server): State<Arc<ServerState>>) -> Result<Json<QuickRe
 /// `PUT /api/v1/quick-replies/{name}` — create or replace one set.
 pub async fn save(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     Path(name): Path<String>,
     payload: Result<Json<SaveQuickReplySetRequest>, JsonRejection>,
 ) -> Result<Json<QuickReplySetDto>, ApiError> {
@@ -193,6 +194,13 @@ pub async fn save(
         .save_quick_reply_set(payload)
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to save Quick Reply set"))?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "quick_replies",
+        "updated",
+        Some(name.as_str()),
+    );
     Ok(Json(QuickReplySetDto {
         name,
         qr_list: request.qr_list,
@@ -202,6 +210,7 @@ pub async fn save(
 /// `DELETE /api/v1/quick-replies/{name}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<QuickReplyDeleteResponse>, ApiError> {
     log_api("delete_quick_reply_set");
@@ -221,12 +230,20 @@ pub async fn delete(
             format!("Failed to inspect Quick Reply set {name}: {error}"),
         )
     })?;
+    let target = name.clone();
     state
         .services
         .quick_reply_service
         .delete_quick_reply_set(json!({ "name": name }))
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to delete Quick Reply set"))?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "quick_replies",
+        "deleted",
+        Some(&target),
+    );
     Ok(Json(QuickReplyDeleteResponse { deleted: existed }))
 }
 

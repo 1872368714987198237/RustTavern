@@ -41,6 +41,9 @@ pub struct AppState {
     pub(crate) host: HostHandles,
     /// Committed resource changes for multi-client invalidation.
     pub(crate) resource_events: tokio::sync::broadcast::Sender<ResourceChangeEvent>,
+    /// Ring buffer of the newest resource changes for resumable sync replay.
+    pub resource_history:
+        Arc<std::sync::Mutex<std::collections::VecDeque<crate::server::api::sync_events::ResourceChangeEvent>>>,
     pub(crate) resource_revision: AtomicU64,
 }
 
@@ -112,6 +115,7 @@ impl AppState {
             lifecycle: AppLifecycle::new(),
             host: host_handles,
             resource_events,
+            resource_history: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             resource_revision: AtomicU64::new(0),
         })
     }
