@@ -6,6 +6,8 @@
 //! the gateway picks the wire format, resolves the key and the URL, applies
 //! the user's body overrides and strips what the provider should not see.
 
+use std::collections::{HashMap, HashSet, VecDeque};
+
 use serde_json::{Map, Value, json};
 use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
 
@@ -210,6 +212,32 @@ pub fn attach_tools(payload: &mut Map<String, Value>, tools: Vec<Value>) {
     }
 }
 
+fn normalized_tool_arguments(arguments: &str) -> String {
+    let trimmed = arguments.trim();
+    if trimmed.is_empty() {
+        return "{}".to_string();
+    }
+    if serde_json::from_str::<Value>(trimmed).is_ok() {
+        trimmed.to_string()
+    } else {
+        json!({ "_raw": arguments }).to_string()
+    }
+}
+
+fn unique_call_id(base: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(base.to_string()) {
+        return base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}_{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix = suffix.saturating_add(1);
+    }
+}
+
 /// Appends one assistant tool-call turn and its tool results to the payload's
 /// OpenAI-format `messages`.
 pub fn append_tool_round_messages(
@@ -218,28 +246,29 @@ pub fn append_tool_round_messages(
     calls: &[ToolCall],
     results: &[(String, String, String)],
 ) {
-    let tool_calls: Vec<Value> = calls
-        .iter()
-        .enumerate()
-        .map(|(index, call)| {
-            let call_id = call
-                .id
-                .as_deref()
-                .map(str::trim)
-                .filter(|call_id| !call_id.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("call_{index}"));
-            let name = call.name.as_deref().unwrap_or_default();
-            json!({
-                "id": call_id,
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": call.arguments,
-                },
-            })
-        })
-        .collect();
+    let mut used_ids = HashSet::new();
+    let mut pending_result_ids: HashMap<String, VecDeque<String>> = HashMap::new();
+    let mut tool_calls = Vec::with_capacity(calls.len());
+    for (index, call) in calls.iter().enumerate() {
+        let base_id = call
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|call_id| !call_id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("call_{index}"));
+        let call_id = unique_call_id(&base_id, &mut used_ids);
+        pending_result_ids.entry(base_id).or_default().push_back(call_id.clone());
+        let name = call.name.as_deref().unwrap_or_default();
+        tool_calls.push(json!({
+            "id": call_id,
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": normalized_tool_arguments(&call.arguments),
+            },
+        }));
+    }
 
     if !payload.get("messages").is_some_and(Value::is_array) {
         payload.insert("messages".to_string(), Value::Array(Vec::new()));
@@ -252,10 +281,22 @@ pub fn append_tool_round_messages(
         "content": assistant_text,
         "tool_calls": tool_calls,
     }));
-    for (call_id, name, content) in results {
+    for (index, (call_id, name, content)) in results.iter().enumerate() {
+        let key = call_id.trim();
+        let resolved_id = pending_result_ids
+            .get_mut(key)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or_else(|| {
+                let base = if key.is_empty() {
+                    format!("call_result_{index}")
+                } else {
+                    key.to_string()
+                };
+                unique_call_id(&base, &mut used_ids)
+            });
         messages.push(json!({
             "role": "tool",
-            "tool_call_id": call_id,
+            "tool_call_id": resolved_id,
             "name": name,
             "content": content,
         }));
@@ -617,5 +658,29 @@ mod tests {
         let prepared = prepare(&document, &settings(&document), Operation::Normal, messages(), &no_macros).unwrap();
         assert_eq!(prepared.payload["stop"], json!(["a", "b", "c", "d"]));
         assert_eq!(prepared.stop_strings.strings(), &["a", "b", "c", "d", "e", "f"]);
+    }
+
+    #[test]
+    fn append_tool_round_messages_normalizes_arguments_and_deduplicates_call_ids() {
+        let mut payload = Map::new();
+        let calls = vec![
+            ToolCall { index: 0, id: Some("call_dup".to_string()), name: Some("roll_dice".to_string()), arguments: "   ".to_string() },
+            ToolCall { index: 1, id: Some("call_dup".to_string()), name: Some("calc".to_string()), arguments: "{not json".to_string() },
+        ];
+        let results = vec![
+            ("call_dup".to_string(), "roll_dice".to_string(), "1".to_string()),
+            ("call_dup".to_string(), "calc".to_string(), "2".to_string()),
+        ];
+        append_tool_round_messages(&mut payload, "", &calls, &results);
+
+        let tool_calls = payload["messages"][0]["tool_calls"].as_array().expect("tool calls");
+        assert_eq!(tool_calls[0]["id"], "call_dup");
+        assert_eq!(tool_calls[0]["function"]["arguments"], "{}", "empty arguments become an empty object");
+        assert_eq!(tool_calls[1]["id"], "call_dup_2", "duplicate ids are made unique");
+        let wrapped: Value = serde_json::from_str(tool_calls[1]["function"]["arguments"].as_str().expect("arguments string"))
+            .expect("invalid arguments are wrapped as valid JSON");
+        assert_eq!(wrapped, json!({ "_raw": "{not json" }));
+        assert_eq!(payload["messages"][1]["tool_call_id"], "call_dup");
+        assert_eq!(payload["messages"][2]["tool_call_id"], "call_dup_2");
     }
 }

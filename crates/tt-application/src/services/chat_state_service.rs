@@ -16,7 +16,11 @@ const RUSTTAVERN_EXTENSION_KEY: &str = "rusttavern";
 const INTERACTIVE_STATE_KEY: &str = "interactive";
 const MAX_HISTORY: usize = 20;
 const MAX_WIDGET_EVENTS: usize = 50;
-const MAX_PROMPT_CHARS: usize = 1600;
+const MAX_STATE_PROMPT_CHARS: usize = 900;
+const MAX_EVENTS_PROMPT_CHARS: usize = 700;
+pub const MAX_STATE_PATCH_BYTES: usize = 64 * 1024;
+pub const MAX_EVENT_SUMMARY_CHARS: usize = 1000;
+pub const MAX_PATCH_REASON_CHARS: usize = 200;
 
 /// How the chat should react to a widget event.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -130,22 +134,35 @@ pub fn apply_merge_patch(target: &mut Map<String, Value>, patch: &Value) {
     }
 }
 
+/// Whether a JSON patch fits within the accepted size budget.
+pub fn validate_state_patch(patch: &Value) -> Result<(), String> {
+    let size = serde_json::to_vec(patch)
+        .map_err(|error| format!("invalid state patch JSON: {error}"))?
+        .len();
+    if size > MAX_STATE_PATCH_BYTES {
+        return Err(format!(
+            "state patch is {size} bytes, maximum is {MAX_STATE_PATCH_BYTES}"
+        ));
+    }
+    Ok(())
+}
+
 /// Snapshot current state, apply `patch`, and bump the version.
 ///
-/// History keeps the newest [`MAX_HISTORY`] prior snapshots. Non-object
-/// patches are ignored without bumping the version.
+/// History keeps the newest [`MAX_HISTORY`] prior snapshots. Non-object or
+/// oversized patches are ignored without bumping the version.
 pub fn apply_state_patch(
     interactive: &mut ChatInteractiveState,
     patch: &Value,
     reason: String,
     source: String,
 ) {
-    if !patch.is_object() {
+    if !patch.is_object() || validate_state_patch(patch).is_err() {
         return;
     }
     let snapshot = StateSnapshot {
         version: interactive.version,
-        reason,
+        reason: truncate_chars(&reason, MAX_PATCH_REASON_CHARS),
         source,
         timestamp: now_timestamp(),
         state: interactive.state.clone(),
@@ -197,9 +214,19 @@ pub fn rollback_state(
 /// resolve the effective reaction mode.
 pub fn push_widget_event(
     interactive: &mut ChatInteractiveState,
-    event: WidgetEvent,
+    mut event: WidgetEvent,
 ) -> (WidgetEvent, ReactionMode) {
     let reaction = event.reaction.unwrap_or(interactive.reaction_mode);
+    if event.summary.chars().count() > MAX_EVENT_SUMMARY_CHARS {
+        event.summary = truncate_chars(&event.summary, MAX_EVENT_SUMMARY_CHARS);
+    }
+    if event
+        .state_patch
+        .as_ref()
+        .is_some_and(|patch| validate_state_patch(patch).is_err())
+    {
+        event.state_patch = None;
+    }
     if let Some(patch) = event.state_patch.as_ref() {
         let reason = if event.summary.trim().is_empty() {
             format!("widget:{}", event.event)
@@ -254,14 +281,15 @@ pub fn format_live_state_for_prompt(interactive: &ChatInteractiveState) -> Optio
         return None;
     }
 
-    let mut lines = vec!["[实时状态与互动事件]".to_string()];
+    let mut sections = vec!["[实时状态与互动事件]".to_string()];
     if !interactive.state.is_empty() {
         let state_json =
             serde_json::to_string(&interactive.state).unwrap_or_else(|_| "{}".to_string());
-        lines.push(format!("状态(v{}): {state_json}", interactive.version));
+        let state_line = format!("状态(v{}): {state_json}", interactive.version);
+        sections.push(truncate_chars(&state_line, MAX_STATE_PROMPT_CHARS));
     }
     if !unconsumed.is_empty() {
-        lines.push(format!("未消费互动事件({}):", unconsumed.len()));
+        let mut event_lines = vec![format!("未消费互动事件({}):", unconsumed.len())];
         for event in unconsumed {
             let mut line = format!("- [{}] {}/{}", event.id, event.source, event.event);
             let summary = event.summary.trim();
@@ -269,11 +297,15 @@ pub fn format_live_state_for_prompt(interactive: &ChatInteractiveState) -> Optio
                 line.push_str(": ");
                 line.push_str(summary);
             }
-            lines.push(line);
+            event_lines.push(line);
         }
+        sections.push(truncate_chars(
+            &event_lines.join("\n"),
+            MAX_EVENTS_PROMPT_CHARS,
+        ));
     }
 
-    Some(truncate_chars(&lines.join("\n"), MAX_PROMPT_CHARS))
+    Some(sections.join("\n"))
 }
 
 fn now_timestamp() -> String {
@@ -595,11 +627,23 @@ mod tests {
     }
 
     #[test]
-    fn prompt_state_block_is_capped_at_1600_chars() {
+    fn prompt_state_and_events_have_independent_budgets() {
         let mut interactive = ChatInteractiveState::default();
         interactive
             .state
             .insert("blob".to_string(), json!("甲".repeat(5000)));
+        push_widget_event(&mut interactive, event("blackjack-hit", None, None));
+        let block = format_live_state_for_prompt(&interactive).expect("block");
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(lines.len(), 4, "{block}");
+        assert!(lines[1].chars().count() <= MAX_STATE_PROMPT_CHARS);
+        assert!(lines[1].ends_with('…'));
+        assert!(
+            block.contains("[blackjack-hit] widget/click: summary-blackjack-hit"),
+            "a huge state object must not truncate pending events: {block}"
+        );
+
+        interactive.state.clear();
         for index in 0..30 {
             push_widget_event(
                 &mut interactive,
@@ -607,9 +651,58 @@ mod tests {
             );
         }
         let block = format_live_state_for_prompt(&interactive).expect("block");
-        assert!(block.starts_with("[实时状态与互动事件]"));
-        assert!(block.chars().count() <= MAX_PROMPT_CHARS);
-        assert!(block.ends_with('…'));
+        let event_section = block
+            .strip_prefix("[实时状态与互动事件]\n")
+            .expect("header line");
+        assert!(event_section.chars().count() <= MAX_EVENTS_PROMPT_CHARS);
+        assert!(event_section.ends_with('…'));
+    }
+
+    #[test]
+    fn size_bounds_truncate_text_and_reject_oversized_patches() {
+        let mut interactive = ChatInteractiveState::default();
+        let mut long_summary = event("big-summary", None, Some(json!({ "hp": 1 })));
+        long_summary.summary = "s".repeat(MAX_EVENT_SUMMARY_CHARS + 500);
+        let (returned, _) = push_widget_event(&mut interactive, long_summary);
+        assert_eq!(returned.summary.chars().count(), MAX_EVENT_SUMMARY_CHARS);
+        assert!(returned.summary.ends_with('…'));
+        assert_eq!(
+            interactive.history[0].reason.chars().count(),
+            MAX_PATCH_REASON_CHARS
+        );
+
+        let long_reason = "r".repeat(MAX_PATCH_REASON_CHARS + 50);
+        apply_state_patch(
+            &mut interactive,
+            &json!({ "hp": 2 }),
+            long_reason,
+            "test".to_string(),
+        );
+        assert_eq!(
+            interactive.history.last().expect("snapshot").reason.chars().count(),
+            MAX_PATCH_REASON_CHARS
+        );
+
+        let version = interactive.version;
+        let history_len = interactive.history.len();
+        let oversized = json!({ "blob": "x".repeat(MAX_STATE_PATCH_BYTES) });
+        assert!(validate_state_patch(&oversized).is_err());
+        apply_state_patch(
+            &mut interactive,
+            &oversized,
+            "big".to_string(),
+            "test".to_string(),
+        );
+        assert_eq!(interactive.version, version);
+        assert_eq!(interactive.history.len(), history_len);
+        assert!(interactive.state.get("blob").is_none());
+
+        let mut oversized_event = event("big-patch", None, Some(oversized));
+        oversized_event.summary = "big".to_string();
+        let (returned, _) = push_widget_event(&mut interactive, oversized_event);
+        assert!(returned.state_patch.is_none());
+        assert_eq!(interactive.version, version);
+        assert!(interactive.state.get("blob").is_none());
     }
 
     #[test]

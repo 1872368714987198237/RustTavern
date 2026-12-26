@@ -224,6 +224,41 @@ impl InFlight {
     }
 }
 
+/// Marks a generation failed if its spawned task panics before reaching a
+/// terminal phase, so `has_active_for_chat`, `wait` and subscribers never hang.
+struct RunDropGuard {
+    entry: Option<Arc<InFlight>>,
+}
+
+impl RunDropGuard {
+    fn new(entry: Arc<InFlight>) -> Self {
+        Self { entry: Some(entry) }
+    }
+
+    fn disarm(&mut self) {
+        self.entry = None;
+    }
+}
+
+impl Drop for RunDropGuard {
+    fn drop(&mut self) {
+        let Some(entry) = self.entry.take() else {
+            return;
+        };
+        entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        {
+            let mut machine = entry.lock();
+            if !machine.is_terminal() {
+                let _ = machine.fail("internal", "generation task panicked");
+            }
+        }
+        // Unwinding skips the normal completion path: always mark the entry
+        // ended so `has_active_for_chat` and `wait` cannot hang.
+        *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        entry.done.send_replace(true);
+    }
+}
+
 /// The service behind `/api/v1/generation/*`.
 pub struct GenerationService {
     gateway: Arc<dyn CompletionGateway>,
@@ -305,7 +340,11 @@ impl GenerationService {
         drop(in_flight);
 
         let service = Arc::clone(self);
-        tokio::spawn(async move { service.run(request, entry, sink).await });
+        tokio::spawn(async move {
+            let mut guard = RunDropGuard::new(Arc::clone(&entry));
+            service.run(request, entry, sink).await;
+            guard.disarm();
+        });
         Ok(())
     }
 
@@ -491,6 +530,7 @@ impl GenerationService {
         let local_schemas = request.tool_executor.as_ref().map(|executor| executor.tool_schemas()).unwrap_or_default();
         let schemas = combine_tool_schemas(local_schemas, request.delegated_tools.clone());
         request::attach_tools(&mut payload, schemas);
+        let delegated_tool_names: HashSet<String> = request.delegated_tools.iter().filter_map(tool_function_name).map(str::to_string).collect();
 
         let max_tool_rounds = request.max_tool_rounds.min(MAX_TOOL_ROUNDS);
         let mut throttle = HtmlThrottle::new(RENDER_INTERVAL);
@@ -565,6 +605,9 @@ impl GenerationService {
                 Some(task) => task.await.unwrap_or_else(|error| Err(ApplicationError::InternalError(format!("Stream task join failed: {error}")))),
                 None => Ok(()),
             };
+            if round == 0 {
+                first_prompt_tokens = entry.lock().usage().map(|usage| usage.prompt_tokens).filter(|prompt| *prompt > 0);
+            }
             let phase = entry.lock().phase();
             if phase == Phase::Aborted {
                 aborted = true;
@@ -581,10 +624,6 @@ impl GenerationService {
                 self.fail(&entry, sink, &scope, code, message);
                 failed = true;
                 break;
-            }
-
-            if round == 0 {
-                first_prompt_tokens = entry.lock().usage().map(|usage| usage.prompt_tokens).filter(|prompt| *prompt > 0);
             }
 
             let (round_text, mut calls) = {
@@ -608,7 +647,15 @@ impl GenerationService {
                     let name = call.name.clone().unwrap_or_default();
                     let arguments = call.arguments.clone();
                     let local_executor = request.tool_executor.as_ref().filter(|executor| executor.is_local(&name));
-                    let delegated = local_executor.is_none();
+                    let delegated = local_executor.is_none() && delegated_tool_names.contains(&name);
+                    // Register the pending call BEFORE emitting the request:
+                    // a fast host may answer synchronously from the frame.
+                    let mut pending_receiver = None;
+                    if delegated {
+                        let (sender, receiver) = oneshot::channel();
+                        entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).insert(call_id.clone(), sender);
+                        pending_receiver = Some(receiver);
+                    }
                     entry.emit(
                         sink,
                         &GenerationEvent::ToolCallRequest {
@@ -621,9 +668,14 @@ impl GenerationService {
 
                     let outcome = match local_executor {
                         Some(executor) => Some(executor.execute_local(call).await),
+                        None if !delegated => Some(ToolCallOutcome {
+                            ok: false,
+                            content: format!("Unknown tool: {name}"),
+                            data: Value::Null,
+                            card_kind: None,
+                        }),
                         None => {
-                            let (sender, receiver) = oneshot::channel();
-                            entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).insert(call_id.clone(), sender);
+                            let receiver = pending_receiver.expect("a delegated call registered its receiver");
                             let abort_watch = entry.abort_watch.subscribe();
                             let outcome = tokio::select! {
                                 biased;
@@ -692,23 +744,25 @@ impl GenerationService {
             break 'rounds;
         }
 
-        if let Some(executor) = &request.tool_executor
-            && let Err(error) = executor.finish().await
-        {
-            tracing::warn!(generation_id = %id, %error, "the tool executor could not finish");
-        }
-        entry.lock().set_tool_runs(tool_runs);
-
         if failed {
             *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
             entry.done.send_replace(true);
             return;
         }
+        entry.lock().set_tool_runs(tool_runs);
         let finished = entry.lock().finish(chrono::Utc::now());
         for event in &finished {
             entry.emit(sink, event);
         }
         let was_aborted = aborted || entry.lock().is_aborted();
+        if !was_aborted
+            && let Some(executor) = &request.tool_executor
+            && let Err(error) = executor.finish().await
+        {
+            let (code, message) = failure(&error);
+            tracing::error!(generation_id = %id, code = %code, "the tool executor could not finish: {message}");
+            entry.lock().record_error(code, message);
+        }
         self.complete(&request, &entry, sink, &mut cache, was_aborted, first_prompt_tokens).await;
         *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         // `send_replace`, not `send`: a `wait` subscriber may subscribe after
@@ -758,7 +812,11 @@ impl GenerationService {
             tracing::warn!(generation_id = %id, code = %code, "the variables could not be saved: {message}");
             entry.lock().record_error(code, message);
         }
-        if let Some(report) = self.record_calibration(request, &result, calibration_prompt_tokens).await {
+        let local_schemas = request.tool_executor.as_ref().map(|executor| executor.tool_schemas()).unwrap_or_default();
+        let has_tools = !local_schemas.is_empty() || !request.delegated_tools.is_empty();
+        if !has_tools
+            && let Some(report) = self.record_calibration(request, calibration_prompt_tokens).await
+        {
             entry.lock().record_calibration(report);
         }
 
@@ -840,10 +898,11 @@ impl GenerationService {
     async fn record_calibration(
         &self,
         request: &GenerationRequest,
-        result: &GenerationResult,
         calibration_prompt_tokens: Option<u32>,
     ) -> Option<CalibrationReport> {
-        let reported = calibration_prompt_tokens.or_else(|| result.usage.map(|usage| usage.prompt_tokens))?;
+        // Round 0's prompt usage only: an accumulated multi-round total or a
+        // prompt with attached tool schemas would skew the multiplier.
+        let reported = calibration_prompt_tokens?;
         if reported == 0 || request.estimated_prompt_tokens == 0 {
             return None;
         }
@@ -1035,7 +1094,7 @@ async fn wait_for_abort(mut receiver: watch::Receiver<bool>) {
 mod tests {
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use async_trait::async_trait;
     use serde_json::Value;
@@ -1180,6 +1239,71 @@ mod tests {
             self.finished.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
+    }
+
+    /// A local tool that panics inside the spawned run task.
+    struct PanickingTool;
+
+    #[async_trait]
+    impl ToolExecutor for PanickingTool {
+        fn tool_schemas(&self) -> Vec<Value> {
+            vec![json!({
+                "type": "function",
+                "function": { "name": "roll_dice", "description": "panic", "parameters": { "type": "object" } }
+            })]
+        }
+
+        fn is_local(&self, name: &str) -> bool {
+            name == "roll_dice"
+        }
+
+        async fn execute_local(&self, _call: &ToolCall) -> ToolCallOutcome {
+            panic!("tool executor panicked");
+        }
+    }
+
+    /// A tool executor whose persistence hook fails after a successful reply.
+    struct FailingFinishTool;
+
+    #[async_trait]
+    impl ToolExecutor for FailingFinishTool {
+        fn tool_schemas(&self) -> Vec<Value> {
+            Vec::new()
+        }
+
+        fn is_local(&self, _name: &str) -> bool {
+            false
+        }
+
+        async fn execute_local(&self, _call: &ToolCall) -> ToolCallOutcome {
+            unreachable!("no tools are offered")
+        }
+
+        async fn finish(&self) -> Result<(), ApplicationError> {
+            Err(ApplicationError::InternalError("state persist failed".to_string()))
+        }
+    }
+
+    /// A sink that answers delegated tool calls synchronously from the frame.
+    struct InstantDelegatedSink {
+        service: Arc<GenerationService>,
+        generation_id: String,
+        outcome: ToolCallOutcome,
+        accepted: AtomicBool,
+        frames: Mutex<Vec<GenerationEvent>>,
+    }
+
+    impl GenerationSink for InstantDelegatedSink {
+        fn emit(&self, event: &GenerationEvent) {
+            self.frames.lock().unwrap().push(event.clone());
+            if let GenerationEvent::ToolCallRequest { call_id, delegated: true, .. } = event
+                && let Ok(true) = self.service.submit_tool_result(&self.generation_id, call_id, self.outcome.clone())
+            {
+                self.accepted.store(true, Ordering::SeqCst);
+            }
+        }
+
+        fn publish(&self, _event: &str, _payload: &Value) {}
     }
 
     /// A gateway that sends one chunk and then waits until it is cancelled.
@@ -2409,11 +2533,15 @@ mod tests {
             }]))
         );
 
+        assert!(
+            matches!(done, GenerationEvent::Done { calibration: None, .. }),
+            "attached tool schemas make prompt usage incomparable: {done:?}"
+        );
         let document = settings_repo.document().await;
-        let table = document.pointer("/xTauritavern/tokenCalibration").and_then(Value::as_object).expect("calibration table");
-        let entry = table.get("custom|gpt|http://x").expect("calibration entry");
-        assert_eq!(entry["ratio"], json!(1.0), "calibration uses round 0's prompt usage, not the accumulated total");
-        assert_eq!(entry["samples"], json!(1));
+        assert!(
+            document.pointer("/xTauritavern/tokenCalibration").is_none(),
+            "calibration is skipped when tools are attached"
+        );
     }
 
     #[tokio::test]
@@ -2612,5 +2740,227 @@ mod tests {
         let runs = saved.messages.last().expect("reply").extra.additional.get("tool_runs").and_then(Value::as_array).expect("tool_runs");
         assert_eq!(runs[0]["ok"], false);
         assert_eq!(runs[0]["content"], "Tool execution timed out");
+    }
+
+    #[tokio::test]
+    async fn a_panicking_tool_task_marks_the_generation_failed_and_unblocks_wait() {
+        let first_round = vec![tool_call_chunk(0, Some("call_panic"), "roll_dice", "{}"), "[DONE]".to_string()];
+        let gateway = ScriptedRoundGateway::new(vec![first_round]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-panic", Operation::Normal);
+        generation.tool_executor = Some(Arc::new(PanickingTool) as Arc<dyn ToolExecutor>);
+        generation.max_tool_rounds = 2;
+        generation.tool_timeout = Duration::from_secs(5);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        let result = tokio::time::timeout(Duration::from_secs(2), service.wait("g-panic"))
+            .await
+            .expect("a panic must not hang wait");
+        assert!(matches!(result, Err(ApplicationError::InternalError(_))), "got {result:?}");
+        assert!(!service.has_active_for_chat("Alice", Some("Story")));
+        assert!(service.active_ids().is_empty());
+        let status = service.status("g-panic").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Failed);
+        assert_eq!(status.snapshot.error.as_ref().map(|error| error.code.as_str()), Some("internal"));
+    }
+
+    #[test]
+    fn the_panic_guard_fails_the_machine_and_clears_pending_tools() {
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        let (done, _) = watch::channel(false);
+        let (abort_watch, _) = watch::channel(false);
+        let entry = Arc::new(InFlight {
+            machine: Mutex::new(GenerationMachine::new("g-guard", Operation::Normal, MachineOptions::default(), chrono::Utc::now())),
+            character: "Alice".to_string(),
+            chat: Some("Story".to_string()),
+            started_at: Instant::now(),
+            seq: 0,
+            finished_at: Mutex::new(None),
+            history: Mutex::new(Vec::new()),
+            events,
+            done,
+            abort_watch,
+            pending_tools: Mutex::new(HashMap::new()),
+            final_text: Mutex::new(None),
+        });
+        let mut done_rx = entry.done.subscribe();
+        let (sender, mut receiver) = oneshot::channel();
+        entry.pending_tools.lock().unwrap().insert("call_1".to_string(), sender);
+        let guard = RunDropGuard::new(Arc::clone(&entry));
+        drop(guard);
+
+        assert!(entry.pending_tools.lock().unwrap().is_empty());
+        assert!(receiver.try_recv().is_err(), "the waiting caller channel is closed");
+        let machine = entry.lock();
+        assert_eq!(machine.phase(), Phase::Failed);
+        assert_eq!(machine.error().map(|error| error.code.as_str()), Some("internal"));
+        drop(machine);
+        assert!(entry.finished_at.lock().unwrap().is_some());
+        assert!(*done_rx.borrow_and_update());
+    }
+
+    #[tokio::test]
+    async fn tool_executor_finish_runs_only_on_success() {
+        let gateway = ScriptedGateway::failing(vec![content_chunk("part")], "boom");
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let failure_service = service(gateway, Arc::clone(&chats), settings);
+        let tools = LocalDice::new();
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-finish-fail", Operation::Normal);
+        generation.tool_executor = Some(Arc::clone(&tools) as Arc<dyn ToolExecutor>);
+        failure_service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert!(failure_service.wait("g-finish-fail").await.is_err());
+        assert_eq!(tools.finished.load(Ordering::SeqCst), 0, "a failed generation does not finish the tool executor");
+
+        let first = content_chunk("partial");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+        let tools = LocalDice::new();
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-finish-abort", Operation::Normal);
+        generation.tool_executor = Some(Arc::clone(&tools) as Arc<dyn ToolExecutor>);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let _ = await_first_delta(&service, "g-finish-abort").await;
+        assert!(service.abort("g-finish-abort"));
+        assert_eq!(service.wait("g-finish-abort").await.expect("wait"), "partial");
+        assert_eq!(tools.finished.load(Ordering::SeqCst), 0, "an aborted generation does not finish the tool executor");
+    }
+
+    #[tokio::test]
+    async fn a_tool_executor_finish_error_is_recorded_without_losing_the_reply() {
+        let gateway = ScriptedGateway::ok(vec![content_chunk("Saved"), "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-finish-err", Operation::Normal);
+        generation.tool_executor = Some(Arc::new(FailingFinishTool) as Arc<dyn ToolExecutor>);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        let error = service.wait("g-finish-err").await.expect_err("finish errors surface");
+        assert!(matches!(error, ApplicationError::InternalError(_)), "got {error:?}");
+        let status = service.status("g-finish-err").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Finished);
+        assert_eq!(status.snapshot.error.as_ref().map(|error| error.code.as_str()), Some("internal"));
+        assert_eq!(chats.saved("Story").messages.last().expect("reply").mes, "Saved");
+        let events = sink.events();
+        assert!(events.iter().any(|event| matches!(event, GenerationEvent::Done { persisted: true, .. })));
+    }
+
+    #[tokio::test]
+    async fn calibration_never_falls_back_to_accumulated_multi_round_usage() {
+        let first_round = vec![tool_call_chunk(0, Some("call_ghost"), "ghost_tool", "{}"), "[DONE]".to_string()];
+        let second_round = vec![content_chunk("Done"), usage_chunk(150, 5), "[DONE]".to_string()];
+        let gateway = ScriptedRoundGateway::new(vec![first_round, second_round]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, settings_repo) = settings_with(json!({ "custom_model": "gpt", "custom_url": "http://x" })).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-calibration-no-tools", Operation::Normal);
+        generation.max_tool_rounds = 2;
+        generation.tool_timeout = Duration::from_secs(1);
+        generation.estimated_prompt_tokens = 100;
+        generation.prepared.connection_key = "custom|gpt|http://x".to_string();
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-calibration-no-tools").await.expect("wait"), "Done");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+
+        let done = sink.events().into_iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        assert!(matches!(done, GenerationEvent::Done { calibration: None, .. }), "no round-0 prompt usage means no calibration: {done:?}");
+        let document = settings_repo.document().await;
+        assert!(
+            document.pointer("/xTauritavern/tokenCalibration").is_none(),
+            "later-round usage is accumulated and must not calibrate the prompt estimate"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_tool_fails_fast_instead_of_waiting_for_the_host() {
+        let delegated = json!({
+            "type": "function",
+            "function": { "name": "poker_bet", "parameters": { "type": "object" } }
+        });
+        let gateway = ScriptedRoundGateway::new(vec![
+            vec![tool_call_chunk(0, Some("call_ghost"), "hallucinated_tool", "{}"), "[DONE]".to_string()],
+            vec![content_chunk("Recovered."), "[DONE]".to_string()],
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-unknown", Operation::Normal);
+        generation.delegated_tools = vec![delegated];
+        generation.max_tool_rounds = 2;
+        generation.tool_timeout = Duration::from_secs(30);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        let text = tokio::time::timeout(Duration::from_secs(2), service.wait("g-tool-unknown"))
+            .await
+            .expect("an unknown tool must not wait for the tool timeout")
+            .expect("wait");
+        assert_eq!(text, "Recovered.");
+        let events = sink.events();
+        assert!(events.contains(&GenerationEvent::ToolCallRequest {
+            call_id: "call_ghost".into(),
+            name: "hallucinated_tool".into(),
+            arguments: "{}".into(),
+            delegated: false,
+        }));
+        assert!(events.contains(&GenerationEvent::ToolResult {
+            call_id: "call_ghost".into(),
+            name: "hallucinated_tool".into(),
+            ok: false,
+            content: "Unknown tool: hallucinated_tool".into(),
+            data: Value::Null,
+            card_kind: None,
+        }));
+        let payloads = gateway.payloads();
+        assert_eq!(payloads[1]["messages"][1]["content"], "Unknown tool: hallucinated_tool");
+    }
+
+    #[tokio::test]
+    async fn a_fast_delegated_tool_result_cannot_race_pending_registration() {
+        let delegated = json!({
+            "type": "function",
+            "function": { "name": "poker_bet", "parameters": { "type": "object" } }
+        });
+        let gateway = ScriptedRoundGateway::new(vec![
+            vec![tool_call_chunk(0, Some("call_bet"), "poker_bet", "{}"), "[DONE]".to_string()],
+            vec![content_chunk("Instant."), "[DONE]".to_string()],
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(InstantDelegatedSink {
+            service: Arc::clone(&service),
+            generation_id: "g-tool-race".to_string(),
+            outcome: ToolCallOutcome {
+                ok: true,
+                content: "instant".to_string(),
+                data: json!({ "ok": true }),
+                card_kind: None,
+            },
+            accepted: AtomicBool::new(false),
+            frames: Mutex::new(Vec::new()),
+        });
+        let mut generation = request("g-tool-race", Operation::Normal);
+        generation.delegated_tools = vec![delegated];
+        generation.max_tool_rounds = 2;
+        generation.tool_timeout = Duration::from_secs(30);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        let text = tokio::time::timeout(Duration::from_secs(2), service.wait("g-tool-race"))
+            .await
+            .expect("the call is registered before its request frame")
+            .expect("wait");
+        assert_eq!(text, "Instant.");
+        assert!(sink.accepted.load(Ordering::SeqCst), "the synchronous host result was accepted");
+        assert_eq!(gateway.payloads()[1]["messages"][1]["content"], "instant");
     }
 }

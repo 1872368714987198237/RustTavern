@@ -302,6 +302,7 @@ fn execute_update_state(
     if !patch.is_object() {
         return Err("argument 'patch' must be a JSON object".to_string());
     }
+    chat_state_service::validate_state_patch(patch)?;
     let reason = optional_string(map, "reason")?
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "update_state".to_string());
