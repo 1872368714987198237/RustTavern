@@ -1,6 +1,7 @@
 package tt.client
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-/** Tavo-style drawer: the server connection, then the settings document. */
+/** Tavo-style drawer: the server connection, LAN discovery, and the settings document. */
 @Composable
 fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     var baseUrl by remember { mutableStateOf(vm.connection.baseUrl) }
@@ -59,11 +60,13 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()),
     ) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
             Text("连接与设置", fontWeight = FontWeight.Bold, color = TextMain, fontSize = 17.sp)
         }
         Caption("连接 RustTavern 服务器")
-        Hint("本机默认 http://127.0.0.1:8000；连电脑上的服务器填电脑的局域网 IP。")
+        Hint("本机默认 http://127.0.0.1:8000；连电脑上的服务器填电脑的局域网 IP，或用下方局域网发现。")
         Field("服务器地址", baseUrl, { baseUrl = it })
         Field("用户名（authMode: basic 时）", username, { username = it })
         Field("密码", password, { password = it }, secret = true)
@@ -86,6 +89,65 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 onClick = { vm.saveConnection(Connection(baseUrl, username, password)) },
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
             ) { Text("保存并连接") }
+        }
+        vm.error?.let { message ->
+            Text(
+                message,
+                color = ErrorRed,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clickable { vm.dismissError() },
+            )
+        }
+        HorizontalRule()
+        Caption("局域网发现")
+        Hint("自动发现同一 Wi-Fi 下的 rusttavern（NSD _http._tcp. + 子网探测），不用手输 IP。")
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { vm.scanLan() },
+                enabled = !vm.scanningLan,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+            ) { Text(if (vm.scanningLan) "扫描中…" else "扫描局域网") }
+            Spacer(Modifier.width(8.dp))
+            if (vm.lanScanned) {
+                Text(
+                    if (vm.discoveredServers.isEmpty()) {
+                        "未发现服务器"
+                    } else {
+                        "发现 ${vm.discoveredServers.size} 个服务器"
+                    },
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        vm.discoveredServers.forEach { server ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Bg)
+                    .clickable { baseUrl = server.baseUrl }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(server.name, color = TextMain, fontSize = 14.sp)
+                    Text(
+                        server.baseUrl,
+                        color = Muted,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Text("填入", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
         }
         HorizontalRule()
         Caption("聊天")
@@ -119,7 +181,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 .height(220.dp),
         )
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
             Button(
                 onClick = {
                     runCatching { JSONObject(patch) }

@@ -68,7 +68,7 @@ class RustTavernApiClient(private val connection: Connection) {
         return call
     }
 
-    private inline fun <reified T> json(request: Request, crossinline read: (JSONObject) -> T, onResult: (Result<T>) -> Unit): Call =
+    private fun <T> json(request: Request, read: (JSONObject) -> T, onResult: (Result<T>) -> Unit): Call =
         call(request) { result ->
             onResult(result.mapCatching { read(JSONObject(it)) })
         }
@@ -82,6 +82,13 @@ class RustTavernApiClient(private val connection: Connection) {
     private fun path(vararg segments: String) = segments.joinToString("/") { s ->
         java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%2F", "/")
     }
+
+    private fun query(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun queryString(vararg pairs: Pair<String, String?>): String =
+        pairs.mapNotNull { (key, value) -> value?.let { "${query(key)}=${query(it)}" } }
+            .joinToString("&")
 
     fun health(onResult: (Result<Unit>) -> Unit): Call =
         call(request("GET", "/api/v1/health")) { onResult(it.mapCatching { body ->
@@ -115,9 +122,19 @@ class RustTavernApiClient(private val connection: Connection) {
     fun chat(character: String, file: String, onResult: (Result<Chat>) -> Unit): Call =
         json(request("GET", "/api/v1/chats/${path(character)}/${path(file)}"), ::readChat, onResult)
 
-    fun start(character: String, chat: String, operation: String, text: String?, onResult: (Result<String>) -> Unit): Call {
+    fun start(
+        character: String,
+        chat: String,
+        operation: String,
+        text: String?,
+        quietPrompt: String? = null,
+        enableTools: Boolean = false,
+        onResult: (Result<String>) -> Unit,
+    ): Call {
         val body = JSONObject().put("character", character).put("chat", chat).put("operation", operation)
         if (text != null) body.put("text", text)
+        if (!quietPrompt.isNullOrBlank()) body.put("quiet_prompt", quietPrompt)
+        body.put("enable_tools", enableTools)
         return json(request("POST", "/api/v1/generation/start", body), { it.getString("generation_id") }, onResult)
     }
 
@@ -126,15 +143,15 @@ class RustTavernApiClient(private val connection: Connection) {
         return json(request("POST", "/api/v1/generation/abort", body), { it.getBoolean("aborted") }, onResult)
     }
 
-    fun slash(character: String, chat: String, command: String, onResult: (Result<JSONObject>>) -> Unit): Call {
+    fun slash(character: String, chat: String, command: String, onResult: (Result<JSONObject>) -> Unit): Call {
         val body = JSONObject().put("character", character).put("chat", chat)
             .put("command", command).put("source", "chat_input")
         return json(request("POST", "/api/v1/slash/execute", body), { it }, onResult)
     }
 
-    fun settings(onResult: (Result<JSONObject>>) -> Unit): Call = json(request("GET", "/api/v1/settings"), { it }, onResult)
+    fun settings(onResult: (Result<JSONObject>) -> Unit): Call = json(request("GET", "/api/v1/settings"), { it }, onResult)
 
-    fun patchSettings(patch: JSONObject, onResult: (Result<JSONObject>>) -> Unit): Call =
+    fun patchSettings(patch: JSONObject, onResult: (Result<JSONObject>) -> Unit): Call =
         json(request("PATCH", "/api/v1/settings", JSONObject().put("patch", patch)), { it }, onResult)
 
     fun presets(onResult: (Result<List<String>>) -> Unit): Call =
@@ -143,6 +160,107 @@ class RustTavernApiClient(private val connection: Connection) {
                 JSONArray(body).let { a -> (0 until a.length()).map(a::getString) }
             })
         }
+
+    /* ── Wave A: connections, assistant topics ─────────────────────────── */
+
+    fun connections(onResult: (Result<ConnectionsOverview>) -> Unit): Call =
+        json(request("GET", "/api/v1/connections"), ::parseConnectionsOverview, onResult)
+
+    fun quickSwitch(switchRequest: QuickSwitchRequest, onResult: (Result<ConnectionsOverview>) -> Unit): Call =
+        json(
+            request("POST", "/api/v1/connections/quick-switch", switchRequest.toJson()),
+            ::parseConnectionsOverview,
+            onResult,
+        )
+
+    fun ensureAssistant(
+        createChat: Boolean = true,
+        title: String? = null,
+        systemPrompt: String? = null,
+        onResult: (Result<AssistantEnsure>) -> Unit,
+    ): Call {
+        val body = JSONObject().put("create_chat", createChat)
+        title?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("title", it) }
+        systemPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("system_prompt", it) }
+        return json(request("POST", "/api/v1/assistant/ensure", body), ::parseAssistantEnsure, onResult)
+    }
+
+    /* ── Wave B: dice, interactive state, widget events ────────────────── */
+
+    fun rollDice(roll: DiceRollRequest, onResult: (Result<DiceRollResponse>) -> Unit): Call =
+        json(request("POST", "/api/v1/dice/roll", roll.toJson()), ::parseDiceRollResponse, onResult)
+
+    fun interactiveState(character: String, chat: String, onResult: (Result<InteractiveState>) -> Unit): Call {
+        val query = queryString("character" to character, "chat" to chat)
+        return json(request("GET", "/api/v1/interactive/state?$query"), ::parseInteractiveState, onResult)
+    }
+
+    fun patchInteractiveState(request: StatePatchRequest, onResult: (Result<InteractiveState>) -> Unit): Call =
+        json(request("PATCH", "/api/v1/interactive/state", request.toJson()), ::parseInteractiveState, onResult)
+
+    fun rollbackInteractiveState(
+        character: String,
+        chat: String,
+        targetVersion: Long,
+        onResult: (Result<InteractiveState>) -> Unit,
+    ): Call {
+        val body = JSONObject()
+            .put("character", character)
+            .put("chat", chat)
+            .put("target_version", targetVersion)
+        return json(request("POST", "/api/v1/interactive/state/rollback", body), ::parseInteractiveState, onResult)
+    }
+
+    fun interactiveEvents(
+        character: String,
+        chat: String,
+        pendingOnly: Boolean? = null,
+        onResult: (Result<WidgetEventsResponse>) -> Unit,
+    ): Call {
+        val query = queryString(
+            "character" to character,
+            "chat" to chat,
+            "pending_only" to pendingOnly?.toString(),
+        )
+        return json(request("GET", "/api/v1/interactive/events?$query"), ::parseWidgetEventsResponse, onResult)
+    }
+
+    fun recordInteractiveEvent(
+        event: WidgetEventRecordRequest,
+        onResult: (Result<WidgetEventRecordResponse>) -> Unit,
+    ): Call = json(
+        request("POST", "/api/v1/interactive/events", event.toJson()),
+        ::parseWidgetEventRecordResponse,
+        onResult,
+    )
+
+    fun consumeInteractiveEvents(
+        character: String,
+        chat: String,
+        eventIds: List<String>? = null,
+        onResult: (Result<WidgetEventsConsumeResponse>) -> Unit,
+    ): Call {
+        val body = JSONObject().put("character", character).put("chat", chat)
+        if (eventIds != null) {
+            body.put("event_ids", JSONArray().apply { eventIds.forEach { put(it) } })
+        }
+        return json(
+            request("POST", "/api/v1/interactive/events/consume", body),
+            ::parseWidgetEventsConsumeResponse,
+            onResult,
+        )
+    }
+
+    /** Settles a delegated (`tool_call_request` with delegated=true) tool call. */
+    fun submitToolResult(
+        generationId: String,
+        request: ToolResultSubmitRequest,
+        onResult: (Result<Boolean>) -> Unit,
+    ): Call = json(
+        request("POST", "/api/v1/generation/${path(generationId)}/tool-result", request.toJson()),
+        { it.optBoolean("accepted", false) },
+        onResult,
+    )
 
     /**
      * Reads `GET /api/v1/stream/{id}` on OkHttp's dispatcher until the
@@ -171,7 +289,7 @@ class RustTavernApiClient(private val connection: Connection) {
                             onFrame(frame)
                             if (frame is StreamFrame.Done || frame is StreamFrame.Error) return onClosed(Result.success(Unit))
                         }
-                        parser.finish()?.data?.let(parseFrame())?.let(onFrame)
+                        parser.finish()?.data?.let(::parseFrame)?.let(onFrame)
                         onClosed(Result.success(Unit))
                     } catch (e: IOException) {
                         if (!call.isCanceled()) onClosed(Result.failure(e))
@@ -190,19 +308,22 @@ class RustTavernApiClient(private val connection: Connection) {
                 characterName = o.getString("character_name"),
                 userName = o.optString("user_name"),
                 messages = (0 until messages.length()).map { i ->
-                    val m = messages.getJSONObject(i)
-                    val extra = m.optJSONObject("extra")
-                    Message(
-                        name = m.getString("name"),
-                        isUser = m.optBoolean("is_user"),
-                        isSystem = m.optBoolean("is_system"),
-                        mes = m.getString("mes"),
-                        model = extra?.optString("model")?.takeIf { it.isNotEmpty() && it != "null" },
-                        reasoning = extra?.optString("reasoning")?.takeIf { it.isNotEmpty() && it != "null" },
-                    )
+                    readMessage(messages.getJSONObject(i))
                 },
+            )
+        }
+
+        private fun readMessage(m: JSONObject): Message {
+            val extra = m.optJSONObject("extra")
+            return Message(
+                name = m.getString("name"),
+                isUser = m.optBoolean("is_user"),
+                isSystem = m.optBoolean("is_system"),
+                mes = m.getString("mes"),
+                model = extra?.optStringOrNull("model"),
+                reasoning = extra?.optStringOrNull("reasoning"),
+                toolRuns = parsePersistedToolRuns(extra?.optJSONArray("tool_runs")),
             )
         }
     }
 }
-

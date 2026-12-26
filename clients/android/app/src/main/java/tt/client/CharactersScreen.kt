@@ -43,8 +43,56 @@ fun CharactersScreen(vm: ChatViewModel, onBack: () -> Unit) {
     var filter by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().background(Panel).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
-            Text("角色与聊天", fontWeight = FontWeight.Bold, color = TextMain, fontSize = 17.sp)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
+            Text(
+                "角色与聊天",
+                fontWeight = FontWeight.Bold,
+                color = TextMain,
+                fontSize = 17.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (vm.assistantCreating) Hover else AccentSoft)
+                    .clickable(enabled = !vm.assistantCreating) {
+                        vm.createAssistantTopic { onBack() }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (vm.assistantCreating) "创建中…" else "+ 纯助手话题",
+                    color = if (vm.assistantCreating) Muted else Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        vm.error?.let { message ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ErrorRed.copy(alpha = 0.15f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    message,
+                    color = ErrorRed,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "×",
+                    color = ErrorRed,
+                    modifier = Modifier.clickable { vm.dismissError() }.padding(horizontal = 6.dp),
+                )
+            }
         }
         BasicTextField(
             value = filter,

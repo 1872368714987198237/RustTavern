@@ -20,6 +20,11 @@ val Border = Color(0xFF272C38)
 val Reasoning = Color(0xFF9AA4C0)
 val ErrorRed = Color(0xFFF2716C)
 val OkGreen = Color(0xFF5CD18B)
+val OkGreenSoft = Color(0xFF173326)
+val NatGold = Color(0xFFFFB648)
+val NatGoldSoft = Color(0xFF33280F)
+val NatCrimson = Color(0xFFFF5C7A)
+val NatCrimsonSoft = Color(0xFF351A22)
 
 @Composable
 fun RustTavernTheme(content: @Composable () -> Unit) {

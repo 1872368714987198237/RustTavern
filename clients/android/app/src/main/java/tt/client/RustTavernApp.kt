@@ -27,4 +27,8 @@ class Prefs(private val storage: android.content.SharedPreferences) {
             .putString("username", value.username)
             .putString("password", value.password)
             .apply()
+
+    var enableTools: Boolean
+        get() = storage.getBoolean("enableTools", true)
+        set(value) = storage.edit().putBoolean("enableTools", value).apply()
 }
