@@ -26,6 +26,10 @@ serde_json = "1"
 # workload (many small JSON/cache allocations), and mimalloc returns freed
 # pages to the OS promptly, which matters on the 1-2GB devices this ships to.
 mimalloc = "0.1"
+# TypeScript bindings for the /api/v1 wire types (cargo test export_bindings).
+# serde-compat honours the #[serde(...)] attributes already on the DTOs;
+# serde-json-impl maps serde_json::Value to the exported JsonValue type.
+ts-rs = { version = "12", default-features = false, features = ["serde-compat", "serde-json-impl"] }
 sha2 = { version = "0.11", default-features = false }
 thiserror = "2"
 uuid = { version = "1.4", default-features = false, features = ["serde", "std", "v4"] }
