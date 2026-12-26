@@ -390,6 +390,27 @@ async function main() {
             breakdown.max_context >= 8000,
         breakdown ? `${breakdownParts} of ${breakdown.total} across buckets, max_context ${breakdown.max_context}` : 'missing breakdown',
     );
+    const inspectorArrays = ['preset_entries', 'world_info_entries', 'macro_effects', 'regex_effects'];
+    const arrayFieldsPresent = inspectorArrays.every((key) => Array.isArray(assembled.json?.[key]));
+    const presetEntries = Array.isArray(assembled.json?.preset_entries) ? assembled.json.preset_entries : [];
+    const presetEntriesShaped = presetEntries.every(
+        (entry) =>
+            typeof entry?.identifier === 'string' &&
+            typeof entry?.name === 'string' &&
+            typeof entry?.activated === 'boolean' &&
+            typeof entry?.token_count === 'number' &&
+            typeof entry?.content_preview === 'string',
+    );
+    const wirePreview = assembled.json?.wire_payload_preview;
+    report(
+        'POST /prompt/assemble returns the inspector fields and wire payload preview',
+        assembled.status === 200 &&
+            arrayFieldsPresent &&
+            presetEntriesShaped &&
+            wirePreview !== null &&
+            typeof wirePreview === 'object',
+        `${presetEntries.length} preset entries, ${assembled.json?.world_info_entries?.length ?? '?'} world entries, wire ${wirePreview ? 'object' : 'missing'}`,
+    );
 
     const abortUnknown = await request('/api/v1/generation/abort', {
         method: 'POST',
@@ -531,6 +552,7 @@ async function main() {
         cardChat: null,
         compareProfileIds: [],
         compareGenerations: [],
+        backupIds: [],
     };
 
     try {
@@ -1316,8 +1338,198 @@ async function main() {
                         smoke.compareProfileIds = smoke.compareProfileIds.filter((id) => id !== profile.id);
                     }
                 }
+
+                // Wave D: cold backups and Cherry Studio import.
+                const createdBackup = await request('/api/v1/backups/create', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        scope: 'chat',
+                        character: smoke.cardName,
+                        chat_file: smoke.cardChat,
+                        target: `${smoke.cardName}/${smoke.cardChat}`,
+                        reason: 'smoke',
+                    }),
+                });
+                const backupId = typeof createdBackup.json?.id === 'string' ? createdBackup.json.id : null;
+                if (backupId) smoke.backupIds.push(backupId);
+                report(
+                    'POST /backups/create snapshots the temporary chat',
+                    createdBackup.status === 200 &&
+                        typeof backupId === 'string' &&
+                        createdBackup.json?.scope === 'chat' &&
+                        createdBackup.json?.character === smoke.cardName &&
+                        createdBackup.json?.chat_file === smoke.cardChat &&
+                        createdBackup.json?.target === `${smoke.cardName}/${smoke.cardChat}` &&
+                        createdBackup.json?.reason === 'smoke' &&
+                        typeof createdBackup.json?.size_bytes === 'number',
+                    createdBackup.status === 200 ? `id ${String(backupId ?? '?')}` : `HTTP ${createdBackup.status}`,
+                );
+                if (backupId) {
+                    const listedBackups = await request('/api/v1/backups?scope=chat');
+                    report(
+                        'GET /backups lists the new chat backup',
+                        listedBackups.status === 200 &&
+                            Array.isArray(listedBackups.json?.backups) &&
+                            listedBackups.json.backups.some(
+                                (item) =>
+                                    item.id === backupId &&
+                                    item.scope === 'chat' &&
+                                    item.character === smoke.cardName &&
+                                    item.chat_file === smoke.cardChat,
+                            ),
+                        `${listedBackups.json?.backups?.length ?? '?'} chat backups`,
+                    );
+                    const previewedBackup = await request(`/api/v1/backups/preview?backup_id=${encode(backupId)}`);
+                    report(
+                        'GET /backups/preview returns recent chat backup messages',
+                        previewedBackup.status === 200 &&
+                            previewedBackup.json?.backup_id === backupId &&
+                            typeof previewedBackup.json?.message_count === 'number' &&
+                            previewedBackup.json.message_count >= 1 &&
+                            Array.isArray(previewedBackup.json?.messages) &&
+                            previewedBackup.json.messages.length >= 1 &&
+                            typeof previewedBackup.json.messages[0]?.mes === 'string' &&
+                            typeof previewedBackup.json?.snippet === 'string',
+                        `${previewedBackup.json?.message_count ?? '?'} messages, preview ${previewedBackup.json?.messages?.length ?? '?'}`,
+                    );
+                    const restoredBackup = await request('/api/v1/backups/restore', {
+                        method: 'POST',
+                        body: JSON.stringify({ backup_id: backupId, safety_backup: true }),
+                    });
+                    const safetyBackupId =
+                        typeof restoredBackup.json?.safety_backup_id === 'string'
+                            ? restoredBackup.json.safety_backup_id
+                            : null;
+                    if (safetyBackupId) smoke.backupIds.push(safetyBackupId);
+                    report(
+                        'POST /backups/restore restores the snapshot and writes a safety backup',
+                        restoredBackup.status === 200 &&
+                            restoredBackup.json?.restored === true &&
+                            restoredBackup.json?.backup_id === backupId &&
+                            typeof safetyBackupId === 'string' &&
+                            safetyBackupId !== backupId &&
+                            restoredBackup.json?.target === `${smoke.cardName}/${smoke.cardChat}`,
+                        `safety ${String(safetyBackupId ?? '?')}`,
+                    );
+                    const deleteIds = [backupId, safetyBackupId].filter((id) => typeof id === 'string');
+                    const deleteResults = [];
+                    for (const id of deleteIds) {
+                        const deleted = await request(`/api/v1/backups/${encode(id)}`, { method: 'DELETE' });
+                        if (deleted.status === 200 && deleted.json?.deleted === true) {
+                            smoke.backupIds = smoke.backupIds.filter((pending) => pending !== id);
+                        }
+                        deleteResults.push({ id, deleted });
+                    }
+                    const backupsAfterDelete = await request('/api/v1/backups?scope=chat');
+                    report(
+                        'DELETE /backups/{backup_id} removes the backup and its safety copy',
+                        deleteResults.length >= 2 &&
+                            deleteResults.every(
+                                ({ id, deleted }) =>
+                                    deleted.status === 200 &&
+                                    deleted.json?.deleted === true &&
+                                    deleted.json?.backup_id === id,
+                            ) &&
+                            backupsAfterDelete.status === 200 &&
+                            Array.isArray(backupsAfterDelete.json?.backups) &&
+                            backupsAfterDelete.json.backups.every((item) => !deleteIds.includes(item.id)),
+                        deleteResults.map(({ id, deleted }) => `${id}:${deleted.status}`).join(', '),
+                    );
+                } else {
+                    report('GET /backups lists the new chat backup', false, 'backup was not created');
+                    report('GET /backups/preview returns recent chat backup messages', false, 'backup was not created');
+                    report('POST /backups/restore restores the snapshot and writes a safety backup', false, 'backup was not created');
+                    report('DELETE /backups/{backup_id} removes the backup and its safety copy', false, 'backup was not created');
+                }
+
+                const cherryExport = {
+                    topics: [
+                        {
+                            id: `smoke-topic-${Date.now()}`,
+                            name: 'Smoke Cherry Topic',
+                            assistantName: 'Cherry Smoke Assistant',
+                            messages: [
+                                { role: 'user', content: 'Hello Cherry' },
+                                { role: 'assistant', content: 'Hi from Cherry' },
+                            ],
+                        },
+                    ],
+                };
+                const cherryDry = await request('/api/v1/import/cherry-studio', {
+                    method: 'POST',
+                    body: JSON.stringify({ data: cherryExport, dry_run: true, target_character: smoke.cardName }),
+                });
+                const dryItem = cherryDry.json?.items?.[0];
+                report(
+                    'POST /import/cherry-studio dry_run previews without writing',
+                    cherryDry.status === 200 &&
+                        cherryDry.json?.dry_run === true &&
+                        cherryDry.json?.assistants_imported === 1 &&
+                        cherryDry.json?.chats_imported === 1 &&
+                        cherryDry.json?.messages_imported === 2 &&
+                        Array.isArray(cherryDry.json?.items) &&
+                        dryItem?.assistant_name === 'Cherry Smoke Assistant' &&
+                        dryItem?.character_name === smoke.cardName &&
+                        dryItem?.message_count === 2 &&
+                        typeof dryItem?.chat_file === 'string' &&
+                        dryItem.chat_file.endsWith('.jsonl'),
+                    cherryDry.status === 200
+                        ? `${cherryDry.json?.chats_imported ?? '?'} topics, ${cherryDry.json?.messages_imported ?? '?'} messages`
+                        : `HTTP ${cherryDry.status} ${cherryDry.text.slice(0, 120)}`,
+                );
+                const cherryReal = await request('/api/v1/import/cherry-studio', {
+                    method: 'POST',
+                    body: JSON.stringify({ data: cherryExport, dry_run: false, target_character: smoke.cardName }),
+                });
+                const realItem = cherryReal.json?.items?.[0];
+                const cherryChatFile = typeof realItem?.chat_file === 'string' ? realItem.chat_file : null;
+                report(
+                    'POST /import/cherry-studio writes the imported topic as a chat',
+                    cherryReal.status === 200 &&
+                        cherryReal.json?.dry_run === false &&
+                        cherryReal.json?.chats_imported === 1 &&
+                        cherryReal.json?.messages_imported === 2 &&
+                        realItem?.assistant_name === 'Cherry Smoke Assistant' &&
+                        realItem?.character_name === smoke.cardName &&
+                        typeof cherryChatFile === 'string' &&
+                        cherryChatFile.endsWith('.jsonl'),
+                    cherryReal.status === 200
+                        ? `chat ${String(cherryChatFile ?? '?')}`
+                        : `HTTP ${cherryReal.status} ${cherryReal.text.slice(0, 120)}`,
+                );
+                if (cherryChatFile) {
+                    const importedChat = await request(
+                        `/api/v1/chats/${encode(smoke.cardName)}/${encode(cherryChatFile)}`,
+                    );
+                    report(
+                        'Cherry Studio import persisted the imported messages',
+                        importedChat.status === 200 &&
+                            Array.isArray(importedChat.json?.messages) &&
+                            importedChat.json.messages.length === 2 &&
+                            importedChat.json.messages[0]?.mes === 'Hello Cherry' &&
+                            importedChat.json.messages[1]?.mes === 'Hi from Cherry',
+                        `${importedChat.json?.messages?.length ?? '?'} messages`,
+                    );
+                    await request(`/api/v1/chats/${encode(smoke.cardName)}/${encode(cherryChatFile)}`, {
+                        method: 'DELETE',
+                    });
+                } else {
+                    report('Cherry Studio import persisted the imported messages', false, 'import did not return a chat_file');
+                }
             } else {
                 report('POST /search/chats finds a match inside the newest message', false, 'chat was not created');
+                for (const failedName of [
+                    'POST /backups/create snapshots the temporary chat',
+                    'GET /backups lists the new chat backup',
+                    'GET /backups/preview returns recent chat backup messages',
+                    'POST /backups/restore restores the snapshot and writes a safety backup',
+                    'DELETE /backups/{backup_id} removes the backup and its safety copy',
+                    'POST /import/cherry-studio dry_run previews without writing',
+                    'POST /import/cherry-studio writes the imported topic as a chat',
+                    'Cherry Studio import persisted the imported messages',
+                ]) {
+                    report(failedName, false, 'chat was not created');
+                }
             }
         } else {
             report('GET /characters/{name}/export returns the JSON card as an attachment', false, 'card was not created');
@@ -1367,6 +1579,13 @@ async function main() {
             const deleted = await request(`/api/v1/quick-replies/${encode(smoke.quickReplyName)}`, { method: 'DELETE' });
             if (deleted.status !== 200) cleanupProblems.push(`quick reply delete HTTP ${deleted.status}`);
             smoke.quickReplyName = null;
+        }
+        for (const backupId of [...smoke.backupIds]) {
+            const deleted = await request(`/api/v1/backups/${encode(backupId)}`, { method: 'DELETE' });
+            if (deleted.status !== 200 && deleted.status !== 404) {
+                cleanupProblems.push(`backup delete HTTP ${deleted.status}`);
+            }
+            smoke.backupIds = smoke.backupIds.filter((id) => id !== backupId);
         }
         if (smoke.cardName) {
             const deleted = await request(`/api/v1/characters/${encode(smoke.cardName)}?delete_chats=true`, { method: 'DELETE' });

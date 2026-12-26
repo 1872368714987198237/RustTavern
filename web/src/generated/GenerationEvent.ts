@@ -17,7 +17,7 @@ arguments: string, } | { "type": "tool_call_request", call_id: string, name: str
 /**
  * Part of the prompt that was served from the provider's cache.
  */
-cached_tokens?: number, } | { "type": "done", generation_id: string, status: Phase, operation: Operation, text: string, reasoning: string, tool_calls: Array<ToolCall>, usage: TokenUsage | null, 
+cached_tokens?: number, } | { "type": "retry_scheduled", attempt: number, max_retries: number, delay_ms: number, reason: string, } | { "type": "done", generation_id: string, status: Phase, operation: Operation, text: string, reasoning: string, tool_calls: Array<ToolCall>, usage: TokenUsage | null, 
 /**
  * Where the reply was stored; `None` for impersonate.
  */

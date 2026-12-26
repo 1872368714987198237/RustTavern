@@ -315,6 +315,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
         )
         .route("/api/v1/backups", axum::routing::get(backups::list))
         .route(
+            "/api/v1/backups/preview",
+            axum::routing::get(backups::preview),
+        )
+        .route(
             "/api/v1/backups/create",
             axum::routing::post(backups::create),
         )
@@ -406,7 +410,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 81] = [
+    const DATA_ROUTES: [(&Method, &str); 82] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -483,6 +487,7 @@ mod tests {
         (&Method::POST, "/api/v1/interactive/recall"),
         (&Method::POST, "/api/v1/generation/gen-1/tool-result"),
         (&Method::GET, "/api/v1/backups"),
+        (&Method::GET, "/api/v1/backups/preview?backup_id=chat_Alice_20260101-000000.jsonl"),
         (&Method::POST, "/api/v1/backups/create"),
         (&Method::POST, "/api/v1/backups/restore"),
         (&Method::DELETE, "/api/v1/backups/settings_20260101-000000.json"),
