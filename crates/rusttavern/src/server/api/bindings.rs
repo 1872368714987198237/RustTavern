@@ -50,6 +50,9 @@ fn export_bindings_v1() {
     export::<super::chats::CreateChatResponse>(&cfg);
     export::<super::chats::SavedChatResponse>(&cfg);
     export::<super::chats::DeletedChatResponse>(&cfg);
+    export::<super::chats::ChatResponse>(&cfg);
+    export::<super::chats::CheckpointRequest>(&cfg);
+    export::<super::chats::CheckpointResponse>(&cfg);
     export::<tt_application::dto::chat_dto::ChatDto>(&cfg);
     export::<tt_application::dto::chat_dto::ChatMessageDto>(&cfg);
     export::<tt_application::dto::chat_dto::MessageExtraDto>(&cfg);
@@ -113,6 +116,7 @@ fn export_bindings_v1() {
     export::<super::prompt::WorldInfoEntryInspector>(&cfg);
     export::<super::prompt::MacroEffectInspect>(&cfg);
     export::<super::prompt::RegexEffectInspect>(&cfg);
+    export::<super::prompt::PromptOverride>(&cfg);
     export::<tt_application::services::prompt_assembly::AssembledPrompt>(&cfg);
     export::<tt_application::services::prompt_assembly::AttachmentKind>(&cfg);
     export::<tt_application::services::prompt_assembly::ChatAttachment>(&cfg);
@@ -163,6 +167,11 @@ fn export_bindings_v1() {
     export::<super::interactive::WidgetEventsConsumeResponse>(&cfg);
     export::<super::interactive::ChatRecallRequest>(&cfg);
     export::<super::interactive::ChatRecallResponse>(&cfg);
+    export::<super::interactive::WidgetCardsResponse>(&cfg);
+    export::<super::interactive::WidgetStateCard>(&cfg);
+    export::<super::interactive::WidgetCardBadge>(&cfg);
+    export::<super::interactive::WidgetCardRow>(&cfg);
+    export::<super::interactive::WidgetCardAction>(&cfg);
     export::<tt_application::services::chat_state_service::ChatInteractiveState>(&cfg);
     export::<tt_application::services::chat_state_service::WidgetEvent>(&cfg);
     export::<tt_application::services::chat_state_service::ReactionMode>(&cfg);

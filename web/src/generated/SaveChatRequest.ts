@@ -2,4 +2,8 @@
 import type { ChatMessageInput } from "./ChatMessageInput";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type SaveChatRequest = { user_name?: string | null, create_date?: string | null, chat_metadata?: JsonValue | null, messages?: Array<ChatMessageInput> | null, chat_id?: number | null, };
+export type SaveChatRequest = { user_name?: string | null, create_date?: string | null, chat_metadata?: JsonValue | null, messages?: Array<ChatMessageInput> | null, chat_id?: number | null, 
+/**
+ * Optimistic lock: hash returned by the last read. A mismatch yields 409.
+ */
+base_hash?: string | null, };
