@@ -408,7 +408,7 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 | F | Prompt 组装：Prompt Manager 顺序与注入深度、instruct / context 模板、token 预算、缓存友好的稳定前缀 | `tt-application`，规范 = `src/scripts/PromptManager.js`、`openai.js`、`instruct-mode.js`、`templates.js` |
 | G | 生成状态机与 SSE 协议：swipe / 重新生成 / 继续 / impersonate / 分支 / Function Calling 循环；事件 `delta` `html` `tool_call` `done` `error` | `tt-application` + host |
 | H | Slash 首批 17 个（§4） | `tt-application` |
-| I | 排查 5 个忽略测试；清理 | 各 crate |
+| I | 排查 6 个忽略测试（已完成并合入 `dev`）；`ts-rs` 导出与依赖精简（待 G/H 定型后执行） | 各 crate |
 
 **B 步已在本地写完（12-18）**：`tt-domain/src/models/regex_script.rs`（ST 脚本模型 + 何时生效的规则）、`tt-application/src/services/regex_service/`（`js_regex.rs` 解析 JS 正则字面量、`engine.rs` 引擎、`sources.rs` 三个来源与允许名单、`mod.rs` 带时间预算的服务）、`POST /api/v1/regex/apply`、`SettingsService::sillytavern_document()`（设置文档按文件修订缓存，热路径用）。宏目前只有 `{{user}}` / `{{char}}`（`BasicMacroExpander`），D 步做完后在 `app/composition/services/mod.rs` 换成完整实现。
 

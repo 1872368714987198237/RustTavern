@@ -137,11 +137,11 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - 如果工作流中途死了：看 `git -C ~/RustTavern worktree list` 和 `gh run list --branch agent/g` 等判断各分支到了哪一步，再决定是接着用代理还是自己收尾。
 
 
-## 下一步（给电脑上的 agent；详见 `docs/plan/HANDOFF.md` §6）
+## 云端推进记录（2026-12-26）
 
-1. 电脑上 `cargo clippy` + `cargo test` 全绿；`pnpm run web:build` 后确认 3 个环境性失败的 Node 测试消失。
-2. 合并 `agent/i`（已绿）；ts-rs 等 G/H 的 DTO 定型后再做。
-3. G：在 `agent/g` 的基础上补齐（任务书 `docs/plan/handoff/scratch/swarm/swarm-g.workflow.js` 的 `STEP_G`），接上 H 的 `GenerationControl` 端口。
-4. H：在 `agent/h` 的基础上补端点、白名单、composition、测试。
-5. I：ts-rs 导出 + CI 导出步骤。
-6. Phase 3：先给用户一页 React 设计确认。
+### Milestone 1：基线 `Cargo.lock` 对齐 + 合并 `agent/i` 已绿提交（6 个 `#[ignore]` 测试全解开）
+
+- 已合并 `origin/agent/i` 至 `521886d`（6 个历史 `#[ignore]` 测试全部解开并修复，`tt-adapter-provider-http` 移除未使用的 `uuid` 依赖，`card_contract` 修复 `agentProfiles` 错误键名；跳过 `2ecb70d` 的 `ts-rs` wip，留待 Milestone 4）。
+- 已提交自动刷新的 `Cargo.lock`。
+- 全量门：`cargo clippy --workspace --all-targets --keep-going -- -D warnings`、`cargo test --workspace --no-fail-fast`（0 失败，仅剩 2 条 doctest ignored）、`pnpm run check` 全绿。
+
