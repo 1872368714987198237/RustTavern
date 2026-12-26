@@ -9,10 +9,105 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use serde_json::Value;
 
 use crate::api::{
-    ApiError, Character, Chat, ChatSummary, Client, Connection, Message, MessageExtra, Started,
-    StreamFrame,
+    ApiError, Assistant, Character, Chat, ChatSummary, Client, Connection, Connections, DiceResult,
+    DiceRoll, InteractiveState, Message, MessageExtra, QuickSwitch, ReactionMode, Rolled, Started,
+    StreamFrame, ToolRun,
 };
 use crate::virtual_list::RowList;
+
+/// Reasoning efforts offered in the quick-switch menu; `""` is the server's
+/// "auto" (no effort sent).
+pub const EFFORTS: [&str; 4] = ["", "low", "medium", "high"];
+
+/// One quick dice button of the interactive panel: label, formula.
+pub const QUICK_DICE: [(&str, &str); 9] = [
+    ("d4", "1d4"),
+    ("d6", "1d6"),
+    ("d8", "1d8"),
+    ("d10", "1d10"),
+    ("d12", "1d12"),
+    ("d20", "1d20"),
+    ("d100", "1d100"),
+    ("优势 2d20kh1", "2d20kh1"),
+    ("劣势 2d20kl1", "2d20kl1"),
+];
+
+/// The models the quick-switch menu lists: the active profile's cache, or
+/// only the model in use until a cache was fetched.
+pub fn models(connections: Option<&Connections>) -> Vec<&str> {
+    let Some(connections) = connections else {
+        return Vec::new();
+    };
+    let cached = connections
+        .active_profile()
+        .map_or(&[][..], |profile| profile.models_cache.as_slice());
+    if !cached.is_empty() {
+        return cached.iter().map(String::as_str).collect();
+    }
+    match connections.active.model.as_str() {
+        "" => Vec::new(),
+        model => vec![model],
+    }
+}
+
+/// One chip of a dice result: a die's face, kept or dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Die {
+    pub value: i64,
+    pub kept: bool,
+    /// Faces of its die, read from the term (`2d20kh1` → 20); 0 when unknown.
+    pub sides: i64,
+}
+
+/// The die size of a term's expression: the number after the `d`.
+fn sides(expression: &str) -> i64 {
+    expression.split_once(['d', 'D']).map_or(0, |(_, after)| {
+        after
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(0)
+    })
+}
+
+/// The dice groups of a result, one per dice term; constants are left out.
+/// A term without `kept_indices` keeps every die.
+pub fn dice_groups(result: &DiceResult) -> Vec<Vec<Die>> {
+    result
+        .terms
+        .iter()
+        .filter(|term| term.kind == "dice" && !term.rolls.is_empty())
+        .map(|term| {
+            let sides = sides(&term.expression);
+            term.rolls
+                .iter()
+                .enumerate()
+                .map(|(index, value)| Die {
+                    value: *value,
+                    kept: term.kept_indices.is_empty() || term.kept_indices.contains(&index),
+                    sides,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// One entry picked in the top bar's connection menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    Profile(String),
+    Model(String),
+    /// `""` is the server's "auto".
+    Effort(&'static str),
+    Thoughts(bool),
+}
+
+/// `Some(text)` unless blank.
+fn optional(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
 
 /// Chat operations of `POST /api/v1/generation/start`.
 pub const OPERATIONS: [(&str, &str); 5] = [
@@ -33,6 +128,8 @@ pub fn operation_label(operation: &str) -> &'static str {
 #[derive(Debug)]
 pub enum JobKind {
     Health,
+    /// Health, retried for a server this client has just started.
+    WaitServer,
     Characters,
     Chats(String),
     OpenChat {
@@ -45,6 +142,8 @@ pub enum JobKind {
         chat: String,
         operation: String,
         text: Option<String>,
+        /// `enable_tools` of the start request.
+        tools: bool,
     },
     Abort(Option<String>),
     Slash {
@@ -55,6 +154,30 @@ pub enum JobKind {
     Settings,
     PatchSettings(Value),
     Presets,
+    Connections,
+    QuickSwitch(QuickSwitch),
+    EnsureAssistant,
+    RollDice(DiceRoll),
+    State {
+        character: String,
+        chat: String,
+    },
+    /// The merge patch, the reaction mode, or both.
+    PatchState {
+        character: String,
+        chat: String,
+        patch: Option<Value>,
+        reaction_mode: Option<ReactionMode>,
+    },
+    Rollback {
+        character: String,
+        chat: String,
+        target_version: u64,
+    },
+    Consume {
+        character: String,
+        chat: String,
+    },
 }
 
 #[derive(Debug)]
@@ -80,6 +203,18 @@ pub enum Effect {
     Settings(Result<Value, ApiError>),
     Patched(Result<Value, ApiError>),
     Presets(Result<Vec<String>, ApiError>),
+    Connections(Result<Connections, ApiError>),
+    /// The overview after `POST /api/v1/connections/quick-switch`.
+    Switched(Result<Connections, ApiError>),
+    Assistant(Result<Assistant, ApiError>),
+    Dice(Result<Rolled, ApiError>),
+    State {
+        file: String,
+        result: Result<InteractiveState, ApiError>,
+    },
+    /// The state after a patch or a rollback.
+    StateWritten(Result<InteractiveState, ApiError>),
+    Consumed(Result<(), ApiError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +232,21 @@ pub struct Live {
     pub estimated_prompt_tokens: usize,
     pub text: String,
     pub reasoning: String,
+    /// Tool calls as they arrive; a run is complete once `ok` is set.
+    pub runs: Vec<ToolRun>,
+}
+
+/// The dice tray of the interactive panel.
+#[derive(Debug, Clone, Default)]
+pub struct Tray {
+    pub formula: String,
+    pub label: String,
+    pub dc: String,
+    pub target_under: String,
+    /// 「记入互动事件」: the roll is queued as a `dice_rolled` event.
+    pub record_event: bool,
+    /// The last roll, drawn as chips until the next one.
+    pub last: Option<DiceResult>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +273,19 @@ pub struct App {
     pub composer: String,
     pub operation: &'static str,
     pub modal: Modal,
+    /// `GET /api/v1/connections`.
+    pub connections: Option<Connections>,
+    /// The interactive state of the open chat.
+    pub interactive: Option<InteractiveState>,
+    /// Whether the right-hand interactive panel is shown.
+    pub panel: bool,
+    pub tray: Tray,
+    /// Sent as `enable_tools` with every generation.
+    pub enable_tools: bool,
+    /// The server this app started, stopped when it exits; see `server_launcher`.
+    pub server: Option<crate::server_launcher::Server>,
+    /// The assistant topic to open once the character list has arrived.
+    assistant_target: Option<(String, Option<String>)>,
     /// The connection as edited in the modal; applied on save.
     pub draft: Connection,
     pub filter: String,
@@ -161,6 +324,16 @@ impl App {
             composer: String::new(),
             operation: "normal",
             modal: Modal::None,
+            connections: None,
+            interactive: None,
+            panel: false,
+            tray: Tray {
+                record_event: true,
+                ..Tray::default()
+            },
+            enable_tools: true,
+            server: None,
+            assistant_target: None,
             draft: Connection::local(),
             filter: String::new(),
             notice: None,
@@ -176,8 +349,147 @@ impl App {
             Ok(connection) => app.connection = connection,
             Err(message) => app.notify(message, true),
         }
+        app.server = crate::server_launcher::auto_start(&app.connection);
         app.connect();
         app
+    }
+
+    /// The connection in use, from the server's overview.
+    pub fn active(&self) -> crate::api::ActiveConnection {
+        self.connections
+            .as_ref()
+            .map(|connections| connections.active.clone())
+            .unwrap_or_default()
+    }
+
+    /// `POST /api/v1/connections/quick-switch`: unset fields keep their value.
+    pub fn quick_switch(&mut self, switch: QuickSwitch) {
+        self.post(JobKind::QuickSwitch(switch));
+    }
+
+    /// The quick-switch of one pick of the connection menu; the other
+    /// fields keep their values.
+    pub fn switch_for(choice: Choice) -> QuickSwitch {
+        match choice {
+            Choice::Profile(id) => QuickSwitch {
+                profile_id: Some(id),
+                ..QuickSwitch::default()
+            },
+            Choice::Model(model) => QuickSwitch {
+                model: Some(model),
+                ..QuickSwitch::default()
+            },
+            Choice::Effort(effort) => QuickSwitch {
+                reasoning_effort: Some(effort.to_string()),
+                ..QuickSwitch::default()
+            },
+            Choice::Thoughts(shown) => QuickSwitch {
+                show_thoughts: Some(shown),
+                ..QuickSwitch::default()
+            },
+        }
+    }
+
+    /// Applies a pick of the connection menu.
+    pub fn choose(&mut self, choice: Choice) {
+        self.quick_switch(Self::switch_for(choice));
+    }
+
+    pub fn new_assistant_topic(&mut self) {
+        self.post(JobKind::EnsureAssistant);
+    }
+
+    pub fn toggle_panel(&mut self) {
+        self.panel = !self.panel;
+    }
+
+    /// Character and chat of the open conversation, when both are known.
+    pub fn scope(&self) -> Option<(String, String)> {
+        let character = self.character().map(|character| character.name.clone())?;
+        let chat = self.chat_file.clone()?;
+        Some((character, chat))
+    }
+
+    /// Rolls `formula`, or the tray's own when empty. Label, DC and the
+    /// target are sent when filled in; recording needs an open chat.
+    pub fn roll(&mut self, formula: &str) {
+        let Some(formula) = optional(formula).or_else(|| optional(&self.tray.formula)) else {
+            self.notify("先输入骰子公式，例如 1d20+3", true);
+            return;
+        };
+        let number = |text: &str| optional(text).map(|text| text.parse::<i64>());
+        let (dc, target) = (number(&self.tray.dc), number(&self.tray.target_under));
+        if matches!(dc, Some(Err(_))) || matches!(target, Some(Err(_))) {
+            self.notify("DC 与目标必须是整数", true);
+            return;
+        }
+        let (character, chat) = self.scope().unzip();
+        self.post(JobKind::RollDice(DiceRoll {
+            formula,
+            label: optional(&self.tray.label),
+            dc: dc.and_then(|number| number.ok()),
+            target_under: target.and_then(|number| number.ok()),
+            character,
+            chat,
+            record_event: Some(self.tray.record_event),
+        }));
+    }
+
+    /// Reads the interactive state of the open chat again.
+    pub fn refresh_state(&mut self) {
+        if let Some((character, chat)) = self.scope() {
+            self.post(JobKind::State { character, chat });
+        }
+    }
+
+    pub fn set_reaction_mode(&mut self, mode: ReactionMode) {
+        if let Some((character, chat)) = self.scope() {
+            self.post(JobKind::PatchState {
+                character,
+                chat,
+                patch: None,
+                reaction_mode: Some(mode),
+            });
+        }
+    }
+
+    pub fn rollback(&mut self, target_version: u64) {
+        if let Some((character, chat)) = self.scope() {
+            self.post(JobKind::Rollback {
+                character,
+                chat,
+                target_version,
+            });
+        }
+    }
+
+    /// Marks every pending event consumed (「清空」).
+    pub fn consume(&mut self) {
+        if let Some((character, chat)) = self.scope() {
+            self.post(JobKind::Consume { character, chat });
+        }
+    }
+
+    /// 「让 TA 回应」: the pending events are cleared and a reply is asked
+    /// for them in one go.
+    pub fn react(&mut self) {
+        if self.live.is_some() {
+            self.notify("生成进行中，先按停止", true);
+            return;
+        }
+        let summaries: Vec<String> = self
+            .interactive
+            .iter()
+            .flat_map(|state| state.pending())
+            .filter_map(|event| optional(&event.summary))
+            .collect();
+        let text = if summaries.is_empty() {
+            "请对这些互动事件做出回应。".to_string()
+        } else {
+            format!("（互动事件：{}）请对此做出回应。", summaries.join("；"))
+        };
+        self.consume();
+        self.start(Some(text));
     }
 
     pub fn notify(&mut self, message: impl Into<String>, error: bool) {
@@ -218,7 +530,26 @@ impl App {
             self.notify(message, true);
         }
         self.link = Link::Checking;
-        self.post(JobKind::Health);
+        self.post(if self.server.is_some() {
+            JobKind::WaitServer
+        } else {
+            JobKind::Health
+        });
+    }
+
+    /// Starts a local `rusttavern` on the connection's port and waits for it.
+    pub fn start_server(&mut self) {
+        if self.server.is_some() {
+            return;
+        }
+        match crate::server_launcher::start(&self.connection) {
+            Ok(server) => {
+                self.server = Some(server);
+                self.notify("本地 rusttavern 已启动，等待就绪…", false);
+                self.connect();
+            }
+            Err(error) => self.notify(error, true),
+        }
     }
 
     /// Reconnects with the edited fields of the connection modal.
@@ -226,6 +557,7 @@ impl App {
         self.connection = connection;
         self.modal = Modal::None;
         self.chat = None;
+        self.interactive = None;
         self.chats.clear();
         self.characters.clear();
         self.selected = None;
@@ -241,9 +573,17 @@ impl App {
         self.modal = modal;
     }
 
-    /// `show_thoughts` lives at the top level of the settings document in
-    /// old files and under `oai_settings` in new ones; patch where it is.
+    /// `show_thoughts`: the connection overview knows it once loaded; else
+    /// it is read where the settings document keeps it (top level in old
+    /// files, under `oai_settings` in new ones).
     pub fn show_thoughts(&self) -> Option<bool> {
+        if let Some(shown) = self
+            .connections
+            .as_ref()
+            .and_then(|c| c.active.show_thoughts)
+        {
+            return Some(shown);
+        }
         let document = self.settings.as_ref()?.get("sillytavern")?;
         [&document["oai_settings"], document]
             .into_iter()
@@ -252,6 +592,13 @@ impl App {
     }
 
     pub fn set_show_thoughts(&mut self, value: bool) {
+        if self.connections.is_some() {
+            self.quick_switch(QuickSwitch {
+                show_thoughts: Some(value),
+                ..QuickSwitch::default()
+            });
+            return;
+        }
         let Some(document) = self.settings.as_ref().map(|s| &s["sillytavern"]) else {
             return;
         };
@@ -277,6 +624,7 @@ impl App {
         }
         self.selected = Some(index);
         self.chat = None;
+        self.interactive = None;
         self.chat_file = None;
         self.live = None;
         self.optimistic = None;
@@ -290,6 +638,7 @@ impl App {
         };
         self.chat_file = Some(file.to_string());
         self.chat = None;
+        self.interactive = None;
         self.live = None;
         self.optimistic = None;
         self.post(JobKind::OpenChat {
@@ -366,6 +715,7 @@ impl App {
             chat,
             operation: self.operation.to_string(),
             text,
+            tools: self.enable_tools,
         });
     }
 
@@ -390,6 +740,7 @@ impl App {
             estimated_prompt_tokens,
             text: String::new(),
             reasoning: String::new(),
+            runs: Vec::new(),
         });
         std::thread::Builder::new()
             .name("rusttavern-stream".to_string())
@@ -411,18 +762,36 @@ impl App {
             .expect("spawn a stream reader");
     }
 
+    /// With a connection overview the switch goes through quick-switch; the
+    /// settings patch is the way without one.
     pub fn choose_preset(&mut self, preset: &str) {
+        if self.connections.is_some() {
+            self.quick_switch(QuickSwitch {
+                preset: Some(preset.to_string()),
+                ..QuickSwitch::default()
+            });
+            return;
+        }
         let patch = serde_json::json!({ "oai_settings": { "preset_settings_openai": preset } });
         self.post(JobKind::PatchSettings(patch));
     }
 
-    /// `sillytavern.oai_settings.custom_model`: the chat-completion model in use.
+    /// The model in use: the connection overview's, else the settings'.
     pub fn model(&self) -> Option<&str> {
-        self.oai("custom_model")
+        self.connections
+            .as_ref()
+            .map(|c| c.active.model.as_str())
+            .filter(|model| !model.is_empty())
+            .or_else(|| self.oai("custom_model"))
     }
 
+    /// The preset in use: the connection overview's, else the settings'.
     pub fn preset(&self) -> Option<&str> {
-        self.oai("preset_settings_openai")
+        self.connections
+            .as_ref()
+            .and_then(|c| c.active.preset.as_deref())
+            .filter(|preset| !preset.is_empty())
+            .or_else(|| self.oai("preset_settings_openai"))
     }
 
     fn oai(&self, key: &str) -> Option<&str> {
@@ -440,10 +809,21 @@ impl App {
                 self.post(JobKind::Characters);
                 self.post(JobKind::Presets);
                 self.post(JobKind::Settings);
+                self.post(JobKind::Connections);
             }
             Effect::Health(Err(error)) => self.link = Link::Offline(error.to_string()),
             Effect::Characters(Ok(characters)) => {
                 self.characters = characters;
+                // A just-created assistant topic: select its card, open that chat.
+                if let Some((name, file)) = self.assistant_target.take() {
+                    if let Some(index) = self.characters.iter().position(|c| c.name == name) {
+                        self.select_character(index);
+                        if let Some(file) = file {
+                            self.open_chat(&file);
+                        }
+                    }
+                    return;
+                }
                 if self.selected.is_none() && !self.characters.is_empty() {
                     let index = self.characters.len() - 1;
                     self.selected = Some(index);
@@ -473,10 +853,58 @@ impl App {
                         }
                         self.chat = Some(chat);
                         self.optimistic = None;
+                        // Dice, tools and patches may have changed it since.
+                        self.refresh_state();
                     }
                 }
                 Err(error) => self.notify(error.to_string(), true),
             },
+            Effect::Dice(Ok(rolled)) => {
+                self.tray.last = Some(rolled.result);
+                if rolled.widget_event.is_some() {
+                    self.refresh_state();
+                }
+            }
+            Effect::Dice(Err(error)) => self.notify(error.to_string(), true),
+            Effect::State { file, result } => match result {
+                Ok(state) => {
+                    // The answer for a chat that was left meanwhile is dropped.
+                    if self.chat_file.as_deref() == Some(file.as_str()) {
+                        self.interactive = Some(state);
+                    }
+                }
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::StateWritten(Ok(state)) => self.interactive = Some(state),
+            Effect::StateWritten(Err(error)) => self.notify(error.to_string(), true),
+            // Consuming flips no more than the flags; the server's word is
+            // taken for those until the state is read back.
+            Effect::Consumed(result) => match result {
+                Ok(()) => {
+                    if let Some(state) = &mut self.interactive {
+                        for event in &mut state.widget_events {
+                            event.consumed = true;
+                        }
+                    }
+                    self.refresh_state();
+                }
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::Connections(Ok(connections)) => self.connections = Some(connections),
+            Effect::Switched(Ok(connections)) => {
+                self.connections = Some(connections);
+                self.post(JobKind::Settings);
+                self.post(JobKind::Presets);
+            }
+            Effect::Connections(Err(error)) | Effect::Switched(Err(error)) => {
+                self.notify(error.to_string(), true)
+            }
+            Effect::Assistant(Ok(assistant)) => {
+                self.assistant_target = Some((assistant.character.name, assistant.chat));
+                self.post(JobKind::Characters);
+            }
+            Effect::Assistant(Err(error)) => self.notify(error.to_string(), true),
+            Effect::Started(Ok(started)) => self.follow(started),
             Effect::NewChat(Ok(chat)) => {
                 let file = chat.file_name.clone();
                 if let Some(character) = self.character() {
@@ -488,7 +916,6 @@ impl App {
                 }
             }
             Effect::NewChat(Err(error)) => self.notify(error.to_string(), true),
-            Effect::Started(Ok(started)) => self.follow(started),
             Effect::Started(Err(error)) => {
                 self.withdraw_optimistic();
                 self.notify(error.to_string(), true);
@@ -523,8 +950,55 @@ impl App {
                         }
                     }
                 }
-                // The stored message carries model, tokens and swipes: sync.
+                // The stored message carries model, tokens, swipes and tool
+                // runs; tools may also have patched the interactive state.
                 self.refresh_chat();
+                self.refresh_state();
+            }
+            Effect::Stream(StreamFrame::ToolCallRequest {
+                call_id,
+                name,
+                arguments,
+                ..
+            }) => {
+                if let Some(live) = &mut self.live {
+                    live.runs.push(ToolRun {
+                        call_id,
+                        name,
+                        arguments,
+                        ..ToolRun::default()
+                    });
+                }
+            }
+            Effect::Stream(StreamFrame::ToolResult {
+                call_id,
+                name,
+                ok,
+                content,
+                data,
+                card_kind,
+            }) => {
+                let Some(live) = &mut self.live else {
+                    return;
+                };
+                match live.runs.iter_mut().find(|run| run.call_id == call_id) {
+                    Some(run) => {
+                        run.ok = Some(ok);
+                        run.content = content;
+                        run.data = data;
+                        run.card_kind = card_kind;
+                    }
+                    // The result of a call whose request this client never saw.
+                    None => live.runs.push(ToolRun {
+                        call_id,
+                        name,
+                        ok: Some(ok),
+                        content,
+                        data,
+                        card_kind,
+                        arguments: String::new(),
+                    }),
+                }
             }
             Effect::Stream(StreamFrame::Error { .. }) => {
                 // Sent by the stream thread when the socket itself failed.
@@ -632,6 +1106,9 @@ fn worker(rx: Receiver<Job>, tx: Sender<Effect>) {
         let client = Client::new(&connection);
         let effect = match kind {
             JobKind::Health => Effect::Health(client.health()),
+            JobKind::WaitServer => {
+                Effect::Health(client.wait_health(std::time::Duration::from_secs(30)))
+            }
             JobKind::Characters => Effect::Characters(client.characters()),
             JobKind::Chats(name) => Effect::Chats(client.chats(&name)),
             JobKind::OpenChat { character, file } => Effect::Chat {
@@ -644,7 +1121,47 @@ fn worker(rx: Receiver<Job>, tx: Sender<Effect>) {
                 chat,
                 operation,
                 text,
-            } => Effect::Started(client.start(&character, &chat, &operation, text.as_deref())),
+                tools,
+            } => Effect::Started(client.start(
+                &character,
+                &chat,
+                &operation,
+                text.as_deref(),
+                Some(tools),
+            )),
+            JobKind::Connections => Effect::Connections(client.connections()),
+            JobKind::QuickSwitch(switch) => Effect::Switched(client.quick_switch(&switch)),
+            JobKind::EnsureAssistant => Effect::Assistant(client.ensure_assistant(true)),
+            JobKind::RollDice(roll) => Effect::Dice(client.roll_dice(&roll)),
+            JobKind::State { character, chat } => Effect::State {
+                file: chat.clone(),
+                result: client.interactive_state(&character, &chat),
+            },
+            JobKind::PatchState {
+                character,
+                chat,
+                patch,
+                reaction_mode,
+            } => Effect::StateWritten(client.patch_interactive_state(
+                &character,
+                &chat,
+                patch.as_ref(),
+                reaction_mode,
+            )),
+            JobKind::Rollback {
+                character,
+                chat,
+                target_version,
+            } => Effect::StateWritten(client.rollback_interactive_state(
+                &character,
+                &chat,
+                target_version,
+            )),
+            JobKind::Consume { character, chat } => Effect::Consumed(
+                client
+                    .consume_widget_events(&character, &chat, None)
+                    .map(|_| ()),
+            ),
             JobKind::Abort(id) => Effect::Abort(client.abort(id.as_deref())),
             JobKind::Slash {
                 character,
@@ -687,6 +1204,122 @@ mod tests {
         assert_eq!(started_generation(&json!({})), None);
     }
 
+    #[test]
+    fn dice_groups_keep_the_kept_faces_and_skip_constants() {
+        let rolled: Rolled = serde_json::from_value(json!({
+            "result": { "formula": "2d20kh1+5", "total": 19,
+                "terms": [
+                    { "kind": "dice", "expression": "2d20kh1", "rolls": [4, 14], "kept_indices": [1], "subtotal": 14 },
+                    { "kind": "constant", "expression": "5", "rolls": [], "kept_indices": [], "subtotal": 5 },
+                    { "kind": "dice", "expression": "1d6", "rolls": [3], "kept_indices": [], "subtotal": 3 }
+                ] }
+        }))
+        .unwrap();
+        assert_eq!(
+            dice_groups(&rolled.result),
+            vec![
+                vec![
+                    Die {
+                        value: 4,
+                        kept: false,
+                        sides: 20
+                    },
+                    Die {
+                        value: 14,
+                        kept: true,
+                        sides: 20
+                    },
+                ],
+                vec![Die {
+                    value: 3,
+                    kept: true,
+                    sides: 6
+                }],
+            ]
+        );
+        assert!(dice_groups(&DiceResult::default()).is_empty());
+        assert_eq!(sides("1D8r<3"), 8);
+        assert_eq!(sides("bonus"), 0);
+    }
+
+    #[test]
+    fn every_menu_pick_is_a_quick_switch_of_that_one_field() {
+        let only = |choice: Choice| serde_json::to_value(App::switch_for(choice)).unwrap();
+        assert_eq!(
+            only(Choice::Profile("p1".to_string())),
+            json!({ "profile_id": "p1" })
+        );
+        assert_eq!(
+            only(Choice::Model("m".to_string())),
+            json!({ "model": "m" })
+        );
+        assert_eq!(
+            only(Choice::Effort("high")),
+            json!({ "reasoning_effort": "high" })
+        );
+        assert_eq!(only(Choice::Effort("")), json!({ "reasoning_effort": "" }));
+        assert_eq!(
+            only(Choice::Thoughts(false)),
+            json!({ "show_thoughts": false })
+        );
+    }
+
+    #[test]
+    fn the_model_menu_lists_the_active_profiles_cache_else_the_model_in_use() {
+        assert!(models(None).is_empty());
+        let overview = |cache: Vec<&str>| -> Connections {
+            serde_json::from_value(json!({
+                "active_profile_id": "p1",
+                "active": { "model": "b" },
+                "profiles": [{ "id": "p1", "name": "P", "format": "openai_compat", "url": "", "model": "b", "models_cache": cache }]
+            }))
+            .unwrap()
+        };
+        assert_eq!(models(Some(&overview(vec!["a", "b"]))), ["a", "b"]);
+        assert_eq!(models(Some(&overview(vec![]))), ["b"]);
+    }
+
+    #[test]
+    fn a_tool_result_completes_its_request_and_an_orphan_result_is_kept() {
+        let mut app = App::new();
+        app.live = Some(Live {
+            generation_id: "g".to_string(),
+            estimated_prompt_tokens: 0,
+            text: String::new(),
+            reasoning: String::new(),
+            runs: vec![ToolRun {
+                call_id: "c1".to_string(),
+                name: "roll_dice".to_string(),
+                arguments: "{}".to_string(),
+                ..ToolRun::default()
+            }],
+        });
+        let result = |call_id: &str, name: &str, ok: bool| StreamFrame::ToolResult {
+            call_id: call_id.to_string(),
+            name: name.to_string(),
+            ok,
+            content: String::new(),
+            data: json!({ "total": 17 }),
+            card_kind: Some("dice".to_string()),
+        };
+        app.apply(Effect::Stream(result("c1", "roll_dice", true)));
+        app.apply(Effect::Stream(result("c9", "update_state", false)));
+        let runs = &app.live.as_ref().unwrap().runs;
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            (
+                runs[0].ok,
+                runs[0].arguments.as_str(),
+                runs[0].card_kind.as_deref()
+            ),
+            (Some(true), "{}", Some("dice"))
+        );
+        assert_eq!(runs[0].data["total"], 17);
+        assert_eq!(
+            (runs[1].name.as_str(), runs[1].ok),
+            ("update_state", Some(false))
+        );
+    }
     #[test]
     fn operation_labels_round_trip() {
         assert_eq!(operation_label("swipe"), "重摇 Swipe");

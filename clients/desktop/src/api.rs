@@ -21,6 +21,9 @@ pub struct Connection {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    /// Start a local `rusttavern` with this client; see `server_launcher`.
+    #[serde(default)]
+    pub launch_server: bool,
 }
 
 impl Connection {
@@ -29,6 +32,20 @@ impl Connection {
             base_url: "http://127.0.0.1:8000".to_string(),
             ..Self::default()
         }
+    }
+
+    /// The port of `base_url`, when it names one.
+    pub fn port(&self) -> Option<u16> {
+        let base = self.base();
+        let authority = base
+            .trim_start_matches("https://")
+            .trim_start_matches("http://");
+        let host = authority.split(['/', '?', '#']).next()?;
+        let port = match host.rsplit_once(':') {
+            Some((_, port)) => port,
+            None => return None,
+        };
+        port.trim_matches(['[', ']']).parse::<u16>().ok()
     }
 
     fn base(&self) -> String {
@@ -140,6 +157,26 @@ pub struct ChatSummary {
     pub date: i64,
 }
 
+/// One tool call of a reply, live from the stream or stored in `extra.tool_runs`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ToolRun {
+    #[serde(default)]
+    pub call_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub arguments: String,
+    /// Unset while the call is still running.
+    #[serde(default)]
+    pub ok: Option<bool>,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub data: Value,
+    #[serde(default)]
+    pub card_kind: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct MessageExtra {
     #[serde(default)]
@@ -148,6 +185,8 @@ pub struct MessageExtra {
     pub reasoning: Option<String>,
     #[serde(default)]
     pub token_count: Option<u32>,
+    #[serde(default)]
+    pub tool_runs: Vec<ToolRun>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -183,6 +222,219 @@ pub struct Started {
     pub estimated_prompt_tokens: usize,
 }
 
+/// A saved connection of `GET /api/v1/connections`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub models_cache: Vec<String>,
+}
+
+/// What the server is using right now.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ActiveConnection {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub show_thoughts: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Connections {
+    #[serde(default)]
+    pub active_profile_id: Option<String>,
+    #[serde(default)]
+    pub active: ActiveConnection,
+    #[serde(default)]
+    pub profiles: Vec<Profile>,
+}
+
+impl Connections {
+    /// The active profile, by id or (no id set) the one that is the only candidate.
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let id = self.active_profile_id.as_deref()?;
+        self.profiles.iter().find(|profile| profile.id == id)
+    }
+}
+
+/// `POST /api/v1/connections/quick-switch`: every field left `None` keeps
+/// its current value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct QuickSwitch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// An empty string is the server's "auto".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_thoughts: Option<bool>,
+}
+
+/// `POST /api/v1/assistant/ensure`: the built-in assistant card's name and
+/// the topic chat that was created, when `create_chat` was asked for.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Assistant {
+    pub character: AssistantName,
+    #[serde(default)]
+    pub chat: Option<String>,
+}
+
+/// The one field of the card this client needs.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AssistantName {
+    pub name: String,
+}
+
+/// `POST /api/v1/dice/roll`; `character` and `chat` are needed to record.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DiceRoll {
+    pub formula: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dc: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_under: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_event: Option<bool>,
+}
+
+/// One `2d20kh1`-style group of a formula: its dice and which were kept.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct DiceTerm {
+    /// `dice` or `constant`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub expression: String,
+    #[serde(default)]
+    pub negative: bool,
+    #[serde(default)]
+    pub rolls: Vec<i64>,
+    #[serde(default)]
+    pub kept_indices: Vec<usize>,
+    #[serde(default)]
+    pub subtotal: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct DiceResult {
+    #[serde(default)]
+    pub formula: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub total: i64,
+    #[serde(default)]
+    pub terms: Vec<DiceTerm>,
+    #[serde(default)]
+    pub is_critical_success: bool,
+    #[serde(default)]
+    pub is_critical_failure: bool,
+    #[serde(default)]
+    pub dc: Option<i64>,
+    #[serde(default)]
+    pub target_under: Option<i64>,
+    #[serde(default)]
+    pub success: Option<bool>,
+    #[serde(default)]
+    pub tier: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Rolled {
+    pub result: DiceResult,
+    #[serde(default)]
+    pub widget_event: Option<WidgetEvent>,
+}
+
+/// How a chat reacts to widget events (`snake_case` on the wire).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReactionMode {
+    #[default]
+    Queue,
+    Auto,
+    Silent,
+}
+
+impl ReactionMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queue => "队列",
+            Self::Auto => "自动",
+            Self::Silent => "静默",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct WidgetEvent {
+    pub id: String,
+    pub source: String,
+    pub event: String,
+    pub summary: String,
+    pub state_patch: Option<Value>,
+    pub reaction: Option<ReactionMode>,
+    pub created_at: String,
+    pub consumed: bool,
+}
+
+/// The state before one patch, kept so the chat can be rolled back to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct StateSnapshot {
+    pub version: u64,
+    pub reason: String,
+    pub source: String,
+    pub timestamp: String,
+    pub state: Value,
+}
+
+/// `GET /api/v1/interactive/state` of one chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct InteractiveState {
+    pub state: Value,
+    pub version: u64,
+    pub reaction_mode: ReactionMode,
+    pub history: Vec<StateSnapshot>,
+    pub widget_events: Vec<WidgetEvent>,
+}
+
+impl InteractiveState {
+    pub fn pending(&self) -> impl Iterator<Item = &WidgetEvent> {
+        self.widget_events.iter().filter(|event| !event.consumed)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Consumed {
+    #[serde(default)]
+    pub consumed: Vec<WidgetEvent>,
+    #[serde(default)]
+    pub remaining_pending: usize,
+}
+
 /// One frame of a generation stream (`GenerationEvent`, `type`-tagged).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamFrame {
@@ -198,6 +450,23 @@ pub enum StreamFrame {
     Error {
         code: String,
         message: String,
+    },
+    /// A tool call the host is about to run (`delegated`: the client must
+    /// answer it; this client only shows it).
+    ToolCallRequest {
+        call_id: String,
+        name: String,
+        arguments: String,
+        delegated: bool,
+    },
+    /// The outcome of one executed tool call.
+    ToolResult {
+        call_id: String,
+        name: String,
+        ok: bool,
+        content: String,
+        data: Value,
+        card_kind: Option<String>,
     },
 }
 
@@ -216,6 +485,27 @@ impl StreamFrame {
             "delta" => Some(Self::Delta {
                 text: text("text"),
                 reasoning: text("reasoning"),
+            }),
+            "tool_call_request" => Some(Self::ToolCallRequest {
+                call_id: text("call_id"),
+                name: text("name"),
+                arguments: text("arguments"),
+                delegated: value
+                    .get("delegated")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            }),
+            "tool_result" => Some(Self::ToolResult {
+                call_id: text("call_id"),
+                name: text("name"),
+                ok: value.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                content: text("content"),
+                data: value.get("data").cloned().unwrap_or(Value::Null),
+                card_kind: value
+                    .get("card_kind")
+                    .and_then(Value::as_str)
+                    .filter(|kind| !kind.is_empty())
+                    .map(str::to_string),
             }),
             // `html`, `tool_call` and `usage` are not shown by this client.
             "done" => Some(Self::Done {
@@ -337,6 +627,20 @@ impl Client {
         }
     }
 
+    /// `GET /api/v1/health` every 300 ms until it answers `ok`, for a server
+    /// this client just started. `Err` is the last answer, or the timeout.
+    pub fn wait_health(&self, limit: Duration) -> Result<(), ApiError> {
+        let started = std::time::Instant::now();
+        let mut last = ApiError::transport("/api/v1/health: no answer");
+        while started.elapsed() < limit {
+            match self.health() {
+                Ok(()) => return Ok(()),
+                Err(error) => last = error,
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(last)
+    }
     /// `GET /api/v1/characters`
     pub fn characters(&self) -> Result<Vec<Character>, ApiError> {
         self.json("GET", "/api/v1/characters", None)
@@ -378,14 +682,109 @@ impl Client {
         chat: &str,
         operation: &str,
         text: Option<&str>,
+        enable_tools: Option<bool>,
     ) -> Result<Started, ApiError> {
         let body = serde_json::json!({
             "character": character,
             "chat": chat,
             "operation": operation,
             "text": text,
+            "enable_tools": enable_tools,
         });
         self.json("POST", "/api/v1/generation/start", Some(&body))
+    }
+
+    /// `GET /api/v1/connections`
+    pub fn connections(&self) -> Result<Connections, ApiError> {
+        self.json("GET", "/api/v1/connections", None)
+    }
+
+    /// `POST /api/v1/connections/quick-switch`
+    pub fn quick_switch(&self, switch: &QuickSwitch) -> Result<Connections, ApiError> {
+        let body =
+            serde_json::to_value(switch).map_err(|error| ApiError::transport(error.to_string()))?;
+        self.json("POST", "/api/v1/connections/quick-switch", Some(&body))
+    }
+
+    /// `POST /api/v1/assistant/ensure`; with `create_chat` the answer's
+    /// `chat` is the new topic.
+    pub fn ensure_assistant(&self, create_chat: bool) -> Result<Assistant, ApiError> {
+        let body = serde_json::json!({ "create_chat": create_chat });
+        self.json("POST", "/api/v1/assistant/ensure", Some(&body))
+    }
+
+    /// `POST /api/v1/dice/roll`
+    pub fn roll_dice(&self, roll: &DiceRoll) -> Result<Rolled, ApiError> {
+        let body =
+            serde_json::to_value(roll).map_err(|error| ApiError::transport(error.to_string()))?;
+        self.json("POST", "/api/v1/dice/roll", Some(&body))
+    }
+
+    /// `GET /api/v1/interactive/state?character=&chat=`
+    pub fn interactive_state(
+        &self,
+        character: &str,
+        chat: &str,
+    ) -> Result<InteractiveState, ApiError> {
+        self.json(
+            "GET",
+            &format!(
+                "/api/v1/interactive/state?character={}&chat={}",
+                enc(character),
+                enc(chat)
+            ),
+            None,
+        )
+    }
+
+    /// `PATCH /api/v1/interactive/state`: a JSON merge patch on the state,
+    /// the reaction mode, or both.
+    pub fn patch_interactive_state(
+        &self,
+        character: &str,
+        chat: &str,
+        patch: Option<&Value>,
+        reaction_mode: Option<ReactionMode>,
+    ) -> Result<InteractiveState, ApiError> {
+        let body = serde_json::json!({
+            "character": character,
+            "chat": chat,
+            "patch": patch,
+            "reaction_mode": reaction_mode,
+            "source": "desktop",
+        });
+        self.json("PATCH", "/api/v1/interactive/state", Some(&body))
+    }
+
+    /// `POST /api/v1/interactive/state/rollback`
+    pub fn rollback_interactive_state(
+        &self,
+        character: &str,
+        chat: &str,
+        target_version: u64,
+    ) -> Result<InteractiveState, ApiError> {
+        let body = serde_json::json!({
+            "character": character,
+            "chat": chat,
+            "target_version": target_version,
+        });
+        self.json("POST", "/api/v1/interactive/state/rollback", Some(&body))
+    }
+
+    /// `POST /api/v1/interactive/events/consume`; `None` marks every
+    /// pending event consumed.
+    pub fn consume_widget_events(
+        &self,
+        character: &str,
+        chat: &str,
+        event_ids: Option<&[String]>,
+    ) -> Result<Consumed, ApiError> {
+        let body = serde_json::json!({
+            "character": character,
+            "chat": chat,
+            "event_ids": event_ids,
+        });
+        self.json("POST", "/api/v1/interactive/events/consume", Some(&body))
     }
 
     /// `POST /api/v1/generation/abort`
@@ -478,6 +877,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;
 
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -493,10 +894,24 @@ mod tests {
             base_url: "http://h:1".to_string(),
             username: "u".to_string(),
             password: "p:w".to_string(),
+            ..Connection::default()
         };
         assert_eq!(named.authorization().as_deref(), Some("Basic dTpwOnc="));
     }
 
+    #[test]
+    fn the_port_of_the_base_url_is_read_when_it_names_one() {
+        let with = |base_url: &str| Connection {
+            base_url: base_url.to_string(),
+            ..Connection::default()
+        };
+        assert_eq!(with("http://127.0.0.1:8000").port(), Some(8000));
+        assert_eq!(with("https://[::1]:8443/").port(), Some(8443));
+        assert_eq!(with("http://localhost").port(), None);
+        assert_eq!(with("http://host").port(), None);
+        assert_eq!(with("").port(), None);
+        assert_eq!(Connection::local().port(), Some(8000));
+    }
     #[test]
     fn path_segments_are_percent_encoded() {
         assert_eq!(enc("Alice (v2).jsonl"), "Alice%20%28v2%29.jsonl");
@@ -546,6 +961,394 @@ mod tests {
         assert!(StreamFrame::parse("not json").is_none());
     }
 
+    #[test]
+    fn tool_frames_read_their_fields_and_are_not_terminal() {
+        let request = StreamFrame::parse(
+            r#"{"type":"tool_call_request","call_id":"call_1","name":"roll_dice","arguments":"{\"formula\":\"1d20\"}","delegated":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            request,
+            StreamFrame::ToolCallRequest {
+                call_id: "call_1".to_string(),
+                name: "roll_dice".to_string(),
+                arguments: r#"{"formula":"1d20"}"#.to_string(),
+                delegated: true,
+            }
+        );
+        let result = StreamFrame::parse(
+            r#"{"type":"tool_result","call_id":"call_1","name":"roll_dice","ok":true,"content":"15","data":{"total":15},"card_kind":"dice"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            StreamFrame::ToolResult {
+                call_id: "call_1".to_string(),
+                name: "roll_dice".to_string(),
+                ok: true,
+                content: "15".to_string(),
+                data: serde_json::json!({ "total": 15 }),
+                card_kind: Some("dice".to_string()),
+            }
+        );
+        assert!(!request.is_terminal() && !result.is_terminal());
+        // `data` and `card_kind` are optional on the wire.
+        let bare = StreamFrame::parse(
+            r#"{"type":"tool_result","call_id":"c","name":"n","ok":false,"content":"x"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            bare,
+            StreamFrame::ToolResult {
+                data: Value::Null,
+                card_kind: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_stream_delivers_tool_frames_between_the_text() {
+        let (address, _) = serve(
+            "data: {\"type\":\"delta\",\"text\":\"let me\"}\n\n\
+             data: {\"type\":\"tool_call_request\",\"call_id\":\"c1\",\"name\":\"roll_dice\",\"arguments\":\"{}\",\"delegated\":false}\n\n\
+             data: {\"type\":\"tool_result\",\"call_id\":\"c1\",\"name\":\"roll_dice\",\"ok\":true,\"content\":\"17\",\"data\":{\"total\":17},\"card_kind\":\"dice\"}\n\n\
+             data: {\"type\":\"delta\",\"text\":\"done\"}\n\n\
+             data: {\"type\":\"done\",\"text\":\"let me done\",\"message_index\":2}\n\n",
+        );
+        let connection = Connection {
+            base_url: format!("http://{address}"),
+            ..Connection::default()
+        };
+        let mut frames = Vec::new();
+        Client::new(&connection)
+            .stream("g", &AtomicBool::new(false), |frame| frames.push(frame))
+            .unwrap();
+        assert_eq!(
+            frames,
+            vec![
+                StreamFrame::Delta {
+                    text: "let me".to_string(),
+                    reasoning: String::new()
+                },
+                StreamFrame::ToolCallRequest {
+                    call_id: "c1".to_string(),
+                    name: "roll_dice".to_string(),
+                    arguments: "{}".to_string(),
+                    delegated: false
+                },
+                StreamFrame::ToolResult {
+                    call_id: "c1".to_string(),
+                    name: "roll_dice".to_string(),
+                    ok: true,
+                    content: "17".to_string(),
+                    data: serde_json::json!({ "total": 17 }),
+                    card_kind: Some("dice".to_string())
+                },
+                StreamFrame::Delta {
+                    text: "done".to_string(),
+                    reasoning: String::new()
+                },
+                StreamFrame::Done {
+                    text: "let me done".to_string(),
+                    message_index: Some(2)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn switch_and_dice_bodies_leave_unset_fields_out() {
+        let switch = serde_json::to_value(QuickSwitch {
+            model: Some("gpt-5".to_string()),
+            reasoning_effort: Some(String::new()),
+            show_thoughts: Some(true),
+            ..QuickSwitch::default()
+        })
+        .unwrap();
+        assert_eq!(
+            switch,
+            serde_json::json!({ "model": "gpt-5", "reasoning_effort": "", "show_thoughts": true })
+        );
+        let roll = serde_json::to_value(DiceRoll {
+            formula: "2d20kh1".to_string(),
+            ..DiceRoll::default()
+        })
+        .unwrap();
+        assert_eq!(roll, serde_json::json!({ "formula": "2d20kh1" }));
+    }
+
+    #[test]
+    fn connections_find_the_active_profile_and_dice_results_read_their_terms() {
+        let connections: Connections = serde_json::from_value(serde_json::json!({
+            "active_profile_id": "p2",
+            "active": { "source": "custom", "format": "openai_compat", "url": "https://x", "reverse_proxy": "",
+                        "model": "m", "secret_id": null, "preset": "default", "reasoning_effort": null, "show_thoughts": true },
+            "secrets": [],
+            "profiles": [
+                { "id": "p1", "name": "A", "format": "openai_compat", "url": "u", "model": "a", "models_cache": [] },
+                { "id": "p2", "name": "B", "format": "claude_messages", "url": "u", "model": "m", "models_cache": ["m", "n"] }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            connections
+                .active_profile()
+                .map(|profile| profile.models_cache.as_slice()),
+            Some(&["m".to_string(), "n".to_string()][..])
+        );
+        assert!(Connections::default().active_profile().is_none());
+
+        let rolled: Rolled = serde_json::from_value(serde_json::json!({
+            "result": {
+                "formula": "2d20kh1", "normalized": "2d20kh1", "label": "感知", "secret": false, "total": 18,
+                "terms": [{ "kind": "dice", "expression": "2d20kh1", "negative": false, "rolls": [18, 4], "kept_indices": [0], "subtotal": 18 }],
+                "is_critical_success": false, "is_critical_failure": false, "dc": 15, "target_under": null,
+                "success": true, "tier": null, "summary": "感知 18"
+            },
+            "widget_event": { "id": "evt-1", "source": "dice", "event": "dice_rolled", "summary": "感知 18", "consumed": false }
+        }))
+        .unwrap();
+        assert_eq!(rolled.result.total, 18);
+        assert_eq!(rolled.result.terms[0].kept_indices, [0]);
+        assert_eq!(rolled.result.success, Some(true));
+        assert_eq!(
+            rolled
+                .widget_event
+                .as_ref()
+                .map(|event| event.event.as_str()),
+            Some("dice_rolled")
+        );
+    }
+
+    #[test]
+    fn interactive_state_reads_its_history_queue_and_reaction_mode() {
+        let state: InteractiveState = serde_json::from_value(serde_json::json!({
+            "state": { "hp": 10, "gold": 30 },
+            "version": 3,
+            "reaction_mode": "auto",
+            "history": [
+                { "version": 3, "reason": "dice", "source": "pi_tool", "timestamp": "t", "state": { "hp": 12 } },
+                { "version": 2, "reason": "start", "source": "api", "timestamp": "t", "state": { "hp": 12, "gold": 0 } }
+            ],
+            "widget_events": [
+                { "id": "e1", "source": "dice", "event": "dice_rolled", "summary": "18", "consumed": true },
+                { "id": "e2", "source": "dice", "event": "dice_rolled", "summary": "4", "consumed": false }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(state.version, 3);
+        assert_eq!(state.reaction_mode, ReactionMode::Auto);
+        assert_eq!(
+            state
+                .pending()
+                .map(|event| event.id.as_str())
+                .collect::<Vec<_>>(),
+            ["e2"]
+        );
+        assert_eq!(state.history[0].state["hp"], 12);
+        let empty: InteractiveState = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(empty.reaction_mode, ReactionMode::Queue);
+        assert_eq!(
+            serde_json::to_value(ReactionMode::Silent).unwrap(),
+            serde_json::json!("silent")
+        );
+        // Stored tool runs live in `extra.tool_runs` in the stream's shape.
+        let extra: MessageExtra = serde_json::from_value(serde_json::json!({
+            "tool_runs": [{ "call_id": "c", "name": "update_state", "arguments": "{}", "ok": true, "content": "", "data": null, "card_kind": "state" }]
+        }))
+        .unwrap();
+        assert_eq!(extra.tool_runs[0].card_kind.as_deref(), Some("state"));
+        assert_eq!(ToolRun::default().ok, None);
+    }
+
+    /// What the test server answers `/dice/roll`, `/assistant/ensure` and
+    /// `/generation/start` with; everything else gets the caller's `reply`.
+    const DICE: &str = r#"{"result":{"formula":"1d20","normalized":"1d20","label":null,"secret":false,"total":20,"terms":[],"is_critical_success":true,"is_critical_failure":false,"dc":null,"target_under":null,"success":null,"tier":null,"summary":"20"}}"#;
+    const ASSISTANT: &str = r#"{"character":{"name":"助手","avatar":"__assistant__.png","description":"","system_prompt":"p","tags":[]},"chat":"topic.jsonl","system_prompt":"p"}"#;
+    const STARTED: &str = r#"{"generation_id":"g-1","estimated_prompt_tokens":0}"#;
+
+    /// One-shot HTTP server answering every request with `reply`, except the
+    /// paths above; each request's head and body are recorded.
+    fn answer(reply: &'static str) -> (String, mpsc::Receiver<(String, String)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok((mut socket, _)) = listener.accept() {
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                // Head first, then exactly as many body bytes as it announces.
+                let (head, body) = loop {
+                    if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let len = String::from_utf8_lossy(&request[..at])
+                            .lines()
+                            .find_map(|line| line.trim().strip_prefix("content-length:"))
+                            .and_then(|len| len.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if request.len() >= at + 4 + len {
+                            break (
+                                String::from_utf8_lossy(&request[..at]).to_lowercase(),
+                                String::from_utf8_lossy(&request[at + 4..]).to_string(),
+                            );
+                        }
+                    }
+                    let Ok(read) = socket.read(&mut chunk) else {
+                        break (String::new(), String::new());
+                    };
+                    assert!(read > 0);
+                    request.extend_from_slice(&chunk[..read]);
+                };
+                let _ = tx.send((head.clone(), body));
+                let reply = if head.contains("/dice/roll") {
+                    DICE
+                } else if head.contains("/assistant/ensure") {
+                    ASSISTANT
+                } else if head.contains("/generation/start") {
+                    STARTED
+                } else {
+                    reply
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                let _ = socket.write_all(response.as_bytes());
+            }
+        });
+        (address, rx)
+    }
+
+    fn client(address: &str) -> Client {
+        Client::new(&Connection {
+            base_url: format!("http://{address}"),
+            ..Connection::default()
+        })
+    }
+
+    #[test]
+    fn wave_requests_carry_their_method_path_and_body() {
+        let (address, requests) = answer(r#"{"consumed":[],"remaining_pending":0}"#);
+        let client = client(&address);
+        let state = serde_json::json!({ "hp": 10 });
+        client
+            .quick_switch(&QuickSwitch {
+                profile_id: Some("p1".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        client.ensure_assistant(true).unwrap();
+        client
+            .roll_dice(&DiceRoll {
+                formula: "1d20".to_string(),
+                dc: Some(15),
+                character: Some("Alice".to_string()),
+                chat: Some("c.jsonl".to_string()),
+                record_event: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        client
+            .patch_interactive_state("Alice", "c.jsonl", Some(&state), Some(ReactionMode::Auto))
+            .unwrap();
+        client
+            .rollback_interactive_state("Alice", "c.jsonl", 2)
+            .unwrap();
+        client
+            .consume_widget_events("Alice", "c.jsonl", None)
+            .unwrap();
+        client.interactive_state("Alice", "c.jsonl").unwrap();
+        client
+            .start("Alice", "c.jsonl", "normal", None, Some(true))
+            .unwrap();
+        drop(client);
+        let mut seen: Vec<(String, Value)> = Vec::new();
+        while let Ok((head, body)) = requests.try_recv() {
+            // `METHOD /path HTTP/1.1` (the head is recorded lower-cased), and
+            // the body parsed, so key order does not matter.
+            let mut words = head.split_whitespace();
+            let request = format!(
+                "{} {}",
+                words.next().unwrap_or_default().to_uppercase(),
+                words.next().unwrap_or_default()
+            );
+            let body = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
+            seen.push((request, body));
+        }
+        let expected = |request: &str, body: Value| (request.to_string(), body);
+        assert_eq!(
+            seen,
+            vec![
+                expected(
+                    "POST /api/v1/connections/quick-switch",
+                    json!({ "profile_id": "p1" })
+                ),
+                expected(
+                    "POST /api/v1/assistant/ensure",
+                    json!({ "create_chat": true })
+                ),
+                expected(
+                    "POST /api/v1/dice/roll",
+                    json!({ "formula": "1d20", "dc": 15, "character": "Alice", "chat": "c.jsonl", "record_event": true })
+                ),
+                expected(
+                    "PATCH /api/v1/interactive/state",
+                    json!({ "character": "Alice", "chat": "c.jsonl", "patch": { "hp": 10 }, "reaction_mode": "auto", "source": "desktop" })
+                ),
+                expected(
+                    "POST /api/v1/interactive/state/rollback",
+                    json!({ "character": "Alice", "chat": "c.jsonl", "target_version": 2 })
+                ),
+                expected(
+                    "POST /api/v1/interactive/events/consume",
+                    json!({ "character": "Alice", "chat": "c.jsonl", "event_ids": null })
+                ),
+                expected(
+                    "GET /api/v1/interactive/state?character=alice&chat=c.jsonl",
+                    Value::Null
+                ),
+                expected(
+                    "POST /api/v1/generation/start",
+                    json!({ "character": "Alice", "chat": "c.jsonl", "operation": "normal", "text": null, "enable_tools": true })
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn dice_and_assistant_answers_are_read_from_the_wire() {
+        let (address, _) = answer(
+            r#"{"result":{"formula":"1d20","normalized":"1d20","label":null,"secret":false,"total":20,"terms":[],"is_critical_success":true,"is_critical_failure":false,"dc":null,"target_under":null,"success":null,"tier":null,"summary":"20"}}"#,
+        );
+        let rolled = client(&address)
+            .roll_dice(&DiceRoll {
+                formula: "1d20".to_string(),
+                ..DiceRoll::default()
+            })
+            .unwrap();
+        assert!(rolled.result.is_critical_success);
+        assert_eq!(rolled.widget_event, None);
+        let (address, _) = answer(
+            r#"{"character":{"name":"助手","avatar":"__assistant__.png","description":"","system_prompt":"p","tags":[]},"chat":"topic.jsonl","system_prompt":"p"}"#,
+        );
+        let assistant = client(&address).ensure_assistant(true).unwrap();
+        assert_eq!(
+            (assistant.character.name.as_str(), assistant.chat.as_deref()),
+            ("助手", Some("topic.jsonl"))
+        );
+    }
+    #[test]
+    fn quick_switch_reads_the_new_overview() {
+        let (address, _) = answer(
+            r#"{"active_profile_id":"p1","active":{"source":"custom","format":"openai_compat","url":"","reverse_proxy":"","model":"m","secret_id":null,"preset":"default","reasoning_effort":"low","show_thoughts":true},"profiles":[],"secrets":[]}"#,
+        );
+        let switched = client(&address)
+            .quick_switch(&QuickSwitch::default())
+            .unwrap();
+        assert_eq!(switched.active.reasoning_effort.as_deref(), Some("low"));
+        assert_eq!(switched.active.show_thoughts, Some(true));
+    }
+
     /// Answers one request with the recorded headers and a canned SSE body.
     fn serve(body: &'static str) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -582,6 +1385,7 @@ mod tests {
             base_url: format!("http://{address}"),
             username: "u".to_string(),
             password: "p".to_string(),
+            ..Connection::default()
         };
         let mut frames = Vec::new();
         Client::new(&connection)

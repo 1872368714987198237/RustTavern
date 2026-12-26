@@ -297,16 +297,21 @@ fn code_block(ui: &mut Ui, lang: &str, code: &str, theme: &Theme) {
                 }
             });
         });
+        let size = theme.body * 0.9;
         egui::ScrollArea::horizontal().show(ui, |ui| {
-            ui.add(
-                Label::new(
-                    RichText::new(code)
-                        .monospace()
-                        .color(theme.code_text)
-                        .size(theme.body * 0.9),
-                )
-                .wrap_mode(TextWrapMode::Extend),
-            );
+            // A known language is coloured span by span; anything else is
+            // drawn as it is.
+            let text = crate::highlight::job(lang, code, size, theme)
+                .map(Label::new)
+                .unwrap_or_else(|| {
+                    Label::new(
+                        RichText::new(code)
+                            .monospace()
+                            .color(theme.code_text)
+                            .size(size),
+                    )
+                });
+            ui.add(text.wrap_mode(TextWrapMode::Extend));
         });
     });
 }
