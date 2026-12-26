@@ -12,6 +12,7 @@
 //! subscriptions require the same CSRF header as `/__tt/invoke`
 //! (`x-tt-invoke`), enforced in `server::security`.
 
+pub mod assistant;
 pub mod characters;
 pub mod chats;
 pub mod connections;
@@ -201,6 +202,14 @@ pub fn routes() -> Router<Arc<ServerState>> {
             "/api/v1/stream/{stream_id}",
             axum::routing::get(stream::stream),
         )
+        .route(
+            "/api/v1/assistant/ensure",
+            axum::routing::post(assistant::ensure),
+        )
+        .route(
+            "/api/v1/assistant/topic",
+            axum::routing::patch(assistant::patch_topic),
+        )
         .route("/api/v1/health", axum::routing::get(health))
 }
 
@@ -277,7 +286,9 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 38] = [
+    const DATA_ROUTES: [(&Method, &str); 40] = [
+        (&Method::POST, "/api/v1/assistant/ensure"),
+        (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -332,9 +343,13 @@ mod tests {
                 _ if path == "/api/v1/generation/branch" => {
                     Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
                 }
+                _ if path == "/api/v1/assistant/topic" => {
+                    Body::from(r#"{"character":"助手","chat":"topic.jsonl"}"#)
+                }
                 _ if path == "/api/v1/slash/execute" => {
                     Body::from(r#"{"command":"/echo hi","dry_run":true}"#)
                 }
+                _ if path == "/api/v1/assistant/ensure" => Body::from("{}"),
                 _ => Body::from(r#"{"text":"x","placement":"ai_output"}"#),
             };
             let response = router

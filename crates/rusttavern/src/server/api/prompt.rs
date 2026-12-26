@@ -15,8 +15,9 @@ use ts_rs::TS;
 use tt_application::dto::tokenization_dto::OpenAiTokenCountRequestDto;
 use tt_application::services::generation::calibration::{self, Calibration};
 use tt_application::services::prompt_assembly::{
-    AssembleRequest, AssembledPrompt, ChatCompletionSettings, ExampleLine, ExtensionPrompt, GenerationType, OutgoingMessage, PromptAssembler,
-    PromptInputs, SourceMessage, SourceRole, TokenCounter, parse_examples,
+    AssembleRequest, AssembledPrompt, AttachmentKind, ChatAttachment, ChatCompletionSettings, ExampleLine, ExtensionPrompt, GenerationType,
+    OutgoingMessage, PromptAssembler, PromptInputs, SourceMessage, SourceRole, TokenCounter, format_text_attachment, image_token_estimate,
+    parse_examples, validate_attachments,
 };
 use tt_application::services::regex_service::{MacroExpander, RegexRequest};
 use tt_application::services::world_info_activation::estimate_tokens;
@@ -129,7 +130,7 @@ impl ModelTokenCounter {
         let raw = self.raw.lock().unwrap_or_else(PoisonError::into_inner);
         messages
             .iter()
-            .map(|message| raw.get(&message_key(message)).copied().unwrap_or(0))
+            .map(|message| raw.get(&message_key(message)).copied().unwrap_or(0) + image_token_estimate(&message.attachments))
             .sum()
     }
 }
@@ -137,8 +138,9 @@ impl ModelTokenCounter {
 #[async_trait]
 impl TokenCounter for ModelTokenCounter {
     async fn count(&self, message: &OutgoingMessage) -> usize {
+        let images = image_token_estimate(&message.attachments);
         if message.content.is_empty() {
-            return 0;
+            return images;
         }
         let mut value = json!({ "role": message.role, "content": message.content });
         if let Some(name) = &message.name {
@@ -160,7 +162,7 @@ impl TokenCounter for ModelTokenCounter {
             }
         };
         self.raw.lock().unwrap_or_else(PoisonError::into_inner).insert(message_key(message), raw);
-        self.scale(raw)
+        self.scale(raw) + images
     }
 }
 
@@ -251,13 +253,17 @@ pub(crate) async fn assemble_for_generation(
                 } else {
                     SourceRole::Assistant
                 };
+                let attachments = message_attachments(message.extra.additional.get("attachments"))?;
+                let mut content = message.mes.clone();
+                let images = fold_attachments(&mut content, attachments);
+                lines.push(format!("{}: {}", message.name, content));
                 messages.push(SourceMessage {
                     role,
-                    content: message.mes.clone(),
+                    content,
                     name: Some(message.name.clone()),
+                    attachments: images,
                     ..Default::default()
                 });
-                lines.push(format!("{}: {}", message.name, message.mes));
             }
             lines
         }
@@ -284,7 +290,7 @@ pub(crate) async fn assemble_for_generation(
     let scripts = Arc::new(resolved.scripts.clone().into_scripts());
     let mut regexed = Vec::with_capacity(messages.len());
     let count = messages.len();
-    for (index, message) in messages.iter().enumerate() {
+    for (index, message) in messages.into_iter().enumerate() {
         let placement = if message.role == SourceRole::User { RegexPlacement::UserInput } else { RegexPlacement::AiOutput };
         let depth = if is_continue { count - index - 2 } else { count - index - 1 };
         let request = RegexRequest {
@@ -306,8 +312,12 @@ pub(crate) async fn assemble_for_generation(
             .await
             .map_err(ApiError::from)?;
         regexed.push(SourceMessage {
+            role: message.role,
             content: outcome.text,
-            ..message.clone()
+            name: message.name,
+            attachments: message.attachments,
+            ignored: message.ignored,
+            force_name: message.force_name,
         });
     }
     let messages = regexed;
@@ -372,8 +382,19 @@ pub(crate) async fn assemble_for_generation(
         });
     }
 
+    let assistant_override = assistant_system_prompt_override(chat);
+    let main_can_override = settings.find("main").is_some_and(|definition| !definition.forbid_overrides)
+        && !settings.is_disabled("main");
+    let (char_description, system_prompt_override) = match assistant_override {
+        Some(prompt) if main_can_override => (String::new(), Some(prompt)),
+        Some(prompt) => (prompt, None),
+        None => (
+            card.map(|card| card.description.clone()).unwrap_or_default(),
+            card.map(|card| card.system_prompt.trim()).filter(|text| !text.is_empty()).map(str::to_string),
+        ),
+    };
     let inputs = PromptInputs {
-        char_description: card.map(|card| card.description.clone()).unwrap_or_default(),
+        char_description,
         char_personality: card.map(|card| card.personality.clone()).unwrap_or_default(),
         scenario: card.map(|card| card.scenario.clone()).unwrap_or_default(),
         world_info_before: world.before.join("\n"),
@@ -381,7 +402,7 @@ pub(crate) async fn assemble_for_generation(
         bias: None,
         quiet_prompt,
         cycle_prompt: None,
-        system_prompt_override: card.map(|card| card.system_prompt.trim()).filter(|text| !text.is_empty()).map(str::to_string),
+        system_prompt_override,
         jailbreak_prompt_override: card.map(|card| card.post_history_instructions.trim()).filter(|text| !text.is_empty()).map(str::to_string),
         persona_description: Some(persona),
         persona_in_prompt,
@@ -428,6 +449,44 @@ pub(crate) async fn assemble_for_generation(
         calibration: cal,
         raw_prompt_tokens,
     })
+}
+
+/// The `assistant_system_prompt` of a quick-assistant topic, when set.
+fn assistant_system_prompt_override(chat: Option<&tt_application::dto::chat_dto::ChatDto>) -> Option<String> {
+    chat
+        .and_then(|chat| chat.chat_metadata.pointer("/extensions/rusttavern/assistant_system_prompt"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// Decodes and validates the attachments persisted on a chat message.
+fn message_attachments(value: Option<&Value>) -> Result<Vec<ChatAttachment>, ApiError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let attachments: Vec<ChatAttachment> = serde_json::from_value(value.clone())
+        .map_err(|error| ApiError::bad_request(format!("Invalid message attachments: {error}")))?;
+    validate_attachments(&attachments).map_err(ApiError::from)?;
+    Ok(attachments)
+}
+
+/// Folds text attachments into the message text in order and returns the
+/// images to preserve in the outgoing message.
+fn fold_attachments(content: &mut String, attachments: Vec<ChatAttachment>) -> Vec<ChatAttachment> {
+    let mut images = Vec::new();
+    for attachment in attachments {
+        match attachment.kind {
+            AttachmentKind::Text => {
+                if let Some(formatted) = format_text_attachment(&attachment) {
+                    content.push_str(&formatted);
+                }
+            }
+            AttachmentKind::Image => images.push(attachment),
+        }
+    }
+    images
 }
 
 fn to_application_error(error: tt_application::services::prompt_assembly::AssemblyError) -> tt_application::errors::ApplicationError {
@@ -481,7 +540,10 @@ mod tests {
     use tt_domain::models::world_info_entry::EntryRole;
     use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
 
-    use super::{Calibration, ModelTokenCounter, author_note, calibration, role_code};
+    use super::{
+        Calibration, ModelTokenCounter, assistant_system_prompt_override, author_note, calibration,
+        fold_attachments, role_code,
+    };
 
     /// Counts every message as a fixed number, or cannot load at all.
     struct FakeTokenizer {
@@ -525,6 +587,7 @@ mod tests {
             role: "user".to_string(),
             content: content.to_string(),
             name: None,
+            attachments: Vec::new(),
             source: "test".to_string(),
         }
     }
@@ -583,6 +646,84 @@ mod tests {
         assert_eq!(role_code(&EntryRole::System), 0);
         assert_eq!(role_code(&EntryRole::User), 1);
         assert_eq!(role_code(&EntryRole::Assistant), 2);
+    }
+
+    #[test]
+    fn assistant_system_prompt_override_reads_only_the_non_empty_topic_prompt() {
+        let chat: tt_application::dto::chat_dto::ChatDto = serde_json::from_value(json!({
+            "character_name": "助手",
+            "user_name": "User",
+            "file_name": "topic.jsonl",
+            "create_date": "2026-01-01",
+            "chat_metadata": {
+                "extensions": { "rusttavern": { "assistant_system_prompt": "  You are a tutor.  " } }
+            },
+            "messages": [],
+            "message_count": 0,
+            "chat_id": 1
+        }))
+        .expect("chat dto");
+        assert_eq!(
+            assistant_system_prompt_override(Some(&chat)).as_deref(),
+            Some("You are a tutor.")
+        );
+
+        let mut blank = chat;
+        blank.chat_metadata["extensions"]["rusttavern"]["assistant_system_prompt"] = json!("   ");
+        assert!(assistant_system_prompt_override(Some(&blank)).is_none());
+        assert!(assistant_system_prompt_override(None).is_none());
+    }
+
+    #[test]
+    fn attachments_fold_text_into_content_and_keep_images() {
+        use tt_application::services::prompt_assembly::{AttachmentKind, ChatAttachment};
+
+        let text = ChatAttachment {
+            id: "t".to_string(),
+            kind: AttachmentKind::Text,
+            name: "notes.md".to_string(),
+            mime_type: "text/markdown".to_string(),
+            data_url: None,
+            text_content: Some("line one".to_string()),
+        };
+        let image = ChatAttachment {
+            id: "i".to_string(),
+            kind: AttachmentKind::Image,
+            name: "screen.png".to_string(),
+            mime_type: "image/png".to_string(),
+            data_url: Some("data:image/png;base64,AAAA".to_string()),
+            text_content: None,
+        };
+        let mut content = "hi".to_string();
+        let images = fold_attachments(&mut content, vec![text, image]);
+        assert_eq!(content, "hi\n\n[附件: notes.md]\n```\nline one\n```");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].id, "i");
+    }
+
+    #[tokio::test]
+    async fn model_token_counter_books_image_attachments_in_counts_and_raw_totals() {
+        use tt_application::services::prompt_assembly::{AttachmentKind, ChatAttachment};
+
+        let image = ChatAttachment {
+            id: "i".to_string(),
+            kind: AttachmentKind::Image,
+            name: "screen.png".to_string(),
+            mime_type: "image/png".to_string(),
+            data_url: Some("data:image/png;base64,AAAA".to_string()),
+            text_content: None,
+        };
+        let mut with_text = message("hello");
+        with_text.attachments = vec![image.clone()];
+        let adjusted = counter(Some(100), calibrated());
+        assert_eq!(adjusted.count(&with_text).await, calibration::scale(100, 1.5) + 512);
+        assert_eq!(adjusted.raw_prompt_tokens(&[with_text]), 100 + 512);
+
+        let mut image_only = message("");
+        image_only.attachments = vec![image];
+        let neutral = counter(Some(100), Calibration::NEUTRAL);
+        assert_eq!(neutral.count(&image_only).await, 512);
+        assert_eq!(neutral.raw_prompt_tokens(&[image_only]), 512);
     }
 
     #[test]

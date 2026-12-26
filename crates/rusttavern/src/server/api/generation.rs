@@ -23,6 +23,7 @@ use tt_application::services::generation::{
     GenerationEvent, GenerationRequest, GenerationSink, GenerationStatus, Operation,
     RenderContext,
 };
+use tt_application::services::prompt_assembly::{ChatAttachment, validate_attachments};
 
 use super::prompt::{self, AssembleBody};
 use super::regex::{ChatScope, body_error};
@@ -66,6 +67,10 @@ pub struct GenerationStartRequest {
     /// A user message to append before the prompt is assembled (normal only).
     #[serde(default)]
     pub text: Option<String>,
+    /// Image and text attachments appended with the user message.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub attachments: Vec<ChatAttachment>,
     #[serde(default)]
     pub quiet_prompt: Option<String>,
     #[serde(default)]
@@ -182,12 +187,22 @@ fn is_first_reply(operation: Operation, chat_messages: usize) -> bool {
     }
 }
 
+/// Text of the user message to append, or `None` when there is nothing to send.
+/// Attachments alone are enough to send an empty-text user message.
+fn user_message_content(text: Option<&str>, attachments: &[ChatAttachment]) -> Option<String> {
+    let text = text.filter(|text| !text.trim().is_empty());
+    if text.is_none() && attachments.is_empty() {
+        return None;
+    }
+    Some(text.unwrap_or_default().to_string())
+}
+
 /// Starts one generation for a `start` request. Shared with the slash
 /// command path so it does not assemble or validate a second time.
 pub(crate) async fn start_for(
     server: &ServerState,
     state: &AppState,
-    body: GenerationStartRequest,
+    mut body: GenerationStartRequest,
 ) -> Result<GenerationStartResponse, ApiError> {
     let ValidatedStart {
         operation,
@@ -195,6 +210,14 @@ pub(crate) async fn start_for(
         chat,
         generation_id,
     } = validate_request(&body)?;
+    let attachments = std::mem::take(&mut body.attachments);
+    validate_attachments(&attachments).map_err(ApiError::from)?;
+    if !attachments.is_empty() && operation != Operation::Normal {
+        return Err(ApiError::bad_request(format!(
+            "Attachments are not supported for {} generation",
+            operation.as_str()
+        )));
+    }
 
     // Refuse before appending the user message: a double submit must not
     // leave a duplicate message in the chat.
@@ -219,8 +242,8 @@ pub(crate) async fn start_for(
     scope.chat = chat.clone();
 
     if operation == Operation::Normal
-        && let Some(text) = body.text.as_deref().filter(|text| !text.trim().is_empty())
         && let Some(chat_file) = chat.as_deref()
+        && let Some(content) = user_message_content(body.text.as_deref(), &attachments)
     {
         state
             .services
@@ -229,8 +252,9 @@ pub(crate) async fn start_for(
                 character_name: character.clone(),
                 file_name: chat_file.to_string(),
                 is_user: true,
-                content: text.to_string(),
+                content,
                 extra: None,
+                attachments,
             })
             .await
             .map_err(|error| {
@@ -411,6 +435,121 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_or_non_normal_attachments_are_rejected_before_any_chat_write() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Method, Request, StatusCode};
+        use tower::ServiceExt;
+
+        let (server, _state, root) = crate::server::api::slash::tests::test_state("generation-attachments").await;
+        let router = crate::server::api::routes().with_state(server);
+
+        let send = |body: Value| {
+            let router = router.clone();
+            async move {
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri("/api/v1/generation/start")
+                            .header("content-type", "application/json")
+                            .body(Body::from(body.to_string()))
+                            .expect("request"),
+                    )
+                    .await
+                    .expect("response");
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+                (status, serde_json::from_slice::<Value>(&bytes).expect("json"))
+            }
+        };
+
+        let (status, json) = send(json!({
+            "character": "Alice",
+            "chat": "Story.jsonl",
+            "attachments": [{
+                "id": "img-1",
+                "kind": "image",
+                "name": "bad.png",
+                "mime_type": "image/png",
+                "data_url": "https://example.com/bad.png"
+            }]
+        }))
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+        assert_eq!(json["error"]["code"], "bad_request");
+        assert!(json["error"]["message"].as_str().unwrap_or_default().contains("data:image"));
+
+        let (status, json) = send(json!({
+            "character": "Alice",
+            "chat": "Story.jsonl",
+            "operation": "swipe",
+            "attachments": [{
+                "id": "img-1",
+                "kind": "image",
+                "name": "ok.png",
+                "mime_type": "image/png",
+                "data_url": "data:image/png;base64,AAAA"
+            }]
+        }))
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+        assert_eq!(json["error"]["code"], "bad_request");
+        assert!(json["error"]["message"].as_str().unwrap_or_default().contains("Attachments"));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn attachments_alone_make_an_empty_text_user_message_eligible_to_append() {
+        use tt_application::services::prompt_assembly::{AttachmentKind, ChatAttachment};
+
+        let image = ChatAttachment {
+            id: "img-1".to_string(),
+            kind: AttachmentKind::Image,
+            name: "screen.png".to_string(),
+            mime_type: "image/png".to_string(),
+            data_url: Some("data:image/png;base64,AAAA".to_string()),
+            text_content: None,
+        };
+        assert_eq!(user_message_content(Some("hello"), &[]), Some("hello".to_string()));
+        assert_eq!(user_message_content(None, std::slice::from_ref(&image)), Some(String::new()));
+        assert_eq!(user_message_content(Some("   "), &[image]), Some(String::new()));
+        assert_eq!(user_message_content(Some("   "), &[]), None);
+        assert_eq!(user_message_content(None, &[]), None);
+    }
+
+    #[test]
+    fn attachments_default_to_empty_and_deserialize_into_the_start_request() {
+        let minimal: GenerationStartRequest = serde_json::from_value(json!({})).expect("minimal");
+        assert!(minimal.attachments.is_empty());
+
+        let request: GenerationStartRequest = serde_json::from_value(json!({
+            "character": "Alice",
+            "chat": "Story.jsonl",
+            "attachments": [{
+                "id": "img-1",
+                "kind": "image",
+                "name": "screen.png",
+                "mime_type": "image/png",
+                "data_url": "data:image/png;base64,AAAA"
+            }, {
+                "id": "txt-1",
+                "kind": "text",
+                "name": "notes.md",
+                "mime_type": "text/markdown",
+                "text_content": "hello"
+            }]
+        }))
+        .expect("request");
+        assert_eq!(request.attachments.len(), 2);
+        assert_eq!(
+            request.attachments[0].kind,
+            tt_application::services::prompt_assembly::AttachmentKind::Image
+        );
+        assert_eq!(request.attachments[1].text_content.as_deref(), Some("hello"));
+    }
 
     #[test]
     fn a_start_request_reads_its_scope_defaults_and_explicit_stream_id() {

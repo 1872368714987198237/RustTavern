@@ -13,7 +13,9 @@ use super::cleanup::StoppingStrings;
 use super::machine::Operation;
 use super::stream::WireFormat;
 use crate::errors::ApplicationError;
-use crate::services::prompt_assembly::{ChatCompletionSettings, OutgoingMessage};
+use crate::services::prompt_assembly::{
+    AttachmentKind, ChatCompletionSettings, OutgoingMessage, is_valid_image_data_url,
+};
 
 /// How many stopping strings go to the API as `stop` (the legacy limit).
 const MAX_STOP_STRINGS: usize = 4;
@@ -137,7 +139,7 @@ pub fn prepare(
     payload.insert("model".to_string(), Value::String(model.clone()));
     payload.insert(
         "messages".to_string(),
-        Value::Array(messages.into_iter().map(|message| json!({ "role": message.role, "content": message.content, "name": message.name })).collect()),
+        Value::Array(messages.into_iter().map(gateway_message).collect()),
     );
     for (key, setting) in [("temperature", "temp_openai"), ("frequency_penalty", "freq_pen_openai"), ("presence_penalty", "pres_pen_openai"), ("top_p", "top_p_openai")] {
         if let Some(value) = number(document, setting) {
@@ -199,6 +201,38 @@ pub fn prepare(
         api: source,
         stop_strings,
     })
+}
+
+/// One outgoing message in the OpenAI chat shape. Image attachments turn the
+/// content into multimodal parts; text-only messages stay a plain string.
+fn gateway_message(message: OutgoingMessage) -> Value {
+    let OutgoingMessage {
+        role,
+        content,
+        name,
+        attachments,
+        ..
+    } = message;
+    let images: Vec<String> = attachments
+        .into_iter()
+        .filter_map(|attachment| {
+            if attachment.kind != AttachmentKind::Image {
+                return None;
+            }
+            attachment.data_url.filter(|url| is_valid_image_data_url(url))
+        })
+        .collect();
+    let content = if images.is_empty() {
+        Value::String(content)
+    } else {
+        let mut parts = Vec::with_capacity(images.len() + usize::from(!content.is_empty()));
+        if !content.is_empty() {
+            parts.push(json!({ "type": "text", "text": content }));
+        }
+        parts.extend(images.into_iter().map(|url| json!({ "type": "image_url", "image_url": { "url": url } })));
+        Value::Array(parts)
+    };
+    json!({ "role": role, "content": content, "name": name })
 }
 
 /// `custom_include_body` / `custom_exclude_body` / `custom_include_headers`
@@ -276,9 +310,59 @@ mod tests {
 
     fn messages() -> Vec<OutgoingMessage> {
         vec![
-            OutgoingMessage { role: "system".into(), content: "SYS".into(), name: None, source: String::new() },
-            OutgoingMessage { role: "user".into(), content: "hi".into(), name: Some("Bob".into()), source: String::new() },
+            OutgoingMessage { role: "system".into(), content: "SYS".into(), name: None, attachments: Vec::new(), source: String::new() },
+            OutgoingMessage { role: "user".into(), content: "hi".into(), name: Some("Bob".into()), attachments: Vec::new(), source: String::new() },
         ]
+    }
+
+    fn image_attachment(id: &str, data_url: Option<&str>) -> crate::services::prompt_assembly::ChatAttachment {
+        crate::services::prompt_assembly::ChatAttachment {
+            id: id.to_string(),
+            kind: AttachmentKind::Image,
+            name: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            data_url: data_url.map(str::to_string),
+            text_content: None,
+        }
+    }
+
+    #[test]
+    fn image_attachments_become_multimodal_content_parts() {
+        let document = base_document(json!({}));
+        let mut outgoing = messages();
+        outgoing[1].content = "look at this".into();
+        outgoing[1].attachments = vec![image_attachment("a", Some("data:image/png;base64,AAAA"))];
+        let payload = prepare(&document, &settings(&document), Operation::Normal, outgoing, &no_macros).unwrap().payload;
+        assert_eq!(
+            payload["messages"][1]["content"],
+            json!([
+                { "type": "text", "text": "look at this" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } }
+            ])
+        );
+        assert_eq!(payload["messages"][0]["content"], "SYS", "messages without images stay plain strings");
+    }
+
+    #[test]
+    fn empty_text_with_images_omits_the_text_part_and_invalid_urls_stay_text() {
+        let document = base_document(json!({}));
+        let mut outgoing = vec![OutgoingMessage {
+            role: "user".into(),
+            content: String::new(),
+            name: None,
+            attachments: vec![image_attachment("a", Some("data:image/jpeg;base64,BBBB"))],
+            source: String::new(),
+        }];
+        let payload = prepare(&document, &settings(&document), Operation::Normal, outgoing.clone(), &no_macros).unwrap().payload;
+        assert_eq!(
+            payload["messages"][0]["content"],
+            json!([{ "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,BBBB" } }])
+        );
+
+        outgoing[0].content = "caption".into();
+        outgoing[0].attachments[0].data_url = Some("https://example.com/photo.png".to_string());
+        let payload = prepare(&document, &settings(&document), Operation::Normal, outgoing, &no_macros).unwrap().payload;
+        assert_eq!(payload["messages"][0]["content"], "caption", "an invalid data URL falls back to plain text");
     }
 
     #[test]

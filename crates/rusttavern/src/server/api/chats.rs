@@ -449,7 +449,7 @@ fn normalize_file_name(file_name: &str) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::bad_request("Chat file name cannot be empty or invalid"))
 }
 
-async fn default_user_name(state: &AppState) -> Result<String, ApiError> {
+pub(crate) async fn default_user_name(state: &AppState) -> Result<String, ApiError> {
     let document = state
         .services
         .settings_service
