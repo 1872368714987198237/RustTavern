@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,11 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -42,18 +40,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The chat: top bar with the model / preset pills, a lazy message list (only
- * the bubbles in view are composed) and the capsule composer.
+ * The chat: top bar with quick-switch / interactive triggers, a lazy message
+ * list (only the bubbles in view are composed), the widget event queue bar
+ * and the capsule composer.
  */
 @Composable
 fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Unit) {
     val chat = vm.chat
     val live = vm.live
     var draft by remember { mutableStateOf("") }
+    var showQuickSwitch by remember { mutableStateOf(false) }
+    var showInteractive by remember { mutableStateOf(false) }
 
     // An impersonated reply comes back as a draft.
     val pending = vm.pendingDraft
@@ -63,29 +65,64 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
 
     val listState = rememberLazyListState()
     val last = chat?.messages?.size ?: 0
-    LaunchedEffect(last, live?.text?.length) {
+    val liveLength = live?.let { it.text.length + it.reasoning.length + it.toolRuns.size } ?: 0
+    LaunchedEffect(last, liveLength) {
         if (last > 0) listState.animateScrollToItem(last + if (live != null) 0 else -1)
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(vm, onCharacters, onSettings)
+        TopBar(
+            vm = vm,
+            onCharacters = onCharacters,
+            onSettings = onSettings,
+            onQuickSwitch = { showQuickSwitch = true },
+            onInteractive = { showInteractive = true },
+        )
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
-            itemsIndexed(chat?.messages.orEmpty(), key = { index, m -> "$index-${m.mes.length}" }) { _, m ->
+            itemsIndexed(
+                chat?.messages.orEmpty(),
+                key = { index, m -> "$index-${m.mes.length}-${m.toolRuns.size}" },
+            ) { _, m ->
                 when {
                     m.isSystem -> Text(
-                        m.mes, fontSize = 12.sp, color = Muted,
+                        m.mes,
+                        fontSize = 12.sp,
+                        color = Muted,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 6.dp),
                     )
-                    else -> MessageBubble(m.name, m.isUser, m.model.orEmpty(), m.reasoning, m.mes)
+                    else -> MessageBubble(
+                        name = m.name,
+                        isUser = m.isUser,
+                        meta = m.model.orEmpty(),
+                        reasoning = m.reasoning,
+                        text = m.mes,
+                        toolRuns = m.toolRuns,
+                    )
                 }
             }
             live?.let { l ->
                 item(key = "live") {
-                    MessageBubble(chat?.characterName.orEmpty(), false, "生成中", l.reasoning, l.text, streaming = true)
+                    MessageBubble(
+                        name = chat?.characterName.orEmpty(),
+                        isUser = false,
+                        meta = "生成中",
+                        reasoning = l.reasoning,
+                        text = l.text,
+                        toolRuns = l.toolRuns,
+                        streaming = true,
+                    )
                 }
             }
             item { Spacer(Modifier.height(12.dp)) }
         }
+        WidgetEventQueueBar(
+            events = vm.interactiveState?.widgetEvents.orEmpty(),
+            mode = vm.interactiveState?.reactionMode ?: ReactionMode.QUEUE,
+            busy = vm.reactionBusy || live != null,
+            onTriggerReaction = vm::triggerReactionToEvents,
+            onClearEvents = vm::clearWidgetEvents,
+            onChangeMode = vm::setReactionMode,
+        )
         vm.error?.let { ErrorBar(it, vm::dismissError) }
         Composer(
             value = draft,
@@ -95,65 +132,121 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
             onAbort = vm::abort,
         )
     }
+
+    if (showQuickSwitch) {
+        QuickSwitchSheet(vm = vm, onDismiss = { showQuickSwitch = false })
+    }
+    if (showInteractive) {
+        InteractiveSheet(vm = vm, onDismiss = { showInteractive = false })
+    }
 }
 
 @Composable
-private fun TopBar(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Unit) {
-    var presetMenu by remember { mutableStateOf(false) }
+private fun TopBar(
+    vm: ChatViewModel,
+    onCharacters: () -> Unit,
+    onSettings: () -> Unit,
+    onQuickSwitch: () -> Unit,
+    onInteractive: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(Panel)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onCharacters) { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "角色") }
-        Box(Modifier.size(10.dp).clip(CircleShape).background(
-            when (vm.link) {
-                Link.ONLINE -> OkGreen
-                Link.CHECKING -> Muted
-                Link.OFFLINE -> ErrorRed
-            },
-        ))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(vm.selected?.name ?: "未选择角色", fontWeight = FontWeight.Bold, color = Accent, fontSize = 16.sp)
-            vm.chat?.let { Text(it.fileName.removeSuffix(".jsonl"), fontSize = 12.sp, color = Muted) }
+        IconButton(onClick = onCharacters) {
+            Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "角色")
         }
-        Pill(vm.model ?: "未设置模型")
-        Spacer(Modifier.width(6.dp))
-        Box {
-            Pill(vm.preset ?: "预设", onClick = { presetMenu = true })
-            DropdownMenu(expanded = presetMenu, onDismissRequest = { presetMenu = false }) {
-                vm.presets.forEach { name ->
-                    DropdownMenuItem(
-                        text = { Text(name, color = if (name == vm.preset) Accent else TextMain) },
-                        onClick = { presetMenu = false; vm.choosePreset(name) },
-                    )
-                }
+        Box(
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(
+                    when (vm.link) {
+                        Link.ONLINE -> OkGreen
+                        Link.CHECKING -> Muted
+                        Link.OFFLINE -> ErrorRed
+                    },
+                ),
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                vm.selected?.name ?: "未选择角色",
+                fontWeight = FontWeight.Bold,
+                color = Accent,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            vm.chat?.let {
+                Text(
+                    it.fileName.removeSuffix(".jsonl"),
+                    fontSize = 12.sp,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "设置") }
+        Spacer(Modifier.width(6.dp))
+        Pill(
+            text = "${vm.model ?: "未配置模型"} · ${vm.preset ?: "默认预设"}",
+            onClick = onQuickSwitch,
+        )
+        Spacer(Modifier.width(4.dp))
+        InteractiveButton(onClick = onInteractive)
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Filled.Settings, contentDescription = "设置")
+        }
     }
 }
 
 @Composable
-private fun Pill(text: String, onClick: (() -> Unit)? = null) {
+private fun Pill(text: String, onClick: () -> Unit) {
     Row(
         Modifier
+            .widthIn(max = 150.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AccentSoft)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontSize = 12.sp, color = Accent, maxLines = 1)
-        if (onClick != null) Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+        Text(
+            text,
+            fontSize = 12.sp,
+            color = Accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Icon(
+            Icons.Filled.ArrowDropDown,
+            contentDescription = null,
+            tint = Accent,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
-private fun Modifier.clickableRow(onClick: () -> Unit): Modifier =
-    this.then(androidx.compose.foundation.clickable(onClick = onClick).let { Modifier })
+@Composable
+private fun InteractiveButton(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Hover)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("🎲", fontSize = 14.sp)
+        Spacer(Modifier.width(3.dp))
+        Text("互动", fontSize = 12.sp, color = TextMain)
+    }
+}
 
 @Composable
 private fun ErrorBar(message: String, onDismiss: () -> Unit) {
@@ -167,12 +260,13 @@ private fun ErrorBar(message: String, onDismiss: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(message, color = ErrorRed, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Text("×", color = ErrorRed, modifier = Modifier.clickable(onClick = onDismiss).padding(horizontal = 6.dp))
+        Text(
+            "×",
+            color = ErrorRed,
+            modifier = Modifier.clickable(onClick = onDismiss).padding(horizontal = 6.dp),
+        )
     }
 }
-
-private fun Modifier.clickableText(onClick: () -> Unit): Modifier =
-    this.then(androidx.compose.foundation.clickable(onClick = onClick).let { Modifier })
 
 @Composable
 private fun Composer(
@@ -216,7 +310,11 @@ private fun Composer(
                 .clickable(onClick = if (streaming) onAbort else onSend)
                 .padding(horizontal = 18.dp, vertical = 10.dp),
         ) {
-            Text(if (streaming) "■ 停止" else "发送 ➤", color = if (streaming) ErrorRed else Bg, fontWeight = FontWeight.Bold)
+            Text(
+                if (streaming) "■ 停止" else "发送 ➤",
+                color = if (streaming) ErrorRed else Bg,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }

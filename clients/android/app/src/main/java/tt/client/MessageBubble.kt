@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** One bubble: author line, collapsible reasoning, Markdown body, copy. */
+/** One bubble: author line, collapsible reasoning, tool run cards, Markdown body, copy. */
 @Composable
 fun MessageBubble(
     name: String,
@@ -42,6 +43,7 @@ fun MessageBubble(
     meta: String,
     reasoning: String?,
     text: String,
+    toolRuns: List<ToolRun> = emptyList(),
     streaming: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -68,8 +70,16 @@ fun MessageBubble(
             if (!reasoning.isNullOrBlank()) {
                 ReasoningBlock(reasoning, expanded = streaming)
             }
+            if (toolRuns.isNotEmpty()) {
+                Column(
+                    Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    toolRuns.forEach { run -> ToolRunCard(run) }
+                }
+            }
             MarkdownText(text, Modifier.padding(top = 4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (streaming) {
                     Text("▍", color = Accent, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(6.dp))
@@ -114,4 +124,3 @@ fun ReasoningBlock(reasoning: String, expanded: Boolean) {
         }
     }
 }
-
