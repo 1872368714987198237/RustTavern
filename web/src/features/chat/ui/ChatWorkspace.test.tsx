@@ -326,6 +326,29 @@ describe('ChatWorkspace', () => {
     expect(screen.getByRole('textbox', { name: '输入消息' })).toHaveValue('');
   });
 
+  it('renders quick replies above the composer and submits them through the composer', async () => {
+    setupFetch({ chat: baseChat() });
+    renderWorkspace({
+      quickReplySets: [
+        { name: '日常', qrList: [{ id: 1, label: '打招呼', message: '/echo hello' }] },
+      ],
+    });
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: /打招呼/ }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/api/v1/slash/execute')).toBe(true),
+    );
+    expect(calls.find((call) => call.url === '/api/v1/slash/execute')?.body).toMatchObject({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      command: '/echo hello',
+      source: 'chat_input',
+    });
+    expect(await screen.findByText('rendered hello')).toBeInTheDocument();
+  });
+
   it('streams a normal generation over SSE and refreshes the persisted reply', async () => {
     const gate = Promise.withResolvers<void>();
     setupFetch({

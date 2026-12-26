@@ -20,7 +20,7 @@ Cherry Studio 风格的多模型并排对比。
 ## 对接约定
 
 - 组件只接收 props（`character`、`chat`、`profiles`、`initialText`、`onAdopt`、`onClose`），不导入其他 feature。
-- `api.ts` 的 `openEventStream(streamId, signal)` 在 `@/shared/api` 的 `sseMessages` 上按 stream id 包装；`startCompare` 的 wire 类型暂为本地 TS，待 Rust ts-rs 绑定合并后切换。
+- `api.ts` 的 `openEventStream(streamId, signal)` 在 `@/shared/api` 的 `sseMessages` 上按 stream id 包装；`startCompare` 的 wire 类型直接使用 `@/generated` 的 `CompareStartRequest` / `CompareStartResponse`。
 - 浏览器不做 Markdown / 正则；预览只展示流式纯文本。
 
 ## 依赖

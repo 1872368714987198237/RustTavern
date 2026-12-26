@@ -8,13 +8,12 @@ import { useChatComposer } from '../model/useChatComposer';
 import { useChatDetails, useChatList } from '../model/useChatQueries';
 import { useChatWorkspaceSync } from '../model/useChatWorkspaceSync';
 import { useGenerationStream } from '../model/useGenerationStream';
-import { AttachmentTray } from './AttachmentTray';
+import { ChatComposerAbove } from './ChatComposerAbove';
 import { ChatEmptyStates } from './ChatEmptyStates';
 import { ChatMessageList, type MessageActionHandlers } from './ChatMessageList';
 import { ChatQuickActions } from './ChatQuickActions';
 import { ChatWorkspaceDrawers } from './ChatWorkspaceDrawers';
 import { ChatWorkspaceTopExtras } from './ChatWorkspaceTopExtras';
-import { SlashAutocomplete } from './SlashAutocomplete';
 import type { ChatWorkspaceProps } from './chatWorkspaceProps';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
@@ -37,6 +36,8 @@ export function ChatWorkspace({
   preset,
   renderHtmlBlock,
   topBarExtra,
+  quickActionExtras,
+  quickReplySets,
   interactiveTrigger,
   eventQueueBar,
   onCustomSlashCommand,
@@ -150,6 +151,7 @@ export function ChatWorkspace({
       onBranch={() => void actions.branchAt()}
       onInspect={() => setInspectOpen(true)}
       onNewChat={() => void actions.newChat()}
+      extra={quickActionExtras}
     />
   );
 
@@ -202,11 +204,11 @@ export function ChatWorkspace({
         }
         composer={{
           above: (
-            <>
-              {eventQueueBar}
-              <AttachmentTray attachments={composer.attachments} onRemove={composer.removeAttachment} onAddFiles={composer.addFiles} />
-              <SlashAutocomplete value={composer.draft} cursor={composer.cursor} textareaRef={composer.textareaRef} onInsert={composer.insertSlash} />
-            </>
+            <ChatComposerAbove
+              eventQueueBar={eventQueueBar}
+              composer={composer}
+              quickReplySets={quickReplySets}
+            />
           ),
           value: composer.draft,
           onValueChange: composer.setValue,

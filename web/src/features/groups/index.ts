@@ -17,6 +17,7 @@ export {
   groupErrorMessage,
   groupUpsertBody,
   normalizeActivationStrategy,
+  toGroupWithDescription,
 } from './types';
 export type {
   ActivationStrategy,

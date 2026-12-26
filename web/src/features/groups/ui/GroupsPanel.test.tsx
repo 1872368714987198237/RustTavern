@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   useToastStore.setState({ toasts: [] });
   mockedListGroups.mockResolvedValue([makeGroup()]);
-  mockedDeleteGroup.mockResolvedValue({ id: 'g1' });
+  mockedDeleteGroup.mockResolvedValue({ deleted: true });
 });
 
 describe('GroupsPanel', () => {
@@ -194,17 +194,13 @@ describe('GroupsPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '保存修改' }));
 
     await waitFor(() =>
-      expect(mockedUpdateGroup).toHaveBeenCalledWith(
-        'g1',
-        expect.objectContaining({
-          id: 'g1',
-          name: '新茶话会',
-          description: '闲聊',
-          members: ['bob.png', 'cara.png'],
-          activation_strategy: 0,
-          allow_self_responses: false,
-        }),
-      ),
+      expect(mockedUpdateGroup).toHaveBeenCalledWith('g1', {
+        name: '新茶话会',
+        description: '闲聊',
+        members: ['bob.png', 'cara.png'],
+        activation_strategy: 0,
+        allow_self_responses: false,
+      }),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('新茶话会')).toBeInTheDocument();

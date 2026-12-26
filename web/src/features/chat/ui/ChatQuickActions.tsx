@@ -12,6 +12,8 @@ export interface ChatQuickActionsProps {
   onBranch: () => void;
   onInspect: () => void;
   onNewChat: () => void;
+  /** Extra page-level productivity chips appended to the action row. */
+  extra?: ReactNode;
 }
 
 function QuickChip({
@@ -50,6 +52,7 @@ export function ChatQuickActions({
   onBranch,
   onInspect,
   onNewChat,
+  extra,
 }: ChatQuickActionsProps) {
   return (
     <div role="group" aria-label="快捷操作" className="stage-chips">
@@ -89,6 +92,7 @@ export function ChatQuickActions({
         disabled={!hasCharacter || busy}
         onClick={onNewChat}
       />
+      {extra}
     </div>
   );
 }
