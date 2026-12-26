@@ -49,6 +49,9 @@ struct Cli {
     /// Resources root override (contains default/ and src/scripts/templates/)
     #[arg(long)]
     resources: Option<std::path::PathBuf>,
+    /// Primary web root override (contains the new frontend's index.html)
+    #[arg(long)]
+    web_root: Option<std::path::PathBuf>,
     /// Do not open the browser on startup
     #[arg(long)]
     no_open_browser: bool,
@@ -63,6 +66,7 @@ pub fn run() {
         data_root: cli.data_root,
         config_file: cli.config,
         resources_root: cli.resources,
+        web_root: cli.web_root,
         no_open_browser: cli.no_open_browser,
     };
 
@@ -155,6 +159,12 @@ async fn run_server(
     if let Some(warning) = bind_warning {
         tracing::warn!("{warning}");
     }
+
+    tracing::info!(
+        "Serving primary web root {} (legacy UI at {})",
+        config.web_root.display(),
+        config.legacy_web_root.display()
+    );
 
     // Purge stale logs before tracing opens new appenders. Failure is
     // intentionally non-fatal.
@@ -276,7 +286,11 @@ async fn run_server(
         open_browser(&config);
     }
 
-    let app = crate::server::router::build_router(server_state, security);
+    let app = crate::server::router::build_router_with_legacy(
+        server_state,
+        security,
+        config.legacy_web_root.clone(),
+    );
 
     axum::serve(
         listener,

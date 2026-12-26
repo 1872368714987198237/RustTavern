@@ -8,7 +8,8 @@
 //! - `GET  /__tt/file?path=...` — validated file access (`convertFileSrc`)
 //! - `GET  /__tt/health` — liveness probe
 //! - Host resource routes → `HostResourceService`
-//! - Everything else → static files from the web root
+//! - `/legacy` + `/legacy/{*path}` → legacy SillyTavern UI
+//! - Everything else → static files from the primary web root
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,11 @@ use tt_application::services::host_resource_service::HostResourceService;
 /// base64 image fits within 64 MiB with room to spare. The old 512 MiB limit
 /// allowed a single request to exhaust a 1 GB machine.
 const MAX_INVOKE_BODY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// State for the legacy UI sub-router mounted under `/legacy`.
+struct LegacyWebState {
+    root: PathBuf,
+}
 
 /// Shared router state.
 pub struct ServerState {
@@ -103,7 +109,21 @@ impl AppStateSlot {
     }
 }
 
+// Retained for callers (including tests) that mount the primary web root at
+// `/` without a separate legacy root under `/legacy`.
+#[allow(dead_code)]
 pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Router {
+    let legacy_web_root = state.web_root.clone();
+    build_router_with_legacy(state, security, legacy_web_root)
+}
+
+/// Build the router with a primary web root (`state.web_root`, served at `/`)
+/// and a separate legacy web root served under `/legacy`.
+pub fn build_router_with_legacy(
+    state: Arc<ServerState>,
+    security: Arc<SecurityState>,
+    legacy_web_root: PathBuf,
+) -> Router {
     let host_resource_routes = Router::new()
         .route("/thumbnail", axum::routing::get(serve_host_resource_any))
         .route("/characters/{*path}", axum::routing::get(serve_host_resource_any))
@@ -128,6 +148,14 @@ pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Ro
         .route("/css/user.css", axum::routing::get(serve_host_resource_any))
         .with_state(state.host_resources.clone());
 
+    let legacy_routes = Router::new()
+        .route("/legacy", axum::routing::get(redirect_legacy_root))
+        .route("/legacy/", axum::routing::get(legacy_index))
+        .route("/legacy/{*path}", axum::routing::get(legacy_asset))
+        .with_state(Arc::new(LegacyWebState {
+            root: legacy_web_root,
+        }));
+
     Router::new()
         .route(
             "/__tt/invoke/{command}",
@@ -145,6 +173,7 @@ pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Ro
         .merge(crate::server::api::routes())
         .route("/api/{*path}", axum::routing::any(api_route_not_found))
         .merge(host_resource_routes)
+        .merge(legacy_routes)
         .fallback(static_files)
         // Security chain: IP whitelist -> CSRF header -> Basic auth + session
         // cookie. Applied to every route including the static fallback.
@@ -340,26 +369,53 @@ fn looks_like_asset_path(relative: &str) -> bool {
 
 /// Static file serving with SPA index.html fallback.
 async fn static_files(State(state): State<Arc<ServerState>>, request: Request<Body>) -> Response {
-    if request.method() != Method::GET && request.method() != Method::HEAD {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
-    }
-
     let path = request.uri().path();
+
     let trimmed = path.trim_start_matches('/');
     let relative = if trimmed.is_empty() {
         "index.html".to_string()
     } else {
         percent_decode_path(trimmed)
     };
+    serve_static_file(&state.web_root, request, relative).await
+}
+
+async fn redirect_legacy_root() -> axum::response::Redirect {
+    axum::response::Redirect::permanent("/legacy/")
+}
+
+async fn legacy_index(
+    State(legacy): State<Arc<LegacyWebState>>,
+    request: Request<Body>,
+) -> Response {
+    serve_static_file(&legacy.root, request, "index.html".to_string()).await
+}
+
+async fn legacy_asset(
+    State(legacy): State<Arc<LegacyWebState>>,
+    AxumPath(relative): AxumPath<String>,
+    request: Request<Body>,
+) -> Response {
+    serve_static_file(&legacy.root, request, relative).await
+}
+
+/// Serves a static file from `root` with SPA index.html fallback.
+async fn serve_static_file(root: &Path, request: Request<Body>, relative: String) -> Response {
+    if request.method() != Method::GET && request.method() != Method::HEAD {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
 
     let head_only = request.method() == Method::HEAD;
     let if_modified_since = request_header(&request, header::IF_MODIFIED_SINCE);
     let range_header = request_header(&request, header::RANGE);
     let accept_encoding = request_header(&request, header::ACCEPT_ENCODING);
 
-    if let Some(file_path) = resolve_under_root(&state.web_root, &relative)
-        && let Some(metadata) = file_metadata(&file_path).await
-    {
+    let Some(file_path) = resolve_under_root(root, &relative) else {
+        tracing::debug!("Rejected static path: {relative}");
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if let Some(metadata) = file_metadata(&file_path).await {
         return serve_file(
             file_path,
             metadata,
@@ -381,7 +437,7 @@ async fn static_files(State(state): State<Arc<ServerState>>, request: Request<Bo
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let index_path = state.web_root.join("index.html");
+    let index_path = root.join("index.html");
     if let Some(metadata) = file_metadata(&index_path).await {
         return serve_file(
             index_path,
@@ -860,8 +916,159 @@ async fn serve_tt_file(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
-    use super::{looks_like_asset_path, parse_single_range, resolve_under_root};
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Method, Request, StatusCode, header};
+    use tower::ServiceExt;
+    use tt_ports::host_resource::{
+        HostResourceAssetStore, HostResourceSourceRequest, HostResourceStoreError,
+        OpenedHostResource,
+    };
+
+    use super::{
+        AppStateSlot, ServerState, build_router_with_legacy, looks_like_asset_path,
+        parse_single_range, resolve_under_root,
+    };
+    use crate::server::config::SecurityConfig;
+    use crate::server::security::{SecurityPolicy, SecurityState, SessionStore};
+    use axum::Router;
+
+    struct EmptyHostStore;
+
+    impl HostResourceAssetStore for EmptyHostStore {
+        fn open(
+            &self,
+            _request: HostResourceSourceRequest<'_>,
+        ) -> Result<OpenedHostResource, HostResourceStoreError> {
+            Err(HostResourceStoreError::internal("no assets in tests"))
+        }
+    }
+
+    fn test_server_state(web_root: PathBuf) -> Arc<ServerState> {
+        Arc::new(ServerState {
+            events: Arc::new(crate::app::events::EventBus::new()),
+            registry: Arc::new(crate::server::dispatch::CommandRegistry::new()),
+            app_state: AppStateSlot::new(),
+            host_resources: Arc::new(
+                tt_application::services::host_resource_service::HostResourceService::new(
+                    false,
+                    Arc::new(EmptyHostStore),
+                ),
+            ),
+            streams: crate::server::stream::StreamRegistry::new(),
+            shutdown: tokio::sync::watch::channel(false).0,
+            web_root,
+            data_root: PathBuf::new(),
+        })
+    }
+
+    fn allow_all_security() -> Arc<SecurityState> {
+        let policy =
+            SecurityPolicy::from_config(&SecurityConfig::default()).expect("policy builds");
+        Arc::new(SecurityState {
+            policy,
+            sessions: SessionStore::new(),
+        })
+    }
+
+    async fn get(app: &Router, uri: &str) -> axum::response::Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+    }
+
+    async fn body_text(response: axum::response::Response) -> String {
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        String::from_utf8(bytes.to_vec()).expect("body is utf-8")
+    }
+
+    #[tokio::test]
+    async fn serves_react_at_root_and_legacy_under_legacy_prefix() {
+        let base = std::env::temp_dir().join(format!(
+            "rusttavern-router-web-serving-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let web_root = base.join("web").join("dist");
+        let legacy_web_root = base.join("src");
+        std::fs::create_dir_all(web_root.join("_app")).expect("create web root");
+        std::fs::create_dir_all(&legacy_web_root).expect("create legacy root");
+        std::fs::write(
+            web_root.join("index.html"),
+            "<div id=\"root\">react-shell</div>",
+        )
+        .expect("write react index");
+        std::fs::write(
+            web_root.join("_app").join("main.js"),
+            "console.log('react-bundle');",
+        )
+        .expect("write react bundle");
+        std::fs::write(
+            legacy_web_root.join("index.html"),
+            "<html>legacy-shell</html>",
+        )
+        .expect("write legacy index");
+        std::fs::write(
+            legacy_web_root.join("app.js"),
+            "console.log('legacy-app');",
+        )
+        .expect("write legacy app");
+        std::fs::write(base.join("secret"), "top-secret").expect("write secret");
+
+        let app = build_router_with_legacy(
+            test_server_state(web_root),
+            allow_all_security(),
+            legacy_web_root,
+        );
+
+        let response = get(&app, "/").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("react-shell"));
+
+        let response = get(&app, "/_app/main.js").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("react-bundle"));
+
+        let response = get(&app, "/legacy").await;
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|value| value.to_str().ok()),
+            Some("/legacy/")
+        );
+
+        let response = get(&app, "/legacy/").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("legacy-shell"));
+
+        let response = get(&app, "/legacy/app.js").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("legacy-app"));
+
+        let response = get(&app, "/legacy/deep/link").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(body_text(response).await.contains("legacy-shell"));
+
+        let response = get(&app, "/legacy/..%2Fsecret").await;
+        assert!(response.status().is_client_error());
+        assert!(!body_text(response).await.contains("top-secret"));
+
+        let response = get(&app, "/__tt/health").await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn web_root() -> PathBuf {
         PathBuf::from(if cfg!(windows) { "C:/srv/web" } else { "/srv/web" })
