@@ -138,7 +138,6 @@ export function buildPreludeScript(options: PreludeOptions): string {
     try { if (bridge && typeof bridge.disposeIframe === 'function') bridge.disposeIframe(iframeName); } catch (ignored) {}
   }
   window.addEventListener('beforeunload', cleanup);
-  window.addEventListener('unload', cleanup);
   window.addEventListener('pagehide', cleanup);
   /* ── auto-resize reporter ─────────────────────────────────────────────── */
   var MESSAGE_TYPE = ${jsonLiteral(STATUS_BAR_RESIZE_MESSAGE)};

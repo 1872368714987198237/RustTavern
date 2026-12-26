@@ -444,6 +444,9 @@ describe('API surface completeness', () => {
     const script = buildPreludeScript({ iframeName: 'TH-message--1--0', messageId: 1 });
     expect(script).toContain('__RUSTTAVERN_STATUS_BAR__');
     expect(script).toContain('rusttavern_statusbar_resize');
+    expect(script).not.toContain("addEventListener('unload'");
+    expect(script).toContain("addEventListener('beforeunload', cleanup)");
+    expect(script).toContain("addEventListener('pagehide', cleanup)");
     const srcdoc = buildSrcdoc('<html><head><title>x</title></head><body>hi</body></html>', {
       iframeName: 'TH-message--1--0',
       messageId: 1,
