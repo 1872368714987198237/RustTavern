@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from 'react';
-import { MessageCircle, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { FileImage, FileJson, MessageCircle, Trash2 } from 'lucide-react';
 import type { Character, CharacterSummary } from '@/entities/character';
-import { Button, Drawer, GlassCard, Spinner } from '@/shared/ui';
+import { Button, Drawer, GlassCard, Spinner, buttonClasses } from '@/shared/ui';
+import { exportCharacterUrl } from '../api';
 import {
   characterDraftToUpdate,
   describeError,
@@ -11,50 +12,9 @@ import {
   useUpdateCharacter,
   type CharacterDraft,
 } from '../model/useCharacterQueries';
+import { AlternateGreetingsField } from './AlternateGreetingsField';
 import { CharacterArt } from './CharacterCard';
-
-interface FieldProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  multiline?: boolean;
-  rows?: number;
-  hint?: string;
-  disabled?: boolean;
-}
-
-function Field({ label, value, onChange, multiline = false, rows = 3, hint, disabled }: FieldProps) {
-  const id = useId();
-  const className =
-    'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60';
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-xs font-medium text-fg-muted">
-        {label}
-      </label>
-      {multiline ? (
-        <textarea
-          id={id}
-          value={value}
-          rows={rows}
-          disabled={disabled}
-          className={`${className} resize-y`}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      ) : (
-        <input
-          id={id}
-          type="text"
-          value={value}
-          disabled={disabled}
-          className={className}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      )}
-      {hint ? <p className="text-[0.6875rem] text-fg-faint">{hint}</p> : null}
-    </div>
-  );
-}
+import { CharacterField } from './CharacterField';
 
 export interface CharacterDetailDrawerProps {
   characterName: string | null;
@@ -159,15 +119,35 @@ export function CharacterDetailDrawer({ characterName, onClose, onSaved, onStart
   ) : undefined;
 
   const actionFooter = character ? (
-    <div className="flex items-center gap-2">
-      <Button variant="secondary" size="sm" className="flex-1" onClick={() => onStartChat(character)}>
-        <MessageCircle size={15} aria-hidden="true" />
-        开始聊天
-      </Button>
-      <Button variant="danger" size="sm" onClick={() => setConfirmingDelete(true)}>
-        <Trash2 size={15} aria-hidden="true" />
-        删除
-      </Button>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <a
+          href={exportCharacterUrl(character.name, 'json')}
+          download={`${character.name}.json`}
+          className={buttonClasses('secondary', 'sm', 'min-w-0 flex-1')}
+        >
+          <FileJson size={15} aria-hidden="true" />
+          导出 JSON
+        </a>
+        <a
+          href={exportCharacterUrl(character.name, 'png')}
+          download={`${character.name}.png`}
+          className={buttonClasses('secondary', 'sm', 'min-w-0 flex-1')}
+        >
+          <FileImage size={15} aria-hidden="true" />
+          导出 PNG
+        </a>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="secondary" size="sm" className="flex-1" onClick={() => onStartChat(character)}>
+          <MessageCircle size={15} aria-hidden="true" />
+          开始聊天
+        </Button>
+        <Button variant="danger" size="sm" onClick={() => setConfirmingDelete(true)}>
+          <Trash2 size={15} aria-hidden="true" />
+          删除
+        </Button>
+      </div>
     </div>
   ) : undefined;
 
@@ -203,13 +183,19 @@ export function CharacterDetailDrawer({ characterName, onClose, onSaved, onStart
               </p>
             </div>
           </GlassCard>
-          <Field label="名字" value={currentDraft.name} disabled={saving} onChange={(value) => updateDraft({ name: value })} />
-          <Field label="描述" value={currentDraft.description} multiline rows={4} disabled={saving} onChange={(value) => updateDraft({ description: value })} />
-          <Field label="性格" value={currentDraft.personality} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ personality: value })} />
-          <Field label="场景" value={currentDraft.scenario} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ scenario: value })} />
-          <Field label="开场白" value={currentDraft.first_mes} multiline rows={5} disabled={saving} onChange={(value) => updateDraft({ first_mes: value })} />
-          <Field label="作者备注" value={currentDraft.creator_notes} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ creator_notes: value })} />
-          <Field label="标签" value={currentDraft.tagsText} hint="用逗号分隔多个标签" disabled={saving} onChange={(value) => updateDraft({ tagsText: value })} />
+          <CharacterField label="名字" value={currentDraft.name} disabled={saving} onChange={(value) => updateDraft({ name: value })} />
+          <CharacterField label="描述" value={currentDraft.description} multiline rows={4} disabled={saving} onChange={(value) => updateDraft({ description: value })} />
+          <CharacterField label="性格" value={currentDraft.personality} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ personality: value })} />
+          <CharacterField label="场景" value={currentDraft.scenario} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ scenario: value })} />
+          <CharacterField label="开场白" value={currentDraft.first_mes} multiline rows={5} disabled={saving} onChange={(value) => updateDraft({ first_mes: value })} />
+          <AlternateGreetingsField
+            value={currentDraft.alternate_greetings}
+            disabled={saving}
+            onChange={(next) => updateDraft({ alternate_greetings: next })}
+          />
+          <CharacterField label="系统提示词" value={currentDraft.system_prompt} multiline rows={3} disabled={saving} onChange={(value) => updateDraft({ system_prompt: value })} />
+          <CharacterField label="作者备注" value={currentDraft.creator_notes} multiline rows={2} disabled={saving} onChange={(value) => updateDraft({ creator_notes: value })} />
+          <CharacterField label="标签" value={currentDraft.tagsText} hint="用逗号分隔多个标签" disabled={saving} onChange={(value) => updateDraft({ tagsText: value })} />
           {formError ? <p role="alert" className="text-xs text-danger">{formError}</p> : null}
         </div>
       ) : null}

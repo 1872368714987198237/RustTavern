@@ -4,11 +4,13 @@ import { toast } from '@/shared/model/uiStore';
 import type { Character, CharacterImportPayload, CharacterSummary, CharacterUpdate } from '@/entities/character';
 import {
   characterKeys,
+  createCharacter,
   deleteCharacter,
   getCharacter,
   importCharacter,
   listCharacters,
   updateCharacter,
+  type CharacterCreatePayload,
 } from '../api';
 
 export function useCharacters(options: { enabled?: boolean } = {}) {
@@ -38,6 +40,18 @@ export function useImportCharacter() {
       queryClient.setQueryData(characterKeys.detail(character.name), character);
       void queryClient.invalidateQueries({ queryKey: characterKeys.list() });
       toast.success('已导入角色卡', { description: character.name });
+    },
+  });
+}
+
+export function useCreateCharacter() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CharacterCreatePayload) => createCharacter(payload),
+    onSuccess: (character) => {
+      queryClient.setQueryData(characterKeys.detail(character.name), character);
+      void queryClient.invalidateQueries({ queryKey: characterKeys.list() });
+      toast.success('已创建角色', { description: character.name });
     },
   });
 }
@@ -91,6 +105,8 @@ export interface CharacterDraft {
   personality: string;
   scenario: string;
   first_mes: string;
+  alternate_greetings: string[];
+  system_prompt: string;
   creator_notes: string;
   tagsText: string;
 }
@@ -102,9 +118,16 @@ export function toCharacterDraft(character: Character): CharacterDraft {
     personality: character.personality ?? '',
     scenario: character.scenario ?? '',
     first_mes: character.first_mes ?? '',
+    alternate_greetings: [...(character.alternate_greetings ?? [])],
+    system_prompt: character.system_prompt ?? '',
     creator_notes: character.creator_notes ?? '',
     tagsText: character.tags.join('，'),
   };
+}
+
+/** Drop blank alternate greetings while preserving the remaining text verbatim. */
+export function cleanGreetings(greetings: readonly string[]): string[] {
+  return greetings.filter((greeting) => greeting.trim().length > 0);
 }
 
 export function parseTagList(value: string): string[] {
@@ -127,6 +150,8 @@ export function characterDraftToUpdate(draft: CharacterDraft): CharacterUpdate {
     personality: draft.personality,
     scenario: draft.scenario,
     first_mes: draft.first_mes,
+    alternate_greetings: cleanGreetings(draft.alternate_greetings),
+    system_prompt: draft.system_prompt,
     creator_notes: draft.creator_notes,
     tags: parseTagList(draft.tagsText),
   };

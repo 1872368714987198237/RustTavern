@@ -80,9 +80,12 @@ describe('character draft helpers', () => {
   it('maps a full card to an editable draft and back to a trimmed update', () => {
     const draft = { ...toCharacterDraft(FULL_CARD), name: '  黑杰克  ' };
     expect(draft.tagsText).toBe('验收夹具，小游戏');
+    expect(draft.alternate_greetings).toEqual([]);
     const update = characterDraftToUpdate({
       ...draft,
       description: '改过的描述',
+      alternate_greetings: ['备选一', '   ', '备选二'],
+      system_prompt: '保持荷官口吻',
       tagsText: '验收夹具、小游戏',
     });
     expect(update).toEqual({
@@ -91,6 +94,8 @@ describe('character draft helpers', () => {
       personality: '沉稳',
       scenario: '牌桌',
       first_mes: '欢迎光临',
+      alternate_greetings: ['备选一', '备选二'],
+      system_prompt: '保持荷官口吻',
       creator_notes: '午夜的荷官',
       tags: ['验收夹具', '小游戏'],
     });
