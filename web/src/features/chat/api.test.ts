@@ -8,6 +8,7 @@ import {
   executeSlash,
   getChat,
   listChats,
+  listSlashCommands,
   renderMessage,
   saveChat,
   startGeneration,
@@ -96,16 +97,21 @@ describe('chat endpoints', () => {
     expect(streamUrl('gen 1/2')).toBe('/api/v1/stream/gen%201%2F2');
   });
 
-  it('executes slash commands', async () => {
-    fetchMock.mockImplementation(async () =>
-      jsonResponse({ result: { pipe: 'ok', is_error: false, error_message: null, effects: [] } }),
-    );
+  it('executes slash commands and lists the catalog', async () => {
+    fetchMock
+      .mockImplementationOnce(async () =>
+        jsonResponse({ result: { pipe: 'ok', is_error: false, error_message: null, effects: [] } }),
+      )
+      .mockImplementationOnce(async () => jsonResponse({ commands: [] }));
     vi.stubGlobal('fetch', fetchMock);
 
     await executeSlash({ character: 'Alice', chat: 'Story.jsonl', command: '/echo hi' });
+    await expect(listSlashCommands()).resolves.toEqual({ commands: [] });
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/slash/execute');
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
     expect(bodyOf(0)).toEqual({ character: 'Alice', chat: 'Story.jsonl', command: '/echo hi' });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/slash/commands');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('GET');
   });
 });

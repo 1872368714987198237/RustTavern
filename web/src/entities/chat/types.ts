@@ -11,6 +11,7 @@ import type {
   ChatDto,
   ChatMessageDto,
   ChatSearchResultDto,
+  CommandSpec,
   Effect,
   ExecuteResponse,
   ExecutionResult,
@@ -124,6 +125,8 @@ export function isMessageHidden(message: ChatMessage): boolean {
 
 /* ── Slash commands ─────────────────────────────────────────────────────── */
 
+export type SlashCommandInfo = CommandSpec;
+export type SlashCommandsResponse = { commands: SlashCommandInfo[] };
 export type SlashEffect = Effect;
 export type SlashExecutionResult = ExecutionResult;
 export type SlashExecuteResponse = ExecuteResponse;
