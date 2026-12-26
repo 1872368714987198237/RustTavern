@@ -3,12 +3,14 @@ import { useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 import { Button, Spinner } from '@/shared/ui/Button';
 import { EmptyState } from '@/shared/ui/EmptyState';
+import { positiveInput } from '../../model/contextBudget';
 import { usePresetStudio } from '../../model/usePresetStudio';
 import { visibleEntries } from '../../model/presetStudio';
 import { EntryEditorPane } from './EntryEditorPane';
 import { PromptOrderPane } from './PromptOrderPane';
 import { PresetStudioTopBar } from './PresetStudioTopBar';
 import { SamplingParametersTab } from './SamplingParametersTab';
+import { WorldInfoPreviewTab } from './WorldInfoPreviewTab';
 
 export interface PresetStudioProps {
   name: string;
@@ -23,7 +25,13 @@ export interface PresetStudioProps {
   onDelete: () => void;
 }
 
-type Mode = 'prompts' | 'sampling';
+type Mode = 'prompts' | 'sampling' | 'worldinfo';
+
+const TABS: readonly { id: Mode; label: string }[] = [
+  { id: 'prompts', label: '提示词编排（Prompt Order）' },
+  { id: 'sampling', label: '采样与上下文参数' },
+  { id: 'worldinfo', label: '世界书激活预览' },
+];
 
 const TAB = (active: boolean) =>
   cn('min-h-9 rounded-full px-4 text-sm font-medium transition-colors', active ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:text-fg');
@@ -97,17 +105,18 @@ export function PresetStudio({
         </div>
       ) : null}
 
-      <div role="tablist" aria-label="预设模式" className="flex items-center gap-1">
-        <button type="button" role="tab" aria-selected={mode === 'prompts'} onClick={() => setMode('prompts')} className={TAB(mode === 'prompts')}>
-          提示词编排（Prompt Order）
-        </button>
-        <button type="button" role="tab" aria-selected={mode === 'sampling'} onClick={() => setMode('sampling')} className={TAB(mode === 'sampling')}>
-          采样与上下文参数
-        </button>
+      <div role="tablist" aria-label="预设模式" className="flex flex-wrap items-center gap-1">
+        {TABS.map((tab) => (
+          <button key={tab.id} type="button" role="tab" aria-selected={mode === tab.id} onClick={() => setMode(tab.id)} className={TAB(mode === tab.id)}>
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {mode === 'sampling' ? (
         <SamplingParametersTab state={state} edit={studio.edit} />
+      ) : mode === 'worldinfo' ? (
+        <WorldInfoPreviewTab maxContext={positiveInput(state.sampling.openai_max_context)} />
       ) : (
         <>
           <div className="flex gap-1 md:hidden" role="group" aria-label="手机面板">
@@ -126,6 +135,7 @@ export function PresetStudio({
               query={state.query}
               filter={state.filter}
               shown={state.pane === 'list'}
+              sampling={state.sampling}
               view={studio.view}
               edit={studio.edit}
             />
