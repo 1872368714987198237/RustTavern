@@ -9,6 +9,7 @@ export * from './lib/chatAndGenApi';
 export * from './lib/resourcesApi';
 export * from './lib/installHostGlobals';
 export * from './lib/prelude';
+export * from './lib/rustTavernGlobal';
 export {
   getAllVariables,
   getAllVariablesForIframe,

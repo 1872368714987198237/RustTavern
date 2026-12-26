@@ -6,6 +6,8 @@
  * the iframe helpers, and report content height to the parent frame.
  */
 
+import { RUSTTAVERN_IFRAME_BRIDGE_SCRIPT } from './preludeRustTavern';
+
 export const STATUS_BAR_RESIZE_MESSAGE = 'rusttavern_statusbar_resize';
 export const STATUS_BAR_RELOAD_MESSAGE = 'rusttavern_statusbar_reload';
 
@@ -131,10 +133,12 @@ export function buildPreludeScript(options: PreludeOptions): string {
     return bridge ? bridge.getScriptWorldbookName(iframeName) : null;
   });
   if (parentWindow.SillyTavern !== undefined) define('SillyTavern', parentWindow.SillyTavern);
+  ${RUSTTAVERN_IFRAME_BRIDGE_SCRIPT}
   var cleaned = false;
   function cleanup() {
     if (cleaned) return;
     cleaned = true;
+    try { cleanupRustTavernSubscriptions(); } catch (ignored) {}
     try { if (bridge && typeof bridge.disposeIframe === 'function') bridge.disposeIframe(iframeName); } catch (ignored) {}
   }
   window.addEventListener('beforeunload', cleanup);
