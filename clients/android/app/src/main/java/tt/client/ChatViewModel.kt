@@ -9,6 +9,9 @@ import androidx.compose.runtime.setValue
 import okhttp3.Call
 import org.json.JSONObject
 
+/** Page size for `?tail=` chat loads and older-message pagination. */
+const val CHAT_TAIL_PAGE = 80
+
 /**
  * Screen state and the calls behind it. Every answer lands on the main
  * thread; a failed call is shown, never swallowed.
@@ -39,6 +42,22 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
     var presets by mutableStateOf<List<String>>(emptyList())
         private set
     var retryNotice by mutableStateOf<RetryNotice?>(null)
+        private set
+    var conflict by mutableStateOf<ChatConflict?>(null)
+        private set
+    var widgetCards by mutableStateOf<WidgetCardsResponse?>(null)
+        private set
+    var promptInspect by mutableStateOf<PromptInspectResponse?>(null)
+        private set
+    var promptInspectBusy by mutableStateOf(false)
+        private set
+    var promptInspectError by mutableStateOf<String?>(null)
+        private set
+    var loadingOlder by mutableStateOf(false)
+        private set
+    var chatBusy by mutableStateOf(false)
+        private set
+    var notice by mutableStateOf<String?>(null)
         private set
 
     var backups by mutableStateOf<List<ColdBackup>>(emptyList())
@@ -86,6 +105,8 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
     private var eventsReconnect: Runnable? = null
     private var eventsToken = 0
     private var eventsFailures = 0
+    private var lastRevision = 0L
+    private var openRequestToken = 0
     private var hostActive = false
     private var backupsLoaded = false
     private var autoReaction: Runnable? = null
@@ -107,7 +128,13 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         prefs.connection = next
         client = RustTavernApiClient(next)
         live = null
+        conflict = null
+        widgetCards = null
+        promptInspect = null
+        promptInspectError = null
+        notice = null
         if (serverChanged) {
+            lastRevision = 0L
             selected = null
             chats = emptyList()
             chat = null
@@ -227,10 +254,15 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     fun select(character: Character) {
         cancelAutoReaction()
+        openRequestToken++
         selected = character
         chat = null
         chats = emptyList()
         interactiveState = null
+        widgetCards = null
+        conflict = null
+        promptInspect = null
+        promptInspectError = null
         recentDiceRolls = emptyList()
         client.chats(character.name) { result ->
             onMain(result) { list ->
@@ -242,16 +274,24 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     fun open(file: String) {
         val character = selected ?: return
-        val sameChat = chat?.fileName == file && chat?.characterName == character.name
+        val characterName = character.name
+        val token = ++openRequestToken
+        val sameChat = chat?.fileName == file && chat?.characterName == characterName
         if (!sameChat) {
             cancelAutoReaction()
             interactiveState = null
+            widgetCards = null
             recentDiceRolls = emptyList()
+            conflict = null
+            promptInspect = null
+            promptInspectError = null
         }
-        client.chat(character.name, file) { result ->
+        client.chat(characterName, file, tail = CHAT_TAIL_PAGE) { result ->
             onMain(result) { loaded ->
-                chat = loaded
-                refreshInteractive()
+                if (token == openRequestToken && selected?.name == characterName) {
+                    chat = loaded
+                    refreshInteractive()
+                }
             }
         }
     }
@@ -264,6 +304,17 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
             onMain(result) { next ->
                 if (selected?.name == characterName && chat?.fileName == file) {
                     interactiveState = next
+                }
+            }
+        }
+        refreshCards(characterName, file)
+    }
+
+    private fun refreshCards(characterName: String, fileName: String) {
+        client.interactiveCards(characterName, fileName) { result ->
+            onMain(result) { cards ->
+                if (selected?.name == characterName && chat?.fileName == fileName) {
+                    widgetCards = cards
                 }
             }
         }
@@ -510,9 +561,7 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
             enableTools = enableTools,
         ) { result ->
             onMain(result) { id ->
-                client.chat(character.name, currentChat.fileName) { chatResult ->
-                    onMain(chatResult) { loaded -> chat = loaded }
-                }
+                refreshOpenChat()
                 follow(id)
             }
         }
@@ -534,6 +583,353 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     fun dismissError() {
         error = null
+    }
+
+    fun dismissNotice() {
+        notice = null
+    }
+
+    /* ── Phase 6: pagination, message ops, conflict resolution, cards ──── */
+
+    /** Loads the previous `tail` page and prepends it; dedupes by `message_id`. */
+    fun loadOlderMessages() {
+        val character = selected ?: return
+        val current = chat ?: return
+        if (loadingOlder || !current.hasMore) return
+        val characterName = character.name
+        val fileName = current.fileName
+        val before = if (current.offset > 0) current.offset else current.messages.size
+        loadingOlder = true
+        client.chat(characterName, fileName, tail = CHAT_TAIL_PAGE, before = before) { result ->
+            handler.post {
+                loadingOlder = false
+                result.fold(
+                    onSuccess = { page ->
+                        val latest = chat
+                        if (latest != null && selected?.name == characterName && latest.fileName == fileName) {
+                            val knownIds = latest.messages.mapNotNull { it.messageId }.toSet()
+                            val prefix = if (knownIds.isEmpty()) {
+                                page.messages
+                            } else {
+                                page.messages.filter { it.messageId == null || it.messageId !in knownIds }
+                            }
+                            chat = latest.copy(
+                                messages = prefix + latest.messages,
+                                offset = page.offset,
+                                hasMore = page.hasMore,
+                                totalMessages = maxOf(latest.totalMessages, page.totalMessages),
+                                chatHash = page.chatHash.ifEmpty { latest.chatHash },
+                            )
+                        }
+                    },
+                    onFailure = { error = it.message },
+                )
+            }
+        }
+    }
+
+    fun editMessage(index: Int, newText: String) {
+        val current = chat ?: return
+        if (index !in current.messages.indices) return
+        val absolute = current.offset + index
+        mutateChat { full ->
+            if (absolute !in full.indices) {
+                full
+            } else {
+                full.toMutableList().also { it[absolute] = it[absolute].copy(mes = newText) }
+            }
+        }
+    }
+
+    fun deleteMessage(index: Int) {
+        val current = chat ?: return
+        if (index !in current.messages.indices) return
+        val absolute = current.offset + index
+        mutateChat { full ->
+            if (absolute !in full.indices) {
+                full
+            } else {
+                full.toMutableList().also { it.removeAt(absolute) }
+            }
+        }
+    }
+
+    fun regenerateMessage(index: Int) {
+        val current = chat ?: return
+        if (index !in current.messages.indices) return
+        if (index != current.messages.lastIndex) {
+            showError("只能重新生成最后一条消息；更早的消息可用「回档到此并存分支」")
+            return
+        }
+        runGeneration(if (current.messages[index].isUser) "regenerate" else "swipe")
+    }
+
+    fun continueGeneration() {
+        runGeneration("continue")
+    }
+
+    fun impersonate() {
+        runGeneration("impersonate")
+    }
+
+    /** Rolls the chat back to `index` (inclusive) and keeps the old tail as a branch. */
+    fun checkpointAt(index: Int, branchLabel: String? = null) {
+        val character = selected ?: return showError("先选择角色")
+        val current = chat ?: return showError("这个角色还没有聊天")
+        if (index !in current.messages.indices) return
+        if (chatBusy) return
+        val characterName = character.name
+        val fileName = current.fileName
+        val keepUntil = current.offset + index
+        chatBusy = true
+        client.checkpoint(
+            CheckpointRequest(
+                character = characterName,
+                chatFile = fileName,
+                keepUntilIndex = keepUntil,
+                saveBranch = true,
+                branchLabel = branchLabel?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        ) { result ->
+            handler.post {
+                chatBusy = false
+                result.fold(
+                    onSuccess = { response ->
+                        if (selected?.name == characterName && chat?.fileName == fileName) {
+                            refreshChatsForSelected()
+                            refreshOpenChat()
+                        }
+                        val branch = response.branchFile
+                        notice = if (branch != null) {
+                            "已回档到第 ${keepUntil + 1} 条，原对话已存为分支：$branch"
+                        } else {
+                            "已回档到第 ${keepUntil + 1} 条（剩余 ${response.remainingMessages} 条）"
+                        }
+                    },
+                    onFailure = { error = it.message },
+                )
+            }
+        }
+    }
+
+    fun dismissConflict() {
+        conflict = null
+    }
+
+    /** Conflict resolution: drop local edits and show the server's latest chat. */
+    fun resolveConflictLoadLatest() {
+        val pending = conflict ?: return
+        conflict = null
+        val current = chat
+        if (current == null || current.fileName != pending.fileName || selected?.name != pending.character) {
+            open(pending.fileName)
+            return
+        }
+        chat = current.copy(
+            messages = pending.latestMessages,
+            chatHash = pending.currentHash,
+            totalMessages = pending.latestMessages.size,
+            offset = 0,
+            hasMore = false,
+        )
+        refreshInteractive()
+    }
+
+    /** Conflict resolution: overwrite the server with local edits using its new hash. */
+    fun resolveConflictKeepLocal() {
+        val pending = conflict ?: return
+        conflict = null
+        val keepWindow = maxOf(CHAT_TAIL_PAGE, pending.localMessages.size)
+        saveChat(pending.character, pending.fileName, pending.localMessages, pending.currentHash, keepWindow)
+    }
+
+    /** Conflict resolution: save local edits as a new sibling chat file. */
+    fun resolveConflictSaveAsBranch() {
+        val pending = conflict ?: return
+        if (chatBusy) return
+        chatBusy = true
+        client.createChat(pending.character, pending.localMessages) { result ->
+            handler.post {
+                chatBusy = false
+                result.fold(
+                    onSuccess = { created ->
+                        conflict = null
+                        refreshChatsForSelected()
+                        if (selected?.name == pending.character) open(created.fileName)
+                        notice = "本地内容已另存为分支：${created.fileName}"
+                    },
+                    onFailure = { error = it.message },
+                )
+            }
+        }
+    }
+
+    fun executeCardAction(action: WidgetCardAction) {
+        val character = selected ?: return showError("先选择角色")
+        val file = chat?.fileName ?: return showError("这个角色还没有聊天")
+        val characterName = character.name
+        val payload = action.payload
+        when (action.eventType) {
+            "dice_roll" -> {
+                val formula = payload.optString("formula").trim()
+                if (formula.isEmpty()) return showError("卡片动作缺少骰子公式")
+                rollDice(
+                    formula = formula,
+                    label = payload.optStringOrNull("label") ?: action.summary.takeIf { it.isNotBlank() },
+                    dc = payload.optLongOrNull("dc"),
+                    targetUnder = payload.optLongOrNull("target_under"),
+                    recordEvent = true,
+                )
+            }
+            else -> {
+                if (interactiveBusy) return
+                interactiveBusy = true
+                val request = WidgetEventRecordRequest(
+                    character = characterName,
+                    chat = file,
+                    source = payload.optStringOrNull("source") ?: "native_cards",
+                    event = payload.optStringOrNull("event") ?: action.id,
+                    summary = payload.optStringOrNull("summary") ?: action.summary,
+                    statePatch = payload.optJSONObject("state_patch"),
+                    reaction = payload.optStringOrNull("reaction")?.let { wire ->
+                        ReactionMode.entries.firstOrNull { it.wire == wire }
+                    },
+                )
+                client.recordInteractiveEvent(request) { result ->
+                    handler.post {
+                        interactiveBusy = false
+                        result.fold(
+                            onSuccess = { recorded ->
+                                if (selected?.name == characterName && chat?.fileName == file) {
+                                    interactiveState = recorded.state
+                                }
+                                refreshCards(characterName, file)
+                                maybeAutoReact()
+                            },
+                            onFailure = { error = it.message },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadPromptInspect() {
+        val character = selected ?: return showError("先选择角色")
+        val file = chat?.fileName ?: return showError("这个角色还没有聊天")
+        if (promptInspectBusy) return
+        promptInspectBusy = true
+        promptInspectError = null
+        val characterName = character.name
+        client.promptAssemble(PromptAssembleRequest(character = characterName, chat = file)) { result ->
+            handler.post {
+                promptInspectBusy = false
+                result.fold(
+                    onSuccess = {
+                        if (selected?.name == characterName && chat?.fileName == file) {
+                            promptInspect = it
+                        }
+                    },
+                    onFailure = { promptInspectError = it.message ?: "Prompt 组装失败" },
+                )
+            }
+        }
+    }
+
+    private fun runGeneration(operation: String) {
+        if (live != null) return showError("正在生成中")
+        val character = selected ?: return showError("先选择角色")
+        val file = chat?.fileName ?: return showError("这个角色还没有聊天")
+        cancelAutoReaction()
+        client.start(
+            character = character.name,
+            chat = file,
+            operation = operation,
+            text = null,
+            enableTools = enableTools,
+        ) { result ->
+            onMain(result) { id ->
+                refreshOpenChat()
+                follow(id)
+            }
+        }
+    }
+
+    /** Applies [transform] to the full chat, fetching missing pages when paginated. */
+    private fun mutateChat(transform: (List<Message>) -> List<Message>) {
+        val character = selected ?: return showError("先选择角色")
+        val current = chat ?: return showError("这个角色还没有聊天")
+        if (chatBusy) return
+        val characterName = character.name
+        val fileName = current.fileName
+        val keepWindow = maxOf(CHAT_TAIL_PAGE, current.messages.size)
+        if (current.hasMore || current.offset > 0) {
+            chatBusy = true
+            client.chat(characterName, fileName) { result ->
+                handler.post {
+                    if (result.isFailure) {
+                        chatBusy = false
+                        error = result.exceptionOrNull()?.message
+                        return@post
+                    }
+                    val full = result.getOrNull() ?: return@post
+                    saveChat(characterName, fileName, transform(full.messages), full.chatHash, keepWindow)
+                }
+            }
+        } else {
+            saveChat(characterName, fileName, transform(current.messages), current.chatHash, keepWindow)
+        }
+    }
+
+    /** Sends `PUT /api/v1/chats/{character}/{file}` with `base_hash`; 409 opens the dialog. */
+    private fun saveChat(
+        character: String,
+        file: String,
+        messages: List<Message>,
+        baseHash: String?,
+        keepWindow: Int,
+    ) {
+        chatBusy = true
+        client.saveChat(character, file, messages, baseHash) { result ->
+            handler.post {
+                chatBusy = false
+                result.fold(
+                    onSuccess = { saved ->
+                        val current = chat
+                        if (selected?.name == character && current?.fileName == file) {
+                            val window = messages.takeLast(keepWindow.coerceAtLeast(1))
+                            val offset = messages.size - window.size
+                            chat = current.copy(
+                                messages = window,
+                                offset = offset,
+                                hasMore = offset > 0,
+                                totalMessages = messages.size,
+                                chatHash = saved.chatHash.ifEmpty { current.chatHash },
+                            )
+                        }
+                        conflict = null
+                        refreshChatsForSelected()
+                    },
+                    onFailure = { failure ->
+                        val api = failure as? ApiException
+                        val details = api?.details
+                        if (api?.code == "conflict" && details != null) {
+                            val parsed = parseConflictDetails(details)
+                            conflict = ChatConflict(
+                                character = character,
+                                fileName = file,
+                                localMessages = messages,
+                                currentHash = parsed.currentHash,
+                                latestMessages = parsed.latestMessages,
+                                latestMetadata = parsed.latestMetadata,
+                            )
+                        } else {
+                            error = failure.message
+                        }
+                    },
+                )
+            }
+        }
     }
 
     fun takeDraft(): String? = pendingDraft.also { pendingDraft = null }
@@ -587,9 +983,14 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         if (!hostActive || events != null || eventsReconnect != null) return
         val token = ++eventsToken
         events = client.events(
+            sinceRevision = lastRevision,
             onOpen = {
                 handler.post {
-                    if (token == eventsToken) eventsFailures = 0
+                    if (token == eventsToken) {
+                        val reconnected = eventsFailures > 0
+                        eventsFailures = 0
+                        if (reconnected) refreshAll()
+                    }
                 }
             },
             onMessage = { message ->
@@ -625,26 +1026,74 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
             if (hostActive && link == Link.ONLINE) startEvents()
         }
         eventsReconnect = runnable
-        handler.postDelayed(runnable, syncReconnectDelayMs(eventsFailures))
+        handler.postDelayed(runnable, syncReconnectDelayMs(eventsFailures, Math.random()))
     }
 
     private fun handleSyncEvent(message: SseMessage) {
+        message.id?.toLongOrNull()?.let { if (it > lastRevision) lastRevision = it }
+        parseResync(message)?.let { resync ->
+            resync.currentRevision?.let { if (it > lastRevision) lastRevision = it }
+            refreshAll()
+            return
+        }
         val changed = parseResourceChanged(message) ?: return
+        changed.revision?.let { if (it > lastRevision) lastRevision = it }
         if (changed.originClientId == client.clientId) return
+        if (changed.action == "generation_started") {
+            handleGenerationStarted(changed)
+            return
+        }
         for (slice in syncSlicesFor(changed.resource)) {
             when (slice) {
                 SyncSlice.CHARACTERS -> loadCharacters()
                 SyncSlice.CHATS -> {
-                    refreshChatsForSelected()
-                    refreshOpenChat()
+                    if (targetBelongsToSelected(changed.target)) refreshChatsForSelected()
+                    if (targetAffectsOpenChat(changed)) refreshOpenChat()
                 }
-                SyncSlice.CHAT_MESSAGES -> refreshOpenChat()
+                SyncSlice.CHAT_MESSAGES -> if (targetAffectsOpenChat(changed)) refreshOpenChat()
                 SyncSlice.SETTINGS -> loadSettings()
                 SyncSlice.CONNECTIONS -> refreshConnections()
                 SyncSlice.PRESETS -> loadPresets()
                 SyncSlice.BACKUPS -> if (backupsLoaded) loadBackups()
+                SyncSlice.WORLD_INFO -> Unit
+                SyncSlice.GROUPS -> Unit
+                SyncSlice.VARIABLES -> refreshInteractive()
+                SyncSlice.QUICK_REPLIES -> Unit
+                SyncSlice.EXTENSIONS -> refreshInteractive()
             }
         }
+    }
+
+    private fun handleGenerationStarted(changed: ResourceChanged) {
+        val generationId = changed.generationId ?: return
+        if (!targetAffectsOpenChat(changed)) return
+        if (live != null || reactionBusy) return
+        cancelAutoReaction()
+        follow(generationId, remote = true)
+    }
+
+    private fun targetAffectsOpenChat(changed: ResourceChanged): Boolean {
+        val character = selected ?: return false
+        val file = chat?.fileName ?: return false
+        return chatTargetMatches(changed.target, character.name, file)
+    }
+
+    private fun targetBelongsToSelected(target: String?): Boolean {
+        val value = target?.trim().orEmpty()
+        if (value.isEmpty()) return true
+        val name = selected?.name ?: return false
+        return value == name || value.startsWith("$name/")
+    }
+
+    private fun refreshAll() {
+        loadCharacters()
+        refreshChatsForSelected()
+        refreshOpenChat()
+        loadPresets()
+        loadSettings()
+        refreshConnections()
+        if (backupsLoaded) loadBackups()
+        refreshInteractive()
     }
 
     private fun refreshChatsForSelected() {
@@ -659,10 +1108,13 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     private fun refreshOpenChat() {
         val character = selected ?: return
-        val file = chat?.fileName ?: return
-        client.chat(character.name, file) { result ->
+        val current = chat ?: return
+        val characterName = character.name
+        val fileName = current.fileName
+        val window = maxOf(CHAT_TAIL_PAGE, current.messages.size)
+        client.chat(characterName, fileName, tail = window) { result ->
             onMain(result) { loaded ->
-                if (selected?.name == character.name && chat?.fileName == file) {
+                if (selected?.name == characterName && chat?.fileName == fileName) {
                     chat = loaded
                     refreshInteractive()
                 }
@@ -670,8 +1122,9 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         }
     }
 
-    private fun follow(id: String) {
-        live = Live(id)
+    private fun follow(id: String, remote: Boolean = false) {
+        stream?.cancel()
+        live = Live(id, remote = remote)
         retryNotice = null
         stream = client.stream(
             generationId = id,
@@ -778,6 +1231,12 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
     private fun applyDone(frame: StreamFrame.Done) {
         val current = live
         live = null
+        retryNotice = null
+        if (current?.remote == true) {
+            // Another device persisted the reply; reload the open chat window.
+            refreshOpenChat()
+            return
+        }
         val history = chat
         val index = frame.messageIndex
         if (index == null) {
@@ -785,6 +1244,7 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
             return
         }
         if (history != null) {
+            val local = index - history.offset
             val message = Message(
                 name = history.characterName,
                 isUser = false,
@@ -794,9 +1254,9 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
                 toolRuns = current?.toolRuns.orEmpty().map { it.copy(pending = false) },
             )
             chat = history.copy(messages = history.messages.toMutableList().also { list ->
-                if (index < list.size) list[index] = message else list += message
+                if (local in list.indices) list[local] = message else list += message
             })
-            open(history.fileName)
+            refreshOpenChat()
         } else {
             refreshInteractive()
         }

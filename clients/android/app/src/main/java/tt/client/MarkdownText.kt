@@ -139,9 +139,33 @@ internal fun inline(text: String, base: SpanStyle): AnnotatedString = buildAnnot
     flush(text.length)
 }
 
+private const val MARKDOWN_CACHE_LIMIT = 64
+
+private data class MarkdownCacheKey(val messageId: String?, val text: String)
+
+private val markdownBlockCache = object : LinkedHashMap<MarkdownCacheKey, List<Block>>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MarkdownCacheKey, List<Block>>?): Boolean =
+        size > MARKDOWN_CACHE_LIMIT
+}
+
+/** Bounded LRU cache of parsed Markdown blocks keyed by message id and exact text. */
+internal fun cachedMarkdownBlocks(messageId: String?, text: String): List<Block> {
+    val key = MarkdownCacheKey(messageId, text)
+    synchronized(markdownBlockCache) {
+        markdownBlockCache[key]?.let { return it }
+    }
+    val parsed = parseMarkdown(text)
+    synchronized(markdownBlockCache) {
+        markdownBlockCache[key] = parsed
+    }
+    return parsed
+}
+
+internal fun markdownCacheSize(): Int = synchronized(markdownBlockCache) { markdownBlockCache.size }
+
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier) {
-    val blocks = remember(text) { parseMarkdown(text) }
+fun MarkdownText(text: String, modifier: Modifier = Modifier, messageId: String? = null) {
+    val blocks = remember(messageId, text) { cachedMarkdownBlocks(messageId, text) }
     val base = SpanStyle(color = TextMain, fontSize = 15.sp)
     Column(modifier) {
         blocks.forEachIndexed { n, block ->

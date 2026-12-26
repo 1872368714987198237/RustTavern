@@ -79,7 +79,7 @@ class Phase5SyncAndRetryTest {
         assertEquals(setOf(SyncSlice.CONNECTIONS), syncSlicesFor("connections"))
         assertEquals(setOf(SyncSlice.PRESETS), syncSlicesFor("preset"))
         assertEquals(setOf(SyncSlice.BACKUPS), syncSlicesFor("backups"))
-        assertTrue(syncSlicesFor("worldinfo").isEmpty())
+        assertEquals(setOf(SyncSlice.WORLD_INFO), syncSlicesFor("worldinfo"))
         assertTrue(syncSlicesFor("").isEmpty())
     }
 

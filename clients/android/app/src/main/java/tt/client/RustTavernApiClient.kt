@@ -17,8 +17,13 @@ data class Connection(val baseUrl: String, val username: String = "", val passwo
     val base: String get() = baseUrl.trim().trimEnd('/')
 }
 
-/** A failure with the server's stable code: `{"error": {"code", "message"}}`. */
-class ApiException(val code: String, message: String) : IOException("[$code] $message")
+/** A failure with the server's stable code: `{"error": {"code", "message", "details"?}}`. */
+class ApiException(
+    val code: String,
+    message: String,
+    val status: Int? = null,
+    val details: JSONObject? = null,
+) : IOException("[$code] $message")
 
 /**
  * The `/api/v1` client. Every state-changing request and every stream
@@ -80,7 +85,12 @@ class RustTavernApiClient(
     private fun errorOf(status: Int, body: String): IOException {
         val error = runCatching { JSONObject(body).optJSONObject("error") }.getOrNull()
             ?: return IOException("HTTP $status: ${body.trim()}")
-        return ApiException(error.optString("code", "unknown"), error.optString("message"))
+        return ApiException(
+            code = error.optString("code", "unknown"),
+            message = error.optString("message"),
+            status = status,
+            details = error.optJSONObject("details"),
+        )
     }
 
     private fun path(vararg segments: String) = segments.joinToString("/") { s ->
@@ -123,8 +133,48 @@ class RustTavernApiClient(
             })
         }
 
-    fun chat(character: String, file: String, onResult: (Result<Chat>) -> Unit): Call =
-        json(request("GET", "/api/v1/chats/${path(character)}/${path(file)}"), ::readChat, onResult)
+    fun chat(
+        character: String,
+        file: String,
+        tail: Int? = null,
+        before: Int? = null,
+        onResult: (Result<Chat>) -> Unit,
+    ): Call {
+        val query = queryString("tail" to tail?.toString(), "before" to before?.toString())
+        val suffix = if (query.isEmpty()) "" else "?$query"
+        return json(request("GET", "/api/v1/chats/${path(character)}/${path(file)}$suffix"), ::readChat, onResult)
+    }
+
+    /** Saves a full chat with optimistic locking; `409 conflict` carries `details`. */
+    fun saveChat(
+        character: String,
+        file: String,
+        messages: List<Message>,
+        baseHash: String?,
+        onResult: (Result<SavedChatResponse>) -> Unit,
+    ): Call {
+        val body = JSONObject().put("messages", JSONArray().apply { messages.forEach { put(it.toWireJson()) } })
+        if (!baseHash.isNullOrBlank()) body.put("base_hash", baseHash)
+        return json(
+            request("PUT", "/api/v1/chats/${path(character)}/${path(file)}", body),
+            ::parseSavedChatResponse,
+            onResult,
+        )
+    }
+
+    fun createChat(
+        character: String,
+        messages: List<Message>,
+        fileName: String? = null,
+        onResult: (Result<CreatedChat>) -> Unit,
+    ): Call {
+        val body = JSONObject().put("messages", JSONArray().apply { messages.forEach { put(it.toWireJson()) } })
+        fileName?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("file_name", it) }
+        return json(request("POST", "/api/v1/chats/${path(character)}", body), ::parseCreatedChat, onResult)
+    }
+
+    fun checkpoint(payload: CheckpointRequest, onResult: (Result<CheckpointResponse>) -> Unit): Call =
+        json(request("POST", "/api/v1/chats/checkpoint", payload.toJson()), ::parseCheckpointResponse, onResult)
 
     fun start(
         character: String,
@@ -215,6 +265,14 @@ class RustTavernApiClient(
         val query = queryString("character" to character, "chat" to chat)
         return json(request("GET", "/api/v1/interactive/state?$query"), ::parseInteractiveState, onResult)
     }
+
+    fun interactiveCards(character: String, chat: String, onResult: (Result<WidgetCardsResponse>) -> Unit): Call {
+        val query = queryString("character" to character, "chat" to chat)
+        return json(request("GET", "/api/v1/interactive/cards?$query"), ::parseWidgetCardsResponse, onResult)
+    }
+
+    fun promptAssemble(payload: PromptAssembleRequest, onResult: (Result<PromptInspectResponse>) -> Unit): Call =
+        json(request("POST", "/api/v1/prompt/assemble", payload.toJson()), ::parsePromptInspectResponse, onResult)
 
     fun patchInteractiveState(request: StatePatchRequest, onResult: (Result<InteractiveState>) -> Unit): Call =
         json(request("PATCH", "/api/v1/interactive/state", request.toJson()), ::parseInteractiveState, onResult)
@@ -326,11 +384,17 @@ class RustTavernApiClient(
      * delivered to [onMessage]; the caller schedules reconnects with backoff.
      */
     fun events(
+        sinceRevision: Long? = null,
         onOpen: () -> Unit = {},
         onMessage: (SseMessage) -> Unit,
         onClosed: (Result<Unit>) -> Unit,
     ): Call {
-        val call = streamClient.newCall(request("GET", "/api/v1/events", stream = true))
+        val query = sinceRevision?.let { "?since_revision=$it" }.orEmpty()
+        var req = request("GET", "/api/v1/events$query", stream = true)
+        if (sinceRevision != null) {
+            req = req.newBuilder().header("Last-Event-ID", sinceRevision.toString()).build()
+        }
+        val call = streamClient.newCall(req)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (!call.isCanceled()) onClosed(Result.failure(e))
@@ -367,23 +431,29 @@ class RustTavernApiClient(
 
         fun readChat(o: JSONObject): Chat {
             val messages = o.getJSONArray("messages")
+            val parsed = (0 until messages.length()).map { i ->
+                readMessage(messages.getJSONObject(i))
+            }
             return Chat(
                 fileName = o.getString("file_name"),
                 characterName = o.getString("character_name"),
                 userName = o.optString("user_name"),
-                messages = (0 until messages.length()).map { i ->
-                    readMessage(messages.getJSONObject(i))
-                },
+                messages = parsed,
+                chatHash = o.optString("chat_hash"),
+                totalMessages = o.optInt("total_messages", parsed.size),
+                offset = o.optInt("offset", 0),
+                hasMore = o.optBoolean("has_more", false),
             )
         }
 
-        private fun readMessage(m: JSONObject): Message {
+        fun readMessage(m: JSONObject): Message {
             val extra = m.optJSONObject("extra")
             return Message(
                 name = m.getString("name"),
                 isUser = m.optBoolean("is_user"),
                 isSystem = m.optBoolean("is_system"),
                 mes = m.getString("mes"),
+                messageId = m.optStringOrNull("message_id"),
                 model = extra?.optStringOrNull("model"),
                 reasoning = extra?.optStringOrNull("reasoning"),
                 toolRuns = parsePersistedToolRuns(extra?.optJSONArray("tool_runs")),
