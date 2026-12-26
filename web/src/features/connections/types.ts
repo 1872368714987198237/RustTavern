@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isApiError } from '@/shared/api';
+import type { SettingsResponse as GeneratedSettingsResponse } from '@/generated';
 
 export const API_FORMATS = ['openai_compat', 'openai_responses', 'claude_messages', 'gemini_interactions'] as const;
 export type ApiFormat = (typeof API_FORMATS)[number];
@@ -18,11 +19,10 @@ export const FORMAT_META: Record<ApiFormat, FormatMeta> = {
   gemini_interactions: { label: 'Gemini Interactions', short: 'GM', suffix: '/interactions', accent: '#34a853' },
 };
 
-export interface SettingsResponse {
+export type SettingsResponse = Omit<GeneratedSettingsResponse, 'rusttavern' | 'sillytavern'> & {
   rusttavern: Record<string, unknown>;
-  sillytavern: Record<string, unknown>;
-  revision: { hash_algorithm: string; settings_hash: string };
-}
+  sillytavern: unknown;
+};
 
 export interface ConnectionSnapshot {
   source: string;

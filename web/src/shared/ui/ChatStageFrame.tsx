@@ -27,6 +27,8 @@ export interface ChatStageFrameProps {
   hint?: ReactNode;
   /** Replaces the default action chips. */
   chips?: ReactNode;
+  /** Optional compact widget in the top bar (e.g. active model/preset pill). */
+  topBarExtra?: ReactNode;
   placeholder?: string;
   /** Message list slot. */
   children: ReactNode;
@@ -51,6 +53,7 @@ export function ChatStageFrame({
   onMenu,
   hint,
   chips,
+  topBarExtra,
   placeholder,
   children,
 }: ChatStageFrameProps) {
@@ -68,7 +71,7 @@ export function ChatStageFrame({
         )}
       </div>
       <div className="stage-vignette" aria-hidden="true" />
-      <StageTopBar title={title} subtitle={subtitle} tag={tag} onMenu={onMenu} onOpenHistory={onOpenHistory} onNewChat={onNewChat} />
+      <StageTopBar title={title} subtitle={subtitle} tag={tag} extra={topBarExtra} onMenu={onMenu} onOpenHistory={onOpenHistory} onNewChat={onNewChat} />
       <div ref={scrollerRef} className="stage-messages">
         {children}
       </div>

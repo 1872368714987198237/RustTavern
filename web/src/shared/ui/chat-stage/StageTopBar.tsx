@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { History, Menu, Plus } from 'lucide-react';
 import { IconButton } from '../IconButton';
 import { Pill } from '../Pill';
@@ -6,13 +7,15 @@ export interface StageTopBarProps {
   title: string;
   subtitle?: string;
   tag?: string;
+  /** Optional quick pill (e.g. active model/preset) beside the chat actions. */
+  extra?: ReactNode;
   onMenu?: () => void;
   onOpenHistory?: () => void;
   onNewChat?: () => void;
 }
 
 /** Minimal floating top bar: centred character name, history / new on the right. */
-export function StageTopBar({ title, subtitle, tag, onMenu, onOpenHistory, onNewChat }: StageTopBarProps) {
+export function StageTopBar({ title, subtitle, tag, extra, onMenu, onOpenHistory, onNewChat }: StageTopBarProps) {
   return (
     <header className="stage-top">
       <div className="flex items-center gap-1">
@@ -29,7 +32,8 @@ export function StageTopBar({ title, subtitle, tag, onMenu, onOpenHistory, onNew
         </h1>
         {subtitle ? <p className="stage-title-sub">{subtitle}</p> : null}
       </div>
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex min-w-0 items-center justify-end gap-1">
+        {extra}
         {onOpenHistory ? (
           <IconButton label="聊天历史" tone="glass" onClick={onOpenHistory}>
             <History size={20} aria-hidden="true" />

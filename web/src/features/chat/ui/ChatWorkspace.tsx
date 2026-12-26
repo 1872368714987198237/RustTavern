@@ -29,6 +29,8 @@ export interface ChatWorkspaceProps {
   preset?: string | null;
   /** Optional statusbar runtime renderer; falls back to a `<pre>` preview. */
   renderHtmlBlock?: RenderHtmlBlock;
+  /** Optional compact widget in the stage top bar (model/preset pill, …). */
+  topBarExtra?: ReactNode;
   autoSelectFirst?: boolean;
   /** Called whenever the active chat snapshot changes (statusbar hostContext). */
   onContextChange?: (context: ChatHostContext) => void;
@@ -51,6 +53,7 @@ export function ChatWorkspace({
   userName,
   preset,
   renderHtmlBlock,
+  topBarExtra,
   autoSelectFirst = true,
   onContextChange,
   onChatSelected,
@@ -213,6 +216,7 @@ export function ChatWorkspace({
         onNewChat={character ? () => void actions.newChat() : undefined}
         hint={stream.isStreaming ? '正在生成，可随时停止…' : undefined}
         chips={chips}
+        topBarExtra={topBarExtra}
       >
         {content}
       </ChatStageFrame>

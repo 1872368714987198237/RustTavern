@@ -1,16 +1,6 @@
 /** Resource endpoints of `/api/v1` used by the Tavern-Helper resource APIs. */
 
-import {
-  INVOKE_HEADER,
-  INVOKE_VALUE,
-  buildUrl,
-  del,
-  get,
-  post,
-  put,
-  toApiError,
-  type RequestOptions,
-} from '@/shared/api/client';
+import { del, get, post, put, type RequestOptions } from '@/shared/api/client';
 import type { JsonObject, TavernRegex, WorldbookEntry } from './lib/types';
 import type {
   GenerationResultDto,
@@ -141,38 +131,3 @@ export const getScriptTreesApi = (type: 'global' | 'preset' | 'character'): Prom
 export const replaceScriptTreesApi = (type: 'global' | 'preset' | 'character', trees: JsonObject[]): Promise<void> =>
   put<void>('/scripts', { type, trees });
 
-async function postForm(path: string, form: FormData): Promise<Response> {
-  const response = await fetch(buildUrl(path), {
-    method: 'POST',
-    headers: { [INVOKE_HEADER]: INVOKE_VALUE },
-    body: form,
-  });
-  if (!response.ok) throw await toApiError(response);
-  return response;
-}
-
-function textForm(filename: string, content: string): FormData {
-  const form = new FormData();
-  form.set('filename', filename);
-  form.set('content', content);
-  return form;
-}
-
-export const importRawCharacterApi = (filename: string, content: Blob): Promise<Response> => {
-  const form = new FormData();
-  form.set('filename', filename);
-  form.set('file', content, filename);
-  return postForm('/import/character', form);
-};
-
-export const importRawChatApi = (filename: string, content: string): Promise<Response> =>
-  postForm('/import/chat', textForm(filename, content));
-
-export const importRawPresetApi = (filename: string, content: string): Promise<Response> =>
-  postForm('/import/preset', textForm(filename, content));
-
-export const importRawWorldbookApi = (filename: string, content: string): Promise<Response> =>
-  postForm('/import/worldbook', textForm(filename, content));
-
-export const importRawTavernRegexApi = (filename: string, content: string): Promise<Response> =>
-  postForm('/import/regex', textForm(filename, content));

@@ -29,5 +29,7 @@ export default defineConfig({
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
   server: { port: 5173, proxy },
-  build: { outDir: 'dist', target: 'es2022', emptyOutDir: true },
+  // Vite assets live under `/_app/*` so they never collide with the Rust host's
+  // `/assets/{*path}` user-asset route.
+  build: { outDir: 'dist', assetsDir: '_app', target: 'es2022', emptyOutDir: true },
 }) satisfies UserConfig;

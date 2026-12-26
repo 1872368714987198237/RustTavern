@@ -10,6 +10,8 @@ import {
   type MessageActionHandlers,
   type RenderHtmlBlock,
 } from './ChatMessageItem';
+import { ReasoningPanel } from './ReasoningPanel';
+import { RenderedHtml } from './RenderedHtml';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
 export type { MessageActionHandlers } from './ChatMessageItem';
@@ -75,18 +77,14 @@ function StreamingMessageRow({
                 </pre>
               )
             ) : (
-              <div
-                key={`html-${index}`}
-                className="contents"
-                dangerouslySetInnerHTML={{ __html: segment.content }}
-              />
+              <RenderedHtml key={`html-${index}`} className="contents" html={segment.content} />
             ),
           )
         ) : (
           <p className="whitespace-pre-wrap">{text || (reasoning ? '思考中…' : '…')}</p>
         )}
         {reasoning && !error ? (
-          <p className="mt-2 text-xs whitespace-pre-wrap text-fg-muted">{reasoning}</p>
+          <ReasoningPanel reasoning={reasoning} open className="mt-2" />
         ) : null}
       </MessageBubble>
     </div>
