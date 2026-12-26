@@ -46,8 +46,20 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(characters::list),
         )
         .route(
+            "/api/v1/characters/import",
+            axum::routing::post(characters::import),
+        )
+        .route(
             "/api/v1/characters/{name}",
             axum::routing::get(characters::get),
+        )
+        .route(
+            "/api/v1/characters/{name}",
+            axum::routing::put(characters::update),
+        )
+        .route(
+            "/api/v1/characters/{name}",
+            axum::routing::delete(characters::delete),
         )
         .route(
             "/api/v1/characters/{name}/chats",
@@ -55,8 +67,20 @@ pub fn routes() -> Router<Arc<ServerState>> {
         )
         .route("/api/v1/chats", axum::routing::get(chats::list))
         .route(
+            "/api/v1/chats/{character}",
+            axum::routing::post(chats::create),
+        )
+        .route(
             "/api/v1/chats/{character}/{*file_name}",
             axum::routing::get(chats::get),
+        )
+        .route(
+            "/api/v1/chats/{character}/{*file_name}",
+            axum::routing::put(chats::save),
+        )
+        .route(
+            "/api/v1/chats/{character}/{*file_name}",
+            axum::routing::delete(chats::delete),
         )
         .route("/api/v1/personas", axum::routing::get(personas::list))
         .route("/api/v1/groups", axum::routing::get(groups::list))
@@ -67,6 +91,14 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(worldinfo::get),
         )
         .route(
+            "/api/v1/worldinfo/{name}",
+            axum::routing::put(worldinfo::put),
+        )
+        .route(
+            "/api/v1/worldinfo/{name}",
+            axum::routing::delete(worldinfo::delete),
+        )
+        .route(
             "/api/v1/presets/{preset_type}",
             axum::routing::get(presets::list),
         )
@@ -74,7 +106,16 @@ pub fn routes() -> Router<Arc<ServerState>> {
             "/api/v1/presets/{preset_type}/{name}",
             axum::routing::get(presets::get),
         )
+        .route(
+            "/api/v1/presets/{preset_type}/{name}",
+            axum::routing::put(presets::put),
+        )
+        .route(
+            "/api/v1/presets/{preset_type}/{name}",
+            axum::routing::delete(presets::delete),
+        )
         .route("/api/v1/settings", axum::routing::get(settings::get))
+        .route("/api/v1/settings", axum::routing::patch(settings::patch))
         .route(
             "/api/v1/regex/apply",
             axum::routing::post(regex::apply),
@@ -85,6 +126,7 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::post(macros::expand),
         )
         .route("/api/v1/variables", axum::routing::get(variables::get))
+        .route("/api/v1/variables", axum::routing::put(variables::put))
         .route("/api/v1/prompt/assemble", axum::routing::post(prompt::assemble))
         .route(
             "/api/v1/worldinfo/activate",
@@ -171,24 +213,36 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 20] = [
+    const DATA_ROUTES: [(&Method, &str); 32] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
+        (&Method::POST, "/api/v1/characters/import"),
+        (&Method::PUT, "/api/v1/characters/Alice"),
+        (&Method::DELETE, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/chats"),
         (&Method::GET, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
+        (&Method::POST, "/api/v1/chats/Alice"),
+        (&Method::PUT, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
+        (&Method::DELETE, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
         (&Method::GET, "/api/v1/personas"),
         (&Method::GET, "/api/v1/groups"),
         (&Method::GET, "/api/v1/groups/39203f0c-1234"),
         (&Method::GET, "/api/v1/worldinfo"),
         (&Method::GET, "/api/v1/worldinfo/lore"),
+        (&Method::PUT, "/api/v1/worldinfo/lore"),
+        (&Method::DELETE, "/api/v1/worldinfo/lore"),
         (&Method::GET, "/api/v1/presets/chat_completion"),
         (&Method::GET, "/api/v1/presets/chat_completion/Default"),
+        (&Method::PUT, "/api/v1/presets/chat_completion/Default"),
+        (&Method::DELETE, "/api/v1/presets/chat_completion/Default"),
         (&Method::GET, "/api/v1/settings"),
+        (&Method::PATCH, "/api/v1/settings"),
         (&Method::POST, "/api/v1/regex/apply"),
         (&Method::POST, "/api/v1/render"),
         (&Method::POST, "/api/v1/macros/expand"),
         (&Method::GET, "/api/v1/variables"),
+        (&Method::PUT, "/api/v1/variables"),
         (&Method::POST, "/api/v1/worldinfo/activate"),
         (&Method::POST, "/api/v1/prompt/assemble"),
         (&Method::GET, "/api/v1/health"),
@@ -201,12 +255,11 @@ mod tests {
             if path == "/api/v1/health" {
                 continue;
             }
-            // The POST routes parse their body before they look at the
+            // Write routes parse their body before they look at the
             // backend; a valid body lets them get as far as the 503.
-            let body = if *method == Method::POST {
-                Body::from(r#"{"text":"x","placement":"ai_output"}"#)
-            } else {
-                Body::empty()
+            let body = match *method {
+                Method::GET | Method::DELETE => Body::empty(),
+                _ => Body::from(r#"{"text":"x","placement":"ai_output"}"#),
             };
             let response = router
                 .clone()
