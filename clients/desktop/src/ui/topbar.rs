@@ -270,10 +270,26 @@ pub fn render(view: &mut AppView, cx: &mut Context<AppView>) -> impl gpui_kit::I
         let button = Button::new("toggle-interactive")
             .small()
             .label("互动")
-            .tooltip("骰子盘与实时状态");
+            .tooltip("骰子盘、状态卡片与实时状态");
         let button = if view.app.panel { button.primary() } else { button.outline() };
         button.on_click(cx.listener(|view, _, _, cx| {
             view.app.toggle_panel();
+            cx.notify();
+        }))
+    };
+
+    let prompt_btn = {
+        let button = Button::new("toggle-prompt-inspector")
+            .small()
+            .label("提示词")
+            .tooltip("提示词与原始载荷检查器（5 个标签页）");
+        let button = if view.app.prompt_panel {
+            button.primary()
+        } else {
+            button.outline()
+        };
+        button.on_click(cx.listener(|view, _, _, cx| {
+            view.app.toggle_prompt_panel();
             cx.notify();
         }))
     };
@@ -309,6 +325,7 @@ pub fn render(view: &mut AppView, cx: &mut Context<AppView>) -> impl gpui_kit::I
         .child(operation_pill)
         .child(backups_btn)
         .child(webui_btn)
+        .child(prompt_btn)
         .child(interact_btn)
         .child(settings_btn)
 }

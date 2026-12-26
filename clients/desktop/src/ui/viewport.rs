@@ -16,8 +16,16 @@ use crate::markdown;
 use crate::model::Live;
 use crate::theme::palette;
 
-fn text_lines(chars: usize, chars_per_line: f32) -> f32 {
-    ((chars as f32) / chars_per_line).ceil().max(1.0)
+/// Display width in em units: CJK/wide characters weigh 1.0, ASCII 0.55.
+/// Keeps mixed Chinese/English wrapped heights accurate on DX11.
+fn text_width_units(text: &str) -> f32 {
+    text.chars()
+        .map(|ch| if ch.is_ascii() { 0.55 } else { 1.0 })
+        .sum()
+}
+
+fn text_lines(text: &str, chars_per_line: f32) -> f32 {
+    (text_width_units(text) / chars_per_line).ceil().max(1.0)
 }
 
 fn reasoning_toggle_key(row: usize) -> u64 {
@@ -39,7 +47,7 @@ fn markdown_height(text: &str, content_width: f32, reasoning_open: bool) -> f32 
         height += match block {
             markdown::Block::Think(body) => {
                 if reasoning_open {
-                    34.0 + text_lines(body.chars().count(), cpl) * 21.0
+                    34.0 + text_lines(&body, cpl) * 21.0
                 } else {
                     30.0
                 }
@@ -49,18 +57,16 @@ fn markdown_height(text: &str, content_width: f32, reasoning_open: bool) -> f32 
                     1 => 30.0,
                     2 => 26.0,
                     _ => 23.0,
-                } + text_lines(text.chars().count(), cpl) * 22.0
+                } + text_lines(&text, cpl) * 22.0
             }
-            markdown::Block::Paragraph(text) => {
-                6.0 + text_lines(text.chars().count(), cpl) * 22.0
-            }
+            markdown::Block::Paragraph(text) => 6.0 + text_lines(&text, cpl) * 22.0,
             markdown::Block::Code { code, .. } => {
                 42.0 + code.lines().count().max(1) as f32 * 18.0
             }
-            markdown::Block::Quote(text) => 18.0 + text_lines(text.chars().count(), cpl) * 22.0,
+            markdown::Block::Quote(text) => 18.0 + text_lines(&text, cpl) * 22.0,
             markdown::Block::List(items) => items
                 .iter()
-                .map(|item| 8.0 + text_lines(item.chars().count(), cpl) * 22.0)
+                .map(|item| 8.0 + text_lines(item, cpl) * 22.0)
                 .sum(),
             markdown::Block::Table(rows) => rows.len() as f32 * 28.0 + 10.0,
             markdown::Block::Rule => 14.0,
@@ -81,7 +87,8 @@ fn estimate_message(message: &Message, content_width: f32, reasoning_open: bool)
         None => 0.0,
     };
     let tools_h = runs as f32 * 30.0;
-    let header = if message.is_system { 0.0 } else { 64.0 };
+    // Non-system bubbles include the compact per-message action row.
+    let header = if message.is_system { 0.0 } else { 92.0 };
     header
         + reasoning_h
         + tools_h
@@ -211,24 +218,104 @@ pub fn render(
     )
     .track_scroll(&scroll);
 
-    div()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .bg(p.bg)
-        .when(empty, |this| {
-            this.flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.muted)
-                        .child("选择左侧角色开始聊天，或点「＋ 纯助手新话题」"),
-                )
-        })
-        .when(!empty, |this| this.child(list))
+    let mut container = v_flex().flex_1().min_w_0().min_h_0().bg(p.bg);
+    if let Some(conflict) = view.app.conflict.clone() {
+        container = container.child(conflict_bar(&conflict, &p, cx));
+    }
+    if view.app.chat.as_ref().is_some_and(|chat| chat.has_more) {
+        container = container.child(
+            h_flex().w_full().flex_none().justify_center().py_1().child(
+                Button::new("load-earlier-messages")
+                    .outline()
+                    .xsmall()
+                    .label("加载更早消息")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.app.load_earlier();
+                        cx.notify();
+                    })),
+            ),
+        );
+    }
+    if empty {
+        container = container.items_center().justify_center().child(
+            div()
+                .text_size(px(13.))
+                .text_color(p.muted)
+                .child("选择左侧角色开始聊天，或点「＋ 纯助手新话题」"),
+        );
+    } else {
+        container = container.child(div().flex_1().min_h_0().child(list));
+    }
+    container
+}
+
+/// Calm inline conflict bar with the three resolutions for a 409 save.
+fn conflict_bar(
+    conflict: &crate::model::ChatConflictState,
+    p: &crate::theme::Palette,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
+    let chat_id = conflict
+        .latest_metadata
+        .get("chat_id")
+        .and_then(|value| value.as_u64())
+        .map(|id| format!(" · chat #{id}"))
+        .unwrap_or_default();
+    h_flex()
+        .w_full()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .bg(p.reasoning_bg)
+        .border_b_1()
+        .border_color(p.gold)
+        .child(div().size(px(8.)).rounded_full().bg(p.gold))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .text_color(p.text)
+                .child(format!(
+                    "冲突：{} 已在其他设备更新（最新 {} 条 · 本地 {} 条{chat_id}）",
+                    conflict.file,
+                    conflict.latest_messages.len(),
+                    conflict.local_messages.len()
+                )),
+        )
+        .child(
+            Button::new("conflict-load-latest")
+                .outline()
+                .xsmall()
+                .label("加载最新")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.app.resolve_conflict_latest();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("conflict-overwrite")
+                .outline()
+                .xsmall()
+                .label("保留本地覆盖")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.app.resolve_conflict_overwrite();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("conflict-branch")
+                .outline()
+                .xsmall()
+                .label("另存分支")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.app.resolve_conflict_branch();
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
 }
 
 impl AppView {
@@ -308,6 +395,11 @@ impl AppView {
         .join(" · ");
         let reasoning = extra.and_then(|extra| extra.reasoning.clone());
         let runs = extra.map(|extra| extra.tool_runs.clone()).unwrap_or_default();
+        let stored_index = self
+            .app
+            .chat
+            .as_ref()
+            .map_or(row, |chat| chat.offset + row);
         self.bubble(
             row,
             &message.name,
@@ -317,12 +409,15 @@ impl AppView {
             &runs,
             false,
             &message.mes,
+            Some(stored_index),
             cx,
         )
     }
 
     fn live_bubble(&mut self, row: usize, name: &str, live: &Live, cx: &mut Context<Self>) -> AnyElement {
-        let meta = if live.estimated_prompt_tokens > 0 {
+        let meta = if live.remote {
+            "另一设备生成中（只读跟随）".to_string()
+        } else if live.estimated_prompt_tokens > 0 {
             format!("生成中 · 提示词约 {} tok", live.estimated_prompt_tokens)
         } else {
             "生成中".to_string()
@@ -337,6 +432,7 @@ impl AppView {
             &live.runs,
             true,
             &live.text,
+            None,
             cx,
         )
     }
@@ -352,6 +448,7 @@ impl AppView {
         runs: &[ToolRun],
         streaming: bool,
         text: &str,
+        stored: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *palette();
@@ -493,30 +590,86 @@ impl AppView {
 
         blocks.push(markdown::render(text, cx, &p));
 
-        let footer = h_flex()
-            .items_center()
-            .gap_2()
-            .when(streaming, |this| {
-                this.child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(p.muted)
-                        .child(format!("{} 字 · 生成中", text.chars().count())),
-                )
-            })
-            .when(!text.is_empty(), |this| {
-                let text = text.to_string();
-                this.child(
-                    Button::new(format!("copy-msg-{row}"))
+        let mut footer = h_flex().items_center().flex_wrap().gap_2();
+        if streaming {
+            footer = footer.child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(p.muted)
+                    .child(format!("{} 字 · 生成中", text.chars().count())),
+            );
+        }
+        if !text.is_empty() {
+            let copy_text = text.to_string();
+            footer = footer.child(
+                Button::new(format!("copy-msg-{row}"))
+                    .ghost()
+                    .xsmall()
+                    .label("复制")
+                    .tooltip("复制这条消息")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                    }),
+            );
+        }
+        if let Some(abs) = stored {
+            let edit_text = text.to_string();
+            footer = footer
+                .child(
+                    Button::new(format!("edit-msg-{abs}"))
                         .ghost()
                         .xsmall()
-                        .label("复制")
-                        .tooltip("复制这条消息")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                        }),
+                        .label("编辑")
+                        .tooltip("编辑并带 base_hash 保存")
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.open_edit_modal(window, abs, &edit_text, cx);
+                        })),
                 )
-            });
+                .child(
+                    Button::new(format!("delete-msg-{abs}"))
+                        .ghost()
+                        .xsmall()
+                        .label("删除")
+                        .tooltip("删除这条消息并保存")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.app.delete_message(abs);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(format!("reroll-msg-{abs}"))
+                        .ghost()
+                        .xsmall()
+                        .label("重骰")
+                        .tooltip("回档到此消息并重摇 / 重新生成")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.app.reroll_message(abs, is_user);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(format!("continue-msg-{abs}"))
+                        .ghost()
+                        .xsmall()
+                        .label("续写")
+                        .tooltip("回档到此消息并继续生成")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.app.continue_from(abs);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(format!("checkpoint-msg-{abs}"))
+                        .ghost()
+                        .xsmall()
+                        .label("回档到此")
+                        .tooltip("回档到此消息并存分支")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.app.checkpoint_to(abs);
+                            cx.notify();
+                        })),
+                );
+        }
         blocks.push(footer.into_any_element());
 
         let bubble = v_flex()
@@ -631,6 +784,7 @@ mod tests {
             reasoning: String::new(),
             runs: Vec::new(),
             retry: None,
+            remote: false,
         };
         let toggled = HashSet::new();
         assert!(cache.sync(Some("chat.jsonl"), Some(&chat), Some(&live), 1200.0, &toggled));
@@ -679,6 +833,29 @@ mod tests {
         assert!(
             estimate_message(&chat.messages[0], 600.0, true)
                 > estimate_message(&chat.messages[0], 600.0, false)
+        );
+    }
+
+    #[test]
+    fn cjk_characters_weigh_more_than_ascii_in_line_estimates() {
+        assert!((text_width_units("中文") - 2.0).abs() < f32::EPSILON);
+        assert!((text_width_units("abcd") - 2.2).abs() < 1e-4);
+        let cjk = "中".repeat(60);
+        let ascii = "a".repeat(60);
+        assert!(text_lines(&cjk, 40.0) > text_lines(&ascii, 40.0));
+        let cjk_msg = Message {
+            name: "A".to_string(),
+            mes: cjk,
+            ..Message::default()
+        };
+        let ascii_msg = Message {
+            name: "A".to_string(),
+            mes: ascii,
+            ..Message::default()
+        };
+        assert!(
+            estimate_message(&cjk_msg, 600.0, false)
+                > estimate_message(&ascii_msg, 600.0, false)
         );
     }
 }

@@ -69,6 +69,8 @@ pub struct ApiError {
     pub status: Option<u16>,
     pub code: String,
     pub message: String,
+    /// Structured `error.details` body (e.g. the 409 chat conflict payload).
+    pub details: Option<Box<Value>>,
 }
 
 impl ApiError {
@@ -77,7 +79,16 @@ impl ApiError {
             status: None,
             code: "transport".to_string(),
             message: message.into(),
+            details: None,
         }
+    }
+
+    /// Parsed `details` of an HTTP 409 chat conflict, when this error is one.
+    pub fn conflict(&self) -> Option<ChatConflict> {
+        if self.status != Some(409) && self.code != "conflict" {
+            return None;
+        }
+        serde_json::from_value(self.details.as_deref().cloned()?).ok()
     }
 
     /// Reads the error body; anything that is not the contract is kept as text.
@@ -97,11 +108,13 @@ impl ApiError {
                     .and_then(Value::as_str)
                     .unwrap_or(body)
                     .to_string(),
+                details: error.get("details").cloned().map(Box::new),
             },
             None => Self {
                 status: Some(status),
                 code: "http".to_string(),
                 message: format!("HTTP {status}: {}", body.trim()),
+                details: None,
             },
         }
     }
@@ -158,7 +171,7 @@ pub struct ChatSummary {
 }
 
 /// One tool call of a reply, live from the stream or stored in `extra.tool_runs`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ToolRun {
     #[serde(default)]
     pub call_id: String,
@@ -177,19 +190,22 @@ pub struct ToolRun {
     pub card_kind: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct MessageExtra {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_count: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_runs: Vec<ToolRun>,
+    /// Unknown `extra` fields are kept so a save round-trips them intact.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Message {
     pub name: String,
     #[serde(default)]
@@ -202,6 +218,36 @@ pub struct Message {
     pub mes: String,
     #[serde(default)]
     pub extra: Option<MessageExtra>,
+    #[serde(default)]
+    pub message_id: String,
+    #[serde(default)]
+    pub additional: serde_json::Map<String, Value>,
+}
+
+impl Message {
+    /// Stable message id from any of the places the backend exposes it.
+    pub fn message_id(&self) -> String {
+        if !self.message_id.is_empty() {
+            return self.message_id.clone();
+        }
+        if let Some(id) = self.additional.get("message_id").and_then(Value::as_str) {
+            return id.to_string();
+        }
+        if let Some(extra) = &self.extra {
+            if let Some(id) = extra
+                .rest
+                .get("additional")
+                .and_then(|value| value.get("message_id"))
+                .and_then(Value::as_str)
+            {
+                return id.to_string();
+            }
+            if let Some(id) = extra.rest.get("message_id").and_then(Value::as_str) {
+                return id.to_string();
+            }
+        }
+        String::new()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -213,6 +259,19 @@ pub struct Chat {
     pub user_name: String,
     #[serde(default)]
     pub messages: Vec<Message>,
+    /// Hash of the full chat, sent as `base_hash` on `PUT /api/v1/chats/...`.
+    #[serde(default)]
+    pub chat_hash: String,
+    /// Total messages on the server (before tail pagination).
+    #[serde(default)]
+    pub total_messages: usize,
+    /// Index of the first message in `messages` when a tail window was read.
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub chat_metadata: Value,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -597,6 +656,7 @@ pub struct ResourceChanged {
     pub target: Option<String>,
     #[serde(alias = "client_id")]
     pub origin_client_id: Option<String>,
+    pub generation_id: Option<String>,
     pub timestamp: String,
     pub revision: Option<u64>,
 }
@@ -605,6 +665,8 @@ pub struct ResourceChanged {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GlobalEvent {
     ResourceChanged(ResourceChanged),
+    /// The server could not replay from our revision: refresh open slices.
+    Resync { current_revision: Option<u64> },
     Other { event: String, data: String },
 }
 
@@ -614,6 +676,17 @@ impl GlobalEvent {
             Some("resource_changed") => serde_json::from_str::<ResourceChanged>(&message.data)
                 .ok()
                 .map(Self::ResourceChanged),
+            Some("resync") => {
+                let current_revision = serde_json::from_str::<Value>(&message.data)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("current_revision")
+                            .and_then(Value::as_u64)
+                            .or_else(|| value.get("skipped").and_then(Value::as_u64))
+                    });
+                Some(Self::Resync { current_revision })
+            }
             Some(event) => Some(Self::Other {
                 event: event.to_string(),
                 data: message.data.clone(),
@@ -664,6 +737,273 @@ pub struct BackupRestored {
     pub chat: String,
     pub message_count: usize,
     pub safety_backup: Option<String>,
+}
+
+/// Serializes messages into the `PUT /api/v1/chats/...` request body.
+pub fn save_chat_body(
+    messages: &[Message],
+    base_hash: Option<&str>,
+    user_name: Option<&str>,
+    chat_metadata: Option<&Value>,
+) -> Value {
+    let messages: Vec<Value> = messages
+        .iter()
+        .map(|message| {
+            let mut additional = message.additional.clone();
+            let message_id = message.message_id();
+            if !message_id.is_empty() {
+                additional.insert("message_id".to_string(), Value::String(message_id));
+            }
+            let mut value = serde_json::json!({
+                "name": message.name,
+                "is_user": message.is_user,
+                "is_system": message.is_system,
+                "send_date": message.send_date,
+                "mes": message.mes,
+                "additional": additional,
+            });
+            if let Some(extra) = &message.extra
+                && let Ok(extra) = serde_json::to_value(extra)
+            {
+                value["extra"] = extra;
+            }
+            value
+        })
+        .collect();
+    let mut body = serde_json::json!({ "messages": messages });
+    if let Some(base_hash) = base_hash.filter(|hash| !hash.is_empty()) {
+        body["base_hash"] = Value::String(base_hash.to_string());
+    }
+    if let Some(user_name) = user_name.filter(|name| !name.is_empty()) {
+        body["user_name"] = Value::String(user_name.to_string());
+    }
+    if let Some(metadata) = chat_metadata.filter(|metadata| !metadata.is_null()) {
+        body["chat_metadata"] = metadata.clone();
+    }
+    body
+}
+
+/// `PUT /api/v1/chats/{character}/{file}` answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SavedChat {
+    pub saved: bool,
+    pub file_name: String,
+    pub chat_hash: String,
+}
+
+/// `error.details` of an HTTP 409 conflict on `PUT /api/v1/chats/...`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ChatConflict {
+    pub current_hash: String,
+    pub latest_metadata: Value,
+    pub latest_messages: Vec<Message>,
+}
+
+/// `POST /api/v1/chats/checkpoint` request body.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CheckpointRequest {
+    pub character: String,
+    pub chat_file: String,
+    pub keep_until_index: usize,
+    pub save_branch: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_label: Option<String>,
+}
+
+/// `POST /api/v1/chats/checkpoint` answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CheckpointResponse {
+    pub restored: bool,
+    pub character: String,
+    pub chat_file: String,
+    pub remaining_messages: usize,
+    pub chat_hash: String,
+    pub branch_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct WidgetCardBadge {
+    pub label: String,
+    pub value: String,
+    /// `neutral`, `accent`, `success`, `warning`, or `danger`.
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct WidgetCardRow {
+    pub key: String,
+    pub value: String,
+    pub tone: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WidgetCardAction {
+    pub id: String,
+    pub label: String,
+    /// `interactive_event` for `POST /api/v1/interactive/events`, or
+    /// `dice_roll` for `POST /api/v1/dice/roll`.
+    pub event_type: String,
+    pub summary: String,
+    pub payload: Value,
+    pub tone: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WidgetStateCard {
+    pub id: String,
+    /// `cards`, `stats`, or `status`.
+    pub kind: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub version: u64,
+    pub badges: Vec<WidgetCardBadge>,
+    pub rows: Vec<WidgetCardRow>,
+    pub actions: Vec<WidgetCardAction>,
+}
+
+/// `GET /api/v1/interactive/cards?character=&chat=`
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WidgetCardsResponse {
+    pub version: u64,
+    pub pending_event_count: usize,
+    pub cards: Vec<WidgetStateCard>,
+}
+
+/// One outgoing message of `POST /api/v1/prompt/assemble`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct AssembledMessage {
+    pub role: String,
+    pub content: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct PromptPart {
+    pub messages: Vec<AssembledMessage>,
+    pub total_tokens: usize,
+    pub max_context: usize,
+}
+
+/// Token breakdown of `POST /api/v1/prompt/assemble` (carries `max_context`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct PromptBreakdown {
+    pub system: usize,
+    pub character: usize,
+    pub world_info: usize,
+    pub history: usize,
+    pub other: usize,
+    pub total: usize,
+    pub max_context: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct PresetEntryInspector {
+    pub identifier: String,
+    pub name: String,
+    pub role: String,
+    pub enabled: bool,
+    pub activated: bool,
+    pub skip_reason: Option<String>,
+    pub injection_position: i64,
+    pub injection_depth: u32,
+    pub token_count: usize,
+    pub content_preview: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct WorldInfoEntryInspector {
+    pub uid: u64,
+    pub comment: String,
+    pub keys: Vec<String>,
+    pub activated: bool,
+    pub skip_reason: Option<String>,
+    pub position: String,
+    pub depth: u32,
+    pub token_count: usize,
+    pub content_preview: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct MacroEffectInspect {
+    pub macro_name: String,
+    pub raw: String,
+    pub resolved: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct RegexEffectInspect {
+    pub script_name: String,
+    pub placement: String,
+    pub matched: bool,
+    pub before_preview: String,
+    pub after_preview: String,
+}
+
+/// `POST /api/v1/prompt/assemble` answer.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PromptAssemble {
+    #[serde(default)]
+    pub messages: Vec<AssembledMessage>,
+    #[serde(default)]
+    pub total_tokens: usize,
+    #[serde(default)]
+    pub max_context: usize,
+    #[serde(default)]
+    pub preset_entries: Vec<PresetEntryInspector>,
+    #[serde(default)]
+    pub world_info_entries: Vec<WorldInfoEntryInspector>,
+    #[serde(default)]
+    pub macro_effects: Vec<MacroEffectInspect>,
+    #[serde(default)]
+    pub regex_effects: Vec<RegexEffectInspect>,
+    #[serde(default)]
+    pub wire_payload_preview: Value,
+    /// Older server shape nests the prompt under `prompt`.
+    #[serde(default)]
+    pub prompt: Option<PromptPart>,
+    /// Token breakdown (the server puts `max_context` here).
+    #[serde(default)]
+    pub breakdown: Option<PromptBreakdown>,
+}
+
+impl PromptAssemble {
+    /// Normalizes nested `prompt` / `breakdown` fields into the top-level view.
+    pub fn normalized(mut self) -> Self {
+        if let Some(part) = self.prompt.take() {
+            if self.messages.is_empty() {
+                self.messages = part.messages;
+            }
+            if self.total_tokens == 0 {
+                self.total_tokens = part.total_tokens;
+            }
+            if self.max_context == 0 {
+                self.max_context = part.max_context;
+            }
+        }
+        if self.max_context == 0
+            && let Some(breakdown) = self.breakdown.take()
+        {
+            self.max_context = breakdown.max_context;
+        }
+        self
+    }
 }
 
 /// One topic of a Cherry Studio import preview/result.
@@ -736,6 +1076,9 @@ impl Client {
             ("PATCH", Some(body)) => {
                 prepared(self.call.patch(&url), &self.authorization, write).send_json(body)
             }
+            ("PUT", Some(body)) => {
+                prepared(self.call.put(&url), &self.authorization, write).send_json(body)
+            }
             ("POST", None) => prepared(self.call.post(&url), &self.authorization, write)
                 .send_empty(),
             _ => prepared(self.call.get(&url), &self.authorization, false).call(),
@@ -803,13 +1146,85 @@ impl Client {
         )
     }
 
-    /// `GET /api/v1/chats/{character}/{file}`
+    /// `GET /api/v1/chats/{character}/{file}` (full chat).
     pub fn chat(&self, character: &str, file: &str) -> Result<Chat, ApiError> {
+        self.chat_page(character, file, None, None)
+    }
+
+    /// `GET /api/v1/chats/{character}/{file}?tail=&before=` (windowed chat).
+    pub fn chat_page(
+        &self,
+        character: &str,
+        file: &str,
+        tail: Option<usize>,
+        before: Option<usize>,
+    ) -> Result<Chat, ApiError> {
+        let mut query = Vec::new();
+        if let Some(tail) = tail {
+            query.push(format!("tail={tail}"));
+        }
+        if let Some(before) = before {
+            query.push(format!("before={before}"));
+        }
+        let suffix = if query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", query.join("&"))
+        };
         self.json(
             "GET",
-            &format!("/api/v1/chats/{}/{}", enc(character), enc(file)),
+            &format!("/api/v1/chats/{}/{}{suffix}", enc(character), enc(file)),
             None,
         )
+    }
+
+    /// `PUT /api/v1/chats/{character}/{file}` with an optional `base_hash`.
+    pub fn save_chat(
+        &self,
+        character: &str,
+        file: &str,
+        messages: &[Message],
+        base_hash: Option<&str>,
+        user_name: Option<&str>,
+        chat_metadata: Option<&Value>,
+    ) -> Result<SavedChat, ApiError> {
+        let body = save_chat_body(messages, base_hash, user_name, chat_metadata);
+        self.json(
+            "PUT",
+            &format!("/api/v1/chats/{}/{}", enc(character), enc(file)),
+            Some(&body),
+        )
+    }
+
+    /// `POST /api/v1/chats/checkpoint`
+    pub fn checkpoint(&self, request: &CheckpointRequest) -> Result<CheckpointResponse, ApiError> {
+        let body = serde_json::to_value(request)
+            .map_err(|error| ApiError::transport(error.to_string()))?;
+        self.json("POST", "/api/v1/chats/checkpoint", Some(&body))
+    }
+
+    /// `GET /api/v1/interactive/cards?character=&chat=`
+    pub fn cards(&self, character: &str, chat: &str) -> Result<WidgetCardsResponse, ApiError> {
+        self.json(
+            "GET",
+            &format!(
+                "/api/v1/interactive/cards?character={}&chat={}",
+                enc(character),
+                enc(chat)
+            ),
+            None,
+        )
+    }
+
+    /// `POST /api/v1/interactive/events`
+    pub fn post_interactive_event(&self, body: &Value) -> Result<Value, ApiError> {
+        self.json("POST", "/api/v1/interactive/events", Some(body))
+    }
+
+    /// `POST /api/v1/prompt/assemble`
+    pub fn assemble_prompt(&self, body: &Value) -> Result<PromptAssemble, ApiError> {
+        self.json::<PromptAssemble>("POST", "/api/v1/prompt/assemble", Some(body))
+            .map(PromptAssemble::normalized)
     }
 
     /// `POST /api/v1/chats/{character}`; the server seeds the greeting.
@@ -935,19 +1350,28 @@ impl Client {
         self.json("POST", "/api/v1/interactive/events/consume", Some(&body))
     }
 
-    /// `GET /api/v1/events`: the global SSE feed. Carries `resource_changed`
-    /// when another device (or the server) edits characters, chats, settings,
-    /// connections or presets. Runs until `cancel` is raised or the socket
-    /// closes; callers reconnect while active. `connected` fires once after
-    /// the HTTP stream is accepted, before any event is read.
+    /// `GET /api/v1/events?since_revision=<N>` (+ `Last-Event-ID`): the global
+    /// SSE feed. Carries `resource_changed` when another device (or the
+    /// server) edits characters, chats, settings, connections or presets.
+    /// Runs until `cancel` is raised or the socket closes; callers reconnect
+    /// while active. `connected` fires once after the HTTP stream is accepted,
+    /// before any event is read.
     pub fn stream_events(
         &self,
+        since_revision: Option<u64>,
         cancel: &std::sync::atomic::AtomicBool,
         mut deliver: impl FnMut(GlobalEvent),
         mut connected: impl FnMut(),
     ) -> Result<(), ApiError> {
-        let url = format!("{}/api/v1/events", self.base);
+        let url = match since_revision {
+            Some(revision) => format!("{}/api/v1/events?since_revision={revision}", self.base),
+            None => format!("{}/api/v1/events", self.base),
+        };
         let request = prepared(self.stream.get(&url), &self.authorization, false);
+        let request = match since_revision {
+            Some(revision) => request.header("Last-Event-ID", &revision.to_string()),
+            None => request,
+        };
         let response = request.call().map_err(ApiError::from)?;
         if !(200..300).contains(&response.status().as_u16()) {
             let status = response.status().as_u16();
@@ -1172,6 +1596,7 @@ mod tests {
                 status: Some(409),
                 code: "conflict".to_string(),
                 message: "A generation is already running".to_string(),
+                details: None,
             }
         );
         assert_eq!(ApiError::from_body(502, "<html>").code, "http");
@@ -1786,6 +2211,7 @@ mod tests {
                 action: "updated".to_string(),
                 target: Some("c.jsonl".to_string()),
                 origin_client_id: Some("pc-1".to_string()),
+                generation_id: None,
                 timestamp: "t".to_string(),
                 revision: Some(4),
             })
@@ -1805,5 +2231,206 @@ mod tests {
             }) if id == "phone-2" && target == "user"
         ));
         assert!(GlobalEvent::parse(&SseMessage { event: None, data: "{}".into() }).is_none());
+    }
+
+    #[test]
+    fn conflict_details_parse_current_hash_and_latest_messages() {
+        let error = ApiError::from_body(
+            409,
+            r#"{"error":{"code":"conflict","message":"Chat was modified on another device","details":{"current_hash":"h2","latest_metadata":{"chat_id":9},"latest_messages":[{"name":"Alice","mes":"new","is_user":false,"message_id":"m-2"}]}}}"#,
+        );
+        assert_eq!(error.status, Some(409));
+        let conflict = error.conflict().expect("409 details parse");
+        assert_eq!(conflict.current_hash, "h2");
+        assert_eq!(conflict.latest_metadata["chat_id"], 9);
+        assert_eq!(conflict.latest_messages.len(), 1);
+        assert_eq!(conflict.latest_messages[0].mes, "new");
+        assert_eq!(conflict.latest_messages[0].message_id(), "m-2");
+        assert!(
+            ApiError::from_body(
+                400,
+                r#"{"error":{"code":"bad_request","message":"nope"}}"#
+            )
+            .conflict()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn widget_cards_parse_badges_rows_and_actions() {
+        let cards: WidgetCardsResponse = serde_json::from_value(json!({
+            "version": 5,
+            "pending_event_count": 2,
+            "cards": [{
+                "id": "stats",
+                "kind": "stats",
+                "title": "冒险者",
+                "subtitle": "第 2 层",
+                "version": 5,
+                "badges": [{ "label": "HP", "value": "12/15", "tone": "warning" }],
+                "rows": [{ "key": "金币", "value": "30", "tone": "accent" }],
+                "actions": [{
+                    "id": "attack",
+                    "label": "攻击",
+                    "event_type": "interactive_event",
+                    "summary": "挥剑",
+                    "payload": { "source": "native_cards", "event": "attack", "summary": "挥剑" },
+                    "tone": "danger"
+                }]
+            }]
+        }))
+        .unwrap();
+        assert_eq!(cards.version, 5);
+        assert_eq!(cards.pending_event_count, 2);
+        let card = &cards.cards[0];
+        assert_eq!(card.subtitle.as_deref(), Some("第 2 层"));
+        assert_eq!(card.badges[0].tone, "warning");
+        assert_eq!(card.rows[0].tone.as_deref(), Some("accent"));
+        assert_eq!(card.actions[0].event_type, "interactive_event");
+        assert_eq!(card.actions[0].payload["event"], "attack");
+        assert_eq!(card.actions[0].tone.as_deref(), Some("danger"));
+    }
+
+    #[test]
+    fn checkpoint_request_and_response_round_trip() {
+        let request = CheckpointRequest {
+            character: "Alice".to_string(),
+            chat_file: "story.jsonl".to_string(),
+            keep_until_index: 4,
+            save_branch: true,
+            branch_label: Some("before-boss".to_string()),
+        };
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({
+                "character": "Alice",
+                "chat_file": "story.jsonl",
+                "keep_until_index": 4,
+                "save_branch": true,
+                "branch_label": "before-boss"
+            })
+        );
+        let response: CheckpointResponse = serde_json::from_value(json!({
+            "restored": true,
+            "character": "Alice",
+            "chat_file": "story.jsonl",
+            "remaining_messages": 5,
+            "chat_hash": "abc",
+            "branch_file": "story-branch.jsonl"
+        }))
+        .unwrap();
+        assert!(response.restored);
+        assert_eq!(response.remaining_messages, 5);
+        assert_eq!(response.branch_file.as_deref(), Some("story-branch.jsonl"));
+    }
+
+    #[test]
+    fn save_chat_body_carries_base_hash_and_message_ids() {
+        let messages = vec![Message {
+            name: "Alice".to_string(),
+            mes: "hi".to_string(),
+            message_id: "m-1".to_string(),
+            ..Message::default()
+        }];
+        let body = save_chat_body(
+            &messages,
+            Some("hash-1"),
+            Some("Bob"),
+            Some(&json!({ "chat_id": 3 })),
+        );
+        assert_eq!(body["base_hash"], "hash-1");
+        assert_eq!(body["user_name"], "Bob");
+        assert_eq!(body["chat_metadata"]["chat_id"], 3);
+        assert_eq!(body["messages"][0]["mes"], "hi");
+        assert_eq!(body["messages"][0]["additional"]["message_id"], "m-1");
+        let bare = save_chat_body(&messages, None, None, None);
+        assert!(bare.get("base_hash").is_none());
+    }
+
+    #[test]
+    fn prompt_assemble_normalizes_breakdown_max_context() {
+        let prompt: PromptAssemble = serde_json::from_value::<PromptAssemble>(json!({
+            "messages": [{ "role": "system", "content": "hello" }],
+            "total_tokens": 12,
+            "breakdown": { "system": 12, "max_context": 4096, "total": 12 },
+            "preset_entries": [{
+                "identifier": "main", "name": "Main", "role": "system",
+                "enabled": true, "activated": true, "skip_reason": null,
+                "injection_position": 0, "injection_depth": 0,
+                "token_count": 12, "content_preview": "hello"
+            }],
+            "world_info_entries": [],
+            "macro_effects": [],
+            "regex_effects": [],
+            "wire_payload_preview": { "model": "m" }
+        }))
+        .unwrap()
+        .normalized();
+        assert_eq!(prompt.max_context, 4096);
+        assert_eq!(prompt.total_tokens, 12);
+        assert_eq!(prompt.messages[0].role, "system");
+        assert_eq!(prompt.preset_entries[0].identifier, "main");
+        assert_eq!(prompt.wire_payload_preview["model"], "m");
+    }
+
+    #[test]
+    fn save_chat_sends_put_with_base_hash() {
+        let (address, requests) =
+            answer(r#"{"saved":true,"file_name":"c.jsonl","chat_hash":"h2"}"#);
+        let client = client(&address);
+        let saved = client
+            .save_chat(
+                "Alice",
+                "c.jsonl",
+                &[Message {
+                    name: "Alice".to_string(),
+                    mes: "hi".to_string(),
+                    ..Message::default()
+                }],
+                Some("h1"),
+                Some("Bob"),
+                None,
+            )
+            .unwrap();
+        assert!(saved.saved);
+        assert_eq!(saved.chat_hash, "h2");
+        drop(client);
+        let (head, body) = requests.try_recv().unwrap();
+        assert!(head.starts_with("put /api/v1/chats/alice/c.jsonl "));
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["base_hash"], "h1");
+        assert_eq!(body["messages"][0]["mes"], "hi");
+    }
+
+    #[test]
+    fn events_stream_sends_since_revision_and_last_event_id_and_parses_resync() {
+        let (address, request) = serve(
+            "event: resync\ndata: {\"reason\":\"history_gap\",\"current_revision\":12}\n\n",
+        );
+        let client = client(&address);
+        let mut events = Vec::new();
+        client
+            .stream_events(
+                Some(7),
+                &AtomicBool::new(false),
+                |event| events.push(event),
+                || {},
+            )
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![GlobalEvent::Resync {
+                current_revision: Some(12)
+            }]
+        );
+        let request = request.recv().unwrap().to_lowercase();
+        assert!(
+            request.starts_with("get /api/v1/events?since_revision=7 "),
+            "request line: {request}"
+        );
+        assert!(
+            request.contains("last-event-id: 7"),
+            "request headers: {request}"
+        );
     }
 }

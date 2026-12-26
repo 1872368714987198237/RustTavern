@@ -12,9 +12,10 @@ use serde_json::Value;
 
 use crate::api::{
     ApiError, Assistant, BackupCreated, BackupItem, BackupRestored, BackupsList, Character, Chat,
-    ChatSummary, CherryImportSummary, Client, Connection, Connections, DiceResult, DiceRoll,
-    GlobalEvent, InteractiveState, Message, MessageExtra, QuickSwitch, ReactionMode,
-    ResourceChanged, Rolled, Started, StreamFrame, ToolRun,
+    ChatSummary, CheckpointRequest, CheckpointResponse, CherryImportSummary, Client, Connection,
+    Connections, DiceResult, DiceRoll, GlobalEvent, InteractiveState, Message, MessageExtra,
+    PromptAssemble, QuickSwitch, ReactionMode, ResourceChanged, Rolled, SavedChat, Started,
+    StreamFrame, ToolRun, WidgetCardAction, WidgetCardsResponse,
 };
 
 /// Reasoning efforts offered in the quick-switch menu; `""` is the server's
@@ -137,6 +138,58 @@ pub enum JobKind {
     OpenChat {
         character: String,
         file: String,
+        tail: usize,
+    },
+    /// Loads the window before `before` (`GET /api/v1/chats/...?tail=&before=`).
+    LoadEarlier {
+        character: String,
+        file: String,
+        before: usize,
+    },
+    /// Full-chat read, local edit, then `PUT` with `base_hash`.
+    EditMessage {
+        character: String,
+        file: String,
+        index: usize,
+        text: String,
+        base_hash: String,
+    },
+    /// Full-chat read, local delete, then `PUT` with `base_hash`.
+    DeleteMessage {
+        character: String,
+        file: String,
+        index: usize,
+        base_hash: String,
+    },
+    /// `PUT /api/v1/chats/{character}/{file}` with explicit messages.
+    SaveChat {
+        character: String,
+        file: String,
+        messages: Vec<Message>,
+        base_hash: Option<String>,
+        user_name: Option<String>,
+        chat_metadata: Option<Value>,
+    },
+    Checkpoint {
+        character: String,
+        chat_file: String,
+        keep_until_index: usize,
+        save_branch: bool,
+        branch_label: Option<String>,
+        follow_up: Option<String>,
+    },
+    Cards {
+        character: String,
+        chat: String,
+    },
+    WidgetEvent {
+        body: Value,
+    },
+    PromptAssemble {
+        character: String,
+        chat: String,
+        preset: Option<String>,
+        generation_type: String,
     },
     NewChat(String),
     Start {
@@ -217,6 +270,31 @@ pub enum Effect {
         file: String,
         result: Result<Chat, ApiError>,
     },
+    Earlier {
+        file: String,
+        result: Result<Chat, ApiError>,
+    },
+    MessageSaved {
+        file: String,
+        result: Result<SavedChat, ApiError>,
+        local_messages: Vec<Message>,
+    },
+    Saved {
+        file: String,
+        result: Result<SavedChat, ApiError>,
+        local_messages: Vec<Message>,
+    },
+    Checkpoint {
+        file: String,
+        result: Result<CheckpointResponse, ApiError>,
+        follow_up: Option<String>,
+    },
+    Cards {
+        file: String,
+        result: Result<WidgetCardsResponse, ApiError>,
+    },
+    WidgetEvent(Result<Value, ApiError>),
+    Prompt(Result<PromptAssemble, ApiError>),
     NewChat(Result<Chat, ApiError>),
     Started(Result<Started, ApiError>),
     Stream(StreamFrame),
@@ -273,6 +351,51 @@ pub struct Live {
     pub runs: Vec<ToolRun>,
     /// Set while an auto-retry countdown is pending; cleared on the next delta.
     pub retry: Option<RetryNotice>,
+    /// True when another device started this generation and we follow it
+    /// read-only (stopping still aborts it on the server).
+    pub remote: bool,
+}
+
+/// A 409 conflict on save: the server's latest chat plus the local messages
+/// that failed to save, kept until the user picks a resolution.
+#[derive(Debug, Clone)]
+pub struct ChatConflictState {
+    pub file: String,
+    pub current_hash: String,
+    pub latest_metadata: Value,
+    pub latest_messages: Vec<Message>,
+    pub local_messages: Vec<Message>,
+}
+
+/// Tabs of the right-hand prompt & payload inspector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PromptTab {
+    #[default]
+    Timeline,
+    Preset,
+    WorldInfo,
+    MacroRegex,
+    Raw,
+}
+
+impl PromptTab {
+    pub const ALL: [PromptTab; 5] = [
+        PromptTab::Timeline,
+        PromptTab::Preset,
+        PromptTab::WorldInfo,
+        PromptTab::MacroRegex,
+        PromptTab::Raw,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Timeline => "时间线",
+            Self::Preset => "预设条目",
+            Self::WorldInfo => "世界书",
+            Self::MacroRegex => "宏与正则",
+            Self::Raw => "原始载荷",
+        }
+    }
 }
 
 /// The dice tray of the interactive panel.
@@ -295,6 +418,7 @@ pub enum Modal {
     Settings,
     Backups,
     CherryImport,
+    EditMessage,
 }
 
 /// Sends an effect to the view and wakes it through the async channel. Only
@@ -337,8 +461,20 @@ pub struct App {
     pub connections: Option<Connections>,
     /// The interactive state of the open chat.
     pub interactive: Option<InteractiveState>,
+    /// Native structured widget cards (`GET /api/v1/interactive/cards`).
+    pub cards: Option<WidgetCardsResponse>,
     /// Whether the right-hand interactive panel is shown.
     pub panel: bool,
+    /// Whether the right-hand prompt & payload inspector is shown.
+    pub prompt_panel: bool,
+    /// Last assembled prompt (`POST /api/v1/prompt/assemble`).
+    pub prompt: Option<PromptAssemble>,
+    pub prompt_tab: PromptTab,
+    /// Pending 409 save conflict for the open chat.
+    pub conflict: Option<ChatConflictState>,
+    /// Last `/api/v1/events` revision seen; sent on reconnect.
+    pub last_revision: u64,
+    revision: Arc<std::sync::atomic::AtomicU64>,
     pub tray: Tray,
     /// Sent as `enable_tools` with every generation.
     pub enable_tools: bool,
@@ -417,7 +553,14 @@ impl App {
             modal: Modal::None,
             connections: None,
             interactive: None,
+            cards: None,
             panel: false,
+            prompt_panel: false,
+            prompt: None,
+            prompt_tab: PromptTab::default(),
+            conflict: None,
+            last_revision: 0,
+            revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             tray: Tray {
                 record_event: true,
                 ..Tray::default()
@@ -496,6 +639,38 @@ impl App {
 
     pub fn toggle_panel(&mut self) {
         self.panel = !self.panel;
+        if self.panel {
+            self.prompt_panel = false;
+        }
+    }
+
+    /// Opens or closes the right-hand prompt & payload inspector.
+    pub fn toggle_prompt_panel(&mut self) {
+        if self.prompt_panel {
+            self.prompt_panel = false;
+        } else {
+            self.prompt_panel = true;
+            self.panel = false;
+            self.refresh_prompt();
+        }
+    }
+
+    pub fn set_prompt_tab(&mut self, tab: PromptTab) {
+        self.prompt_tab = tab;
+    }
+
+    /// `POST /api/v1/prompt/assemble` for the open chat.
+    pub fn refresh_prompt(&mut self) {
+        let Some((character, chat)) = self.scope() else {
+            self.notify("先打开一个聊天再查看提示词", true);
+            return;
+        };
+        self.post(JobKind::PromptAssemble {
+            character,
+            chat,
+            preset: self.preset().map(str::to_string),
+            generation_type: "normal".to_string(),
+        });
     }
 
     /// Character and chat of the open conversation, when both are known.
@@ -530,10 +705,14 @@ impl App {
         }));
     }
 
-    /// Reads the interactive state of the open chat again.
+    /// Reads the interactive state and native cards of the open chat again.
     pub fn refresh_state(&mut self) {
         if let Some((character, chat)) = self.scope() {
-            self.post(JobKind::State { character, chat });
+            self.post(JobKind::State {
+                character: character.clone(),
+                chat: chat.clone(),
+            });
+            self.post(JobKind::Cards { character, chat });
         }
     }
 
@@ -662,6 +841,7 @@ impl App {
         self.event_connection = Some(identity);
         let connection = self.connection.clone();
         let tx = self.effect_tx.clone();
+        let revision = self.revision.clone();
         let spawned = std::thread::Builder::new()
             .name("rusttavern-events".to_string())
             .spawn(move || {
@@ -670,12 +850,25 @@ impl App {
                     let connected_tx = tx.clone();
                     let reconnecting = attempt > 0;
                     let mut connected_now = false;
+                    let since = revision.load(Ordering::Relaxed);
+                    let since = (since > 0).then_some(since);
                     let result = Client::new(&connection).stream_events(
+                        since,
                         &cancel,
-                        |event| {
-                            if let GlobalEvent::ResourceChanged(changed) = event {
+                        |event| match event {
+                            GlobalEvent::ResourceChanged(changed) => {
+                                if let Some(rev) = changed.revision {
+                                    revision.fetch_max(rev, Ordering::Relaxed);
+                                }
                                 tx.send(Effect::Remote(changed));
                             }
+                            GlobalEvent::Resync { current_revision } => {
+                                if let Some(rev) = current_revision {
+                                    revision.fetch_max(rev, Ordering::Relaxed);
+                                }
+                                tx.send(Effect::Remote(resync_event()));
+                            }
+                            GlobalEvent::Other { .. } => {}
                         },
                         || {
                             connected_now = true;
@@ -780,6 +973,9 @@ impl App {
         self.modal = Modal::None;
         self.chat = None;
         self.interactive = None;
+        self.cards = None;
+        self.prompt = None;
+        self.conflict = None;
         self.chats.clear();
         self.characters.clear();
         self.selected = None;
@@ -787,6 +983,9 @@ impl App {
         self.live = None;
         self.backups.clear();
         self.backups_error = None;
+        self.last_revision = 0;
+        self.revision
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.connect();
     }
 
@@ -846,6 +1045,9 @@ impl App {
         self.selected = Some(index);
         self.chat = None;
         self.interactive = None;
+        self.cards = None;
+        self.prompt = None;
+        self.conflict = None;
         self.chat_file = None;
         self.live = None;
         self.optimistic = None;
@@ -860,12 +1062,162 @@ impl App {
         self.chat_file = Some(file.to_string());
         self.chat = None;
         self.interactive = None;
+        self.cards = None;
+        self.prompt = None;
+        self.conflict = None;
         self.live = None;
         self.optimistic = None;
         self.post(JobKind::OpenChat {
             character,
             file: file.to_string(),
+            tail: 80,
         });
+    }
+
+    /// Loads the page before the current tail window (`?tail=80&before=`).
+    pub fn load_earlier(&mut self) {
+        let Some((character, file)) = self.scope() else {
+            return;
+        };
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        if !chat.has_more || chat.offset == 0 {
+            return;
+        }
+        self.post(JobKind::LoadEarlier {
+            character,
+            file,
+            before: chat.offset,
+        });
+    }
+
+    /// Opens the inline edit dialog for a stored message (absolute index).
+    pub fn edit_message(&mut self, index: usize, text: String) {
+        let Some((character, file)) = self.scope() else {
+            return;
+        };
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        self.post(JobKind::EditMessage {
+            character,
+            file,
+            index,
+            text,
+            base_hash: chat.chat_hash.clone(),
+        });
+    }
+
+    /// Deletes a stored message (absolute index) and saves with `base_hash`.
+    pub fn delete_message(&mut self, index: usize) {
+        let Some((character, file)) = self.scope() else {
+            return;
+        };
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        self.post(JobKind::DeleteMessage {
+            character,
+            file,
+            index,
+            base_hash: chat.chat_hash.clone(),
+        });
+    }
+
+    /// Swipes an assistant message or regenerates after a user message.
+    pub fn reroll_message(&mut self, index: usize, is_user: bool) {
+        self.checkpoint_then(index, false, if is_user { "regenerate" } else { "swipe" });
+    }
+
+    /// Continues the conversation from a stored message.
+    pub fn continue_from(&mut self, index: usize) {
+        self.checkpoint_then(index, false, "continue");
+    }
+
+    /// 「回档到此并存分支」: truncate through `index` and save a branch file.
+    pub fn checkpoint_to(&mut self, index: usize) {
+        self.checkpoint_then(index, true, "");
+    }
+
+    fn checkpoint_then(&mut self, index: usize, save_branch: bool, follow_up: &str) {
+        if self.live.is_some() {
+            self.notify("生成进行中，先按停止", true);
+            return;
+        }
+        let Some((character, chat_file)) = self.scope() else {
+            return;
+        };
+        self.post(JobKind::Checkpoint {
+            character,
+            chat_file,
+            keep_until_index: index,
+            save_branch,
+            branch_label: None,
+            follow_up: (!follow_up.is_empty()).then(|| follow_up.to_string()),
+        });
+    }
+
+    /// Conflict action 「加载最新」: drop the conflict and re-read the chat.
+    pub fn resolve_conflict_latest(&mut self) {
+        self.conflict = None;
+        self.refresh_chat();
+    }
+
+    /// Conflict action 「保留本地覆盖」: PUT local messages with `current_hash`.
+    pub fn resolve_conflict_overwrite(&mut self) {
+        let Some(conflict) = self.conflict.clone() else {
+            return;
+        };
+        let Some((character, file)) = self.scope() else {
+            return;
+        };
+        let (user_name, chat_metadata) = self
+            .chat
+            .as_ref()
+            .map(|chat| (Some(chat.user_name.clone()), Some(chat.chat_metadata.clone())))
+            .unwrap_or((None, None));
+        self.post(JobKind::SaveChat {
+            character,
+            file,
+            messages: conflict.local_messages,
+            base_hash: Some(conflict.current_hash),
+            user_name,
+            chat_metadata,
+        });
+    }
+
+    /// Conflict action 「另存分支」: write the local version to a new chat file.
+    pub fn resolve_conflict_branch(&mut self) {
+        let Some(conflict) = self.conflict.clone() else {
+            return;
+        };
+        let Some((character, file)) = self.scope() else {
+            return;
+        };
+        let branch = branch_file_name(&file);
+        let (user_name, chat_metadata) = self
+            .chat
+            .as_ref()
+            .map(|chat| (Some(chat.user_name.clone()), Some(chat.chat_metadata.clone())))
+            .unwrap_or((None, None));
+        self.post(JobKind::SaveChat {
+            character,
+            file: branch,
+            messages: conflict.local_messages,
+            base_hash: None,
+            user_name,
+            chat_metadata,
+        });
+    }
+
+    /// Runs a native widget card action (`POST /api/v1/interactive/events`).
+    pub fn trigger_card_action(&mut self, action: &WidgetCardAction) {
+        let Some((character, chat)) = self.scope() else {
+            return;
+        };
+        let body = card_event_body(action, &character, &chat);
+        self.post(JobKind::WidgetEvent { body });
     }
 
     pub fn new_chat(&mut self) {
@@ -904,6 +1256,12 @@ impl App {
 
     /// Starts a generation; `text` is the user message of a `normal` send.
     pub fn start(&mut self, text: Option<String>) {
+        self.start_operation(self.operation, text);
+    }
+
+    /// Starts a generation with an explicit operation (message actions use
+    /// `swipe`, `regenerate` and `continue` directly).
+    fn start_operation(&mut self, operation: &str, text: Option<String>) {
         if self.live.is_some() {
             self.notify("生成进行中，先按停止", true);
             return;
@@ -916,7 +1274,7 @@ impl App {
             return;
         };
         if let (Some(text), Some(history)) = (text.clone(), self.chat.as_mut())
-            && self.operation == "normal"
+            && operation == "normal"
         {
             history.messages.push(Message {
                 name: if history.user_name.is_empty() {
@@ -930,11 +1288,11 @@ impl App {
             });
             self.optimistic = Some(history.messages.len() - 1);
         }
-        let text = text.filter(|_| self.operation == "normal");
+        let text = text.filter(|_| operation == "normal");
         self.post(JobKind::Start {
             character,
             chat,
-            operation: self.operation.to_string(),
+            operation: operation.to_string(),
             text,
             tools: self.enable_tools,
         });
@@ -954,6 +1312,24 @@ impl App {
             generation_id,
             estimated_prompt_tokens,
         } = started;
+        self.follow_stream(generation_id, estimated_prompt_tokens, false);
+    }
+
+    /// Follows another device's live generation read-only, so this desktop
+    /// watches the phone's reply through the same 33 ms coalescer.
+    fn follow_remote(&mut self, generation_id: &str) {
+        if self.live.is_some() {
+            return;
+        }
+        self.follow_stream(generation_id.to_string(), 0, true);
+    }
+
+    fn follow_stream(
+        &mut self,
+        generation_id: String,
+        estimated_prompt_tokens: usize,
+        remote: bool,
+    ) {
         let connection = self.connection.clone();
         let tx = self.effect_tx.clone();
         self.live = Some(Live {
@@ -963,6 +1339,7 @@ impl App {
             reasoning: String::new(),
             runs: Vec::new(),
             retry: None,
+            remote,
         });
         std::thread::Builder::new()
             .name("rusttavern-stream".to_string())
@@ -1085,6 +1462,80 @@ impl App {
                 }
                 Err(error) => self.notify(error.to_string(), true),
             },
+            Effect::Earlier { file, result } => match result {
+                Ok(page) => {
+                    if self.chat_file.as_deref() == Some(file.as_str())
+                        && let Some(chat) = &mut self.chat
+                    {
+                        let mut messages = page.messages;
+                        messages.append(&mut chat.messages);
+                        chat.messages = messages;
+                        chat.offset = page.offset;
+                        chat.has_more = page.has_more;
+                        chat.total_messages = page.total_messages;
+                        if !page.chat_hash.is_empty() {
+                            chat.chat_hash = page.chat_hash;
+                        }
+                    }
+                }
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::MessageSaved {
+                file,
+                result,
+                local_messages,
+            }
+            | Effect::Saved {
+                file,
+                result,
+                local_messages,
+            } => self.apply_saved(file, result, local_messages),
+            Effect::Checkpoint {
+                file,
+                result,
+                follow_up,
+            } => match result {
+                Ok(response) => {
+                    if let Some(branch) = &response.branch_file {
+                        self.notify(format!("已回档并存分支：{branch}"), false);
+                        if let Some(character) = self.character().map(|c| c.name.clone()) {
+                            self.post(JobKind::Chats(character));
+                        }
+                    } else {
+                        self.notify(
+                            format!("已回档，保留 {} 条消息", response.remaining_messages),
+                            false,
+                        );
+                    }
+                    if self.chat_file.as_deref() == Some(file.as_str())
+                        && let Some(chat) = &mut self.chat
+                    {
+                        chat.chat_hash = response.chat_hash;
+                    }
+                    self.refresh_chat();
+                    self.refresh_state();
+                    if let Some(operation) = follow_up {
+                        self.start_operation(&operation, None);
+                    }
+                }
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::Cards { file, result } => match result {
+                Ok(cards) => {
+                    if self.chat_file.as_deref() == Some(file.as_str()) {
+                        self.cards = Some(cards);
+                    }
+                }
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::WidgetEvent(result) => match result {
+                Ok(_) => self.refresh_state(),
+                Err(error) => self.notify(error.to_string(), true),
+            },
+            Effect::Prompt(result) => match result {
+                Ok(prompt) => self.prompt = Some(prompt),
+                Err(error) => self.notify(error.to_string(), true),
+            },
             Effect::Dice(Ok(rolled)) => {
                 self.tray.last = Some(rolled.result);
                 if rolled.widget_event.is_some() {
@@ -1188,8 +1639,10 @@ impl App {
                     None => self.composer = text,
                     Some(index) => {
                         let reasoning = (!live.reasoning.is_empty()).then_some(live.reasoning);
-                        if let Some(history) = &mut self.chat {
-                            land(history, index, text, reasoning);
+                        if let Some(history) = &mut self.chat
+                            && index >= history.offset
+                        {
+                            land(history, index - history.offset, text, reasoning);
                         }
                     }
                 }
@@ -1315,6 +1768,9 @@ impl App {
     /// Refreshes the affected slice when another device edits data, skipping
     /// our own echo. Zero polling: only arrives on real `resource_changed`.
     fn apply_remote_change(&mut self, changed: ResourceChanged) {
+        if let Some(revision) = changed.revision {
+            self.last_revision = self.last_revision.max(revision);
+        }
         if changed.origin_client_id.as_deref() == Some(crate::api::client_id()) {
             return;
         }
@@ -1341,11 +1797,25 @@ impl App {
                 if let Some(character) = target_character {
                     self.post(JobKind::Chats(character.to_string()));
                 }
-                if chat_target_touches_open(
+                let touches_open = chat_target_touches_open(
                     changed.target.as_deref(),
                     current_character.as_deref(),
                     current_file.as_deref(),
-                ) {
+                );
+                if changed.action == "generation_started" {
+                    // Another device started a reply in the open chat: follow
+                    // its stream read-only so this desktop watches it live.
+                    if touches_open
+                        && let Some(generation_id) = changed
+                            .generation_id
+                            .as_deref()
+                            .filter(|id| !id.is_empty())
+                    {
+                        self.follow_remote(generation_id);
+                    }
+                    return;
+                }
+                if touches_open {
                     self.refresh_chat();
                     self.refresh_state();
                 }
@@ -1355,9 +1825,63 @@ impl App {
                     self.refresh_backups();
                 }
             }
-            // worldinfo / groups / personas / regex and future resources are
-            // not modelled by this client; refresh the visible slices safely.
+            "interactive" | "state" | "cards" => self.refresh_state(),
+            "worldinfo" | "group" | "groups" | "variables" | "quick_replies" | "extensions" => {
+                self.refresh_active();
+                if self.prompt_panel {
+                    self.refresh_prompt();
+                }
+            }
+            // personas / regex and future resources are not modelled by this
+            // client; refresh the visible slices safely.
             _ => self.refresh_active(),
+        }
+    }
+
+    /// Applies the answer of a `PUT /api/v1/chats/...`: a save or a 409
+    /// conflict that the inline conflict bar resolves.
+    fn apply_saved(
+        &mut self,
+        file: String,
+        result: Result<SavedChat, ApiError>,
+        local_messages: Vec<Message>,
+    ) {
+        match result {
+            Ok(saved) => {
+                let is_branch = saved.file_name != file;
+                self.conflict = None;
+                if is_branch {
+                    self.notify(format!("已另存分支：{}", saved.file_name), false);
+                    if let Some(character) = self.character().map(|c| c.name.clone()) {
+                        self.post(JobKind::Chats(character));
+                    }
+                    return;
+                }
+                if let Some(chat) = &mut self.chat
+                    && self.chat_file.as_deref() == Some(file.as_str())
+                {
+                    chat.chat_hash = saved.chat_hash;
+                }
+                self.notify("已保存", false);
+                self.refresh_chat();
+                self.refresh_state();
+            }
+            Err(error) => {
+                if let Some(conflict) = error.conflict()
+                    && self.chat_file.as_deref() == Some(file.as_str())
+                {
+                    self.conflict = Some(ChatConflictState {
+                        file,
+                        current_hash: conflict.current_hash,
+                        latest_metadata: conflict.latest_metadata,
+                        latest_messages: conflict.latest_messages,
+                        local_messages,
+                    });
+                    self.notify("检测到冲突：聊天已在其他设备更新", true);
+                    return;
+                }
+                self.notify(error.to_string(), true);
+            }
         }
     }
 
@@ -1420,9 +1944,14 @@ impl App {
 
     fn refresh_chat(&mut self) {
         if let (Some(character), Some(file)) = (self.character(), self.chat_file.clone()) {
+            let tail = self
+                .chat
+                .as_ref()
+                .map_or(80, |chat| (chat.offset + chat.messages.len()).max(80));
             self.post(JobKind::OpenChat {
                 character: character.name.clone(),
                 file,
+                tail,
             });
         }
     }
@@ -1436,8 +1965,53 @@ fn resync_event() -> ResourceChanged {
         action: "reconnected".to_string(),
         target: None,
         origin_client_id: None,
+        generation_id: None,
         timestamp: String::new(),
         revision: None,
+    }
+}
+
+/// Branch chat file next to `file`: `<stem>-branch-<unix_secs>.jsonl`.
+fn branch_file_name(file: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let stem = file.strip_suffix(".jsonl").unwrap_or(file);
+    format!("{stem}-branch-{secs}.jsonl")
+}
+
+/// Request body of `POST /api/v1/interactive/events` for a card action:
+/// the action's payload plus the character/chat locator.
+fn card_event_body(action: &WidgetCardAction, character: &str, chat: &str) -> Value {
+    match &action.payload {
+        Value::Object(map) => {
+            let mut body = map.clone();
+            body.insert("character".to_string(), Value::String(character.to_string()));
+            body.insert("chat".to_string(), Value::String(chat.to_string()));
+            if !body.contains_key("event") {
+                body.insert("event".to_string(), Value::String(action.id.clone()));
+            }
+            if !body.contains_key("summary") {
+                body.insert(
+                    "summary".to_string(),
+                    Value::String(action.summary.clone()),
+                );
+            }
+            if !body.contains_key("source") {
+                body.insert(
+                    "source".to_string(),
+                    Value::String("native_cards".to_string()),
+                );
+            }
+            Value::Object(body)
+        }
+        _ => serde_json::json!({
+            "character": character,
+            "chat": chat,
+            "source": "native_cards",
+            "event": action.id,
+            "summary": action.summary,
+        }),
     }
 }
 
@@ -1531,10 +2105,142 @@ fn worker(rx: Receiver<Job>, tx: EffectSender) {
                 result: client.chats(&name),
                 character: name,
             },
-            JobKind::OpenChat { character, file } => Effect::Chat {
+            JobKind::OpenChat {
+                character,
+                file,
+                tail,
+            } => Effect::Chat {
                 file: file.clone(),
-                result: client.chat(&character, &file),
+                result: client.chat_page(&character, &file, Some(tail), None),
             },
+            JobKind::LoadEarlier {
+                character,
+                file,
+                before,
+            } => Effect::Earlier {
+                file: file.clone(),
+                result: client.chat_page(&character, &file, Some(80), Some(before)),
+            },
+            JobKind::EditMessage {
+                character,
+                file,
+                index,
+                text,
+                base_hash,
+            } => {
+                let mut local_messages = Vec::new();
+                let result = match client.chat(&character, &file) {
+                    Ok(mut full) => {
+                        if index < full.messages.len() {
+                            full.messages[index].mes = text;
+                        }
+                        local_messages = full.messages.clone();
+                        client.save_chat(
+                            &character,
+                            &file,
+                            &full.messages,
+                            Some(&base_hash),
+                            Some(&full.user_name),
+                            Some(&full.chat_metadata),
+                        )
+                    }
+                    Err(error) => Err(error),
+                };
+                Effect::MessageSaved {
+                    file,
+                    result,
+                    local_messages,
+                }
+            }
+            JobKind::DeleteMessage {
+                character,
+                file,
+                index,
+                base_hash,
+            } => {
+                let mut local_messages = Vec::new();
+                let result = match client.chat(&character, &file) {
+                    Ok(mut full) => {
+                        if index < full.messages.len() {
+                            full.messages.remove(index);
+                        }
+                        local_messages = full.messages.clone();
+                        client.save_chat(
+                            &character,
+                            &file,
+                            &full.messages,
+                            Some(&base_hash),
+                            Some(&full.user_name),
+                            Some(&full.chat_metadata),
+                        )
+                    }
+                    Err(error) => Err(error),
+                };
+                Effect::MessageSaved {
+                    file,
+                    result,
+                    local_messages,
+                }
+            }
+            JobKind::SaveChat {
+                character,
+                file,
+                messages,
+                base_hash,
+                user_name,
+                chat_metadata,
+            } => {
+                let result = client.save_chat(
+                    &character,
+                    &file,
+                    &messages,
+                    base_hash.as_deref(),
+                    user_name.as_deref(),
+                    chat_metadata.as_ref(),
+                );
+                Effect::Saved {
+                    file,
+                    result,
+                    local_messages: messages,
+                }
+            }
+            JobKind::Checkpoint {
+                character,
+                chat_file,
+                keep_until_index,
+                save_branch,
+                branch_label,
+                follow_up,
+            } => Effect::Checkpoint {
+                file: chat_file.clone(),
+                result: client.checkpoint(&CheckpointRequest {
+                    character,
+                    chat_file,
+                    keep_until_index,
+                    save_branch,
+                    branch_label,
+                }),
+                follow_up,
+            },
+            JobKind::Cards { character, chat } => Effect::Cards {
+                file: chat.clone(),
+                result: client.cards(&character, &chat),
+            },
+            JobKind::WidgetEvent { body } => Effect::WidgetEvent(client.post_interactive_event(&body)),
+            JobKind::PromptAssemble {
+                character,
+                chat,
+                preset,
+                generation_type,
+            } => {
+                let body = serde_json::json!({
+                    "character": character,
+                    "chat": chat,
+                    "preset": preset,
+                    "generation_type": generation_type,
+                });
+                Effect::Prompt(client.assemble_prompt(&body))
+            }
             JobKind::NewChat(name) => Effect::NewChat(client.create_chat(&name)),
             JobKind::Start {
                 character,
@@ -1722,6 +2428,7 @@ mod tests {
             text: String::new(),
             reasoning: String::new(),
             retry: None,
+            remote: false,
             runs: vec![ToolRun {
                 call_id: "c1".to_string(),
                 name: "roll_dice".to_string(),
@@ -1771,6 +2478,7 @@ mod tests {
             reasoning: String::new(),
             runs: Vec::new(),
             retry: None,
+            remote: false,
         });
         app.apply(Effect::Stream(StreamFrame::RetryScheduled {
             attempt: 1,
@@ -1805,6 +2513,7 @@ mod tests {
             action: "updated".to_string(),
             target: Some("user".to_string()),
             origin_client_id: Some(crate::api::client_id().to_string()),
+            generation_id: None,
             timestamp: "t".to_string(),
             revision: Some(1),
         }));
@@ -1815,6 +2524,7 @@ mod tests {
             action: "updated".to_string(),
             target: None,
             origin_client_id: Some("phone-1".to_string()),
+            generation_id: None,
             timestamp: "t".to_string(),
             revision: Some(2),
         }));
@@ -1825,6 +2535,7 @@ mod tests {
             action: "updated".to_string(),
             target: Some("Default".to_string()),
             origin_client_id: Some("phone-1".to_string()),
+            generation_id: None,
             timestamp: "t".to_string(),
             revision: None,
         }));
@@ -1887,6 +2598,7 @@ mod tests {
             character_name: "Alice".to_string(),
             user_name: "Bob".to_string(),
             messages: vec![Message::default(), Message::default()],
+            ..Chat::default()
         };
         land(&mut history, 1, "重摇后".to_string(), None);
         assert_eq!(history.messages.len(), 2);
@@ -1906,5 +2618,181 @@ mod tests {
                 .and_then(|extra| extra.reasoning.as_deref()),
             Some("想了想")
         );
+    }
+
+    fn remote_event(resource: &str, action: &str, target: Option<&str>) -> ResourceChanged {
+        ResourceChanged {
+            resource: resource.to_string(),
+            action: action.to_string(),
+            target: target.map(str::to_string),
+            origin_client_id: Some("phone-1".to_string()),
+            generation_id: None,
+            timestamp: "t".to_string(),
+            revision: Some(7),
+        }
+    }
+
+    #[test]
+    fn a_remote_generation_started_follows_the_open_chat_when_idle() {
+        let mut app = App::new();
+        app.connection.base_url = "http://127.0.0.1:1".to_string();
+        app.characters = vec![Character {
+            name: "Alice".to_string(),
+            ..Character::default()
+        }];
+        app.selected = Some(0);
+        app.chat_file = Some("story.jsonl".to_string());
+        let mut started = remote_event("chat", "generation_started", Some("Alice/story.jsonl"));
+        started.generation_id = Some("gen-phone".to_string());
+        app.apply(Effect::Remote(started));
+        let live = app.live.as_ref().expect("remote follow started");
+        assert_eq!(live.generation_id, "gen-phone");
+        assert!(live.remote);
+        assert_eq!(app.last_revision, 7);
+
+        // While a local generation is already live, a remote start is ignored.
+        let mut second = remote_event("chat", "generation_started", Some("Alice/story.jsonl"));
+        second.generation_id = Some("gen-other".to_string());
+        app.apply(Effect::Remote(second));
+        assert_eq!(
+            app.live.as_ref().map(|live| live.generation_id.as_str()),
+            Some("gen-phone")
+        );
+    }
+
+    #[test]
+    fn a_remote_generation_for_another_chat_is_not_followed() {
+        let mut app = App::new();
+        app.connection.base_url = "http://127.0.0.1:1".to_string();
+        app.characters = vec![Character {
+            name: "Alice".to_string(),
+            ..Character::default()
+        }];
+        app.selected = Some(0);
+        app.chat_file = Some("story.jsonl".to_string());
+        let mut started = remote_event("chat", "generation_started", Some("Alice/other.jsonl"));
+        started.generation_id = Some("gen-other".to_string());
+        app.apply(Effect::Remote(started));
+        assert!(app.live.is_none());
+    }
+
+    #[test]
+    fn a_409_conflict_is_parsed_and_offered_three_resolutions() {
+        let mut app = App::new();
+        app.characters = vec![Character {
+            name: "Alice".to_string(),
+            ..Character::default()
+        }];
+        app.selected = Some(0);
+        app.chat_file = Some("story.jsonl".to_string());
+        let error = ApiError {
+            status: Some(409),
+            code: "conflict".to_string(),
+            message: "Chat was modified on another device".to_string(),
+            details: Some(Box::new(json!({
+                "current_hash": "hash-2",
+                "latest_metadata": { "chat_id": 4 },
+                "latest_messages": [{ "name": "Alice", "mes": "latest" }]
+            }))),
+        };
+        assert!(error.conflict().is_some());
+        let local = vec![Message {
+            name: "Alice".to_string(),
+            mes: "local".to_string(),
+            ..Message::default()
+        }];
+        app.apply(Effect::MessageSaved {
+            file: "story.jsonl".to_string(),
+            result: Err(error),
+            local_messages: local.clone(),
+        });
+        let conflict = app.conflict.as_ref().expect("conflict stored");
+        assert_eq!(conflict.current_hash, "hash-2");
+        assert_eq!(conflict.latest_messages[0].mes, "latest");
+        assert_eq!(conflict.local_messages[0].mes, "local");
+
+        let before = app.pending;
+        app.resolve_conflict_latest();
+        assert!(app.conflict.is_none());
+        assert!(app.pending > before);
+
+        app.conflict = Some(ChatConflictState {
+            file: "story.jsonl".to_string(),
+            current_hash: "hash-2".to_string(),
+            latest_metadata: json!({}),
+            latest_messages: Vec::new(),
+            local_messages: local,
+        });
+        let before = app.pending;
+        app.resolve_conflict_overwrite();
+        app.resolve_conflict_branch();
+        assert_eq!(app.pending, before + 2);
+        assert!(branch_file_name("story.jsonl").starts_with("story-branch-"));
+        assert!(branch_file_name("story.jsonl").ends_with(".jsonl"));
+    }
+
+    #[test]
+    fn card_actions_merge_the_chat_locator_into_their_payload() {
+        let action = WidgetCardAction {
+            id: "attack".to_string(),
+            label: "攻击".to_string(),
+            event_type: "interactive_event".to_string(),
+            summary: "挥剑".to_string(),
+            payload: json!({ "source": "native_cards", "event": "attack", "summary": "挥剑" }),
+            tone: None,
+        };
+        assert_eq!(
+            card_event_body(&action, "Alice", "story.jsonl"),
+            json!({
+                "source": "native_cards",
+                "event": "attack",
+                "summary": "挥剑",
+                "character": "Alice",
+                "chat": "story.jsonl"
+            })
+        );
+        let empty = WidgetCardAction {
+            payload: Value::Null,
+            ..action
+        };
+        assert_eq!(
+            card_event_body(&empty, "Alice", "story.jsonl")["character"],
+            "Alice"
+        );
+        assert_eq!(PromptTab::ALL.len(), 5);
+        assert_eq!(PromptTab::Raw.label(), "原始载荷");
+    }
+
+    #[test]
+    fn checkpoint_and_save_results_update_hash_and_follow_up_operation() {
+        let mut app = App::new();
+        app.characters = vec![Character {
+            name: "Alice".to_string(),
+            ..Character::default()
+        }];
+        app.selected = Some(0);
+        app.chat_file = Some("story.jsonl".to_string());
+        app.chat = Some(Chat {
+            file_name: "story.jsonl".to_string(),
+            chat_hash: "hash-1".to_string(),
+            ..Chat::default()
+        });
+        app.apply(Effect::Checkpoint {
+            file: "story.jsonl".to_string(),
+            result: Ok(CheckpointResponse {
+                restored: true,
+                character: "Alice".to_string(),
+                chat_file: "story.jsonl".to_string(),
+                remaining_messages: 3,
+                chat_hash: "hash-3".to_string(),
+                branch_file: Some("story-branch.jsonl".to_string()),
+            }),
+            follow_up: Some("continue".to_string()),
+        });
+        assert_eq!(
+            app.chat.as_ref().map(|chat| chat.chat_hash.as_str()),
+            Some("hash-3")
+        );
+        assert!(app.pending >= 3, "refresh + follow-up queued");
     }
 }

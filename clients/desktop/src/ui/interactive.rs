@@ -11,9 +11,150 @@ use gpui_kit::{Context, FontWeight, Hsla, div, px};
 use serde_json::Value;
 
 use super::AppView;
-use crate::api::DiceResult;
+use crate::api::{DiceResult, WidgetStateCard};
 use crate::model::{Die, QUICK_DICE, dice_groups};
 use crate::theme::{Palette, palette};
+
+/// Badge / row / action tone colour of a native widget card.
+pub fn tone_color(tone: &str, p: &Palette) -> Hsla {
+    match tone {
+        "success" => p.ok,
+        "warning" => p.gold,
+        "danger" => p.error,
+        "accent" => p.accent,
+        _ => p.muted,
+    }
+}
+
+/// One opaque dark structured widget card: title, coloured badges, stat
+/// rows and clickable actions that post to `/api/v1/interactive/events`.
+fn widget_card(card: &WidgetStateCard, p: &Palette, cx: &mut Context<AppView>) -> gpui_kit::AnyElement {
+    let mut body = v_flex()
+        .gap_2()
+        .p_2()
+        .rounded(px(8.))
+        .bg(p.bg)
+        .border_1()
+        .border_color(p.border);
+
+    let mut header = v_flex().w_full().gap_1().child(
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(card.title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(p.muted)
+                    .child(format!("v{}", card.version)),
+            ),
+    );
+    if let Some(subtitle) = card.subtitle.clone().filter(|text| !text.is_empty()) {
+        header = header.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(subtitle),
+        );
+    }
+    body = body.child(header);
+
+    if !card.badges.is_empty() {
+        let badges: Vec<_> = card
+            .badges
+            .iter()
+            .map(|badge| {
+                let color = tone_color(&badge.tone, p);
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(color)
+                    .child(div().text_size(px(10.5)).text_color(p.muted).child(badge.label.clone()))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(badge.value.clone()),
+                    )
+            })
+            .collect();
+        body = body.child(h_flex().flex_wrap().gap_1().children(badges));
+    }
+
+    if !card.rows.is_empty() {
+        let rows: Vec<_> = card
+            .rows
+            .iter()
+            .map(|row| {
+                let color = row
+                    .tone
+                    .as_deref()
+                    .map_or(p.text, |tone| tone_color(tone, p));
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(p.muted)
+                            .child(row.key.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .font_family("monospace")
+                            .text_color(color)
+                            .child(row.value.clone()),
+                    )
+            })
+            .collect();
+        body = body.child(v_flex().gap_1().children(rows));
+    }
+
+    if !card.actions.is_empty() {
+        let actions: Vec<_> = card
+            .actions
+            .iter()
+            .map(|action| {
+                let action = action.clone();
+                let label = action.label.clone();
+                let tooltip = action.summary.clone();
+                Button::new(format!("card-action-{}-{}", card.id, action.id))
+                    .outline()
+                    .xsmall()
+                    .label(label)
+                    .tooltip(tooltip)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.app.trigger_card_action(&action);
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        body = body.child(h_flex().flex_wrap().gap_1().children(actions));
+    }
+
+    body.into_any_element()
+}
 
 /// Colours of one die chip: `(fill, text)`. A natural 20 on a d20 and every
 /// die of a critical success are gold; a natural 1 and every die of a fumble
@@ -330,6 +471,37 @@ pub fn render(view: &mut AppView, cx: &mut Context<AppView>) -> impl gpui_kit::I
         }
     }
 
+    // ---- Native structured widget cards (zero WebView) ----
+    if let Some(cards) = view.app.cards.clone()
+        && (!cards.cards.is_empty() || cards.pending_event_count > 0)
+    {
+        children.push(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(format!("状态卡片 · v{}", cards.version)),
+                )
+                .when(cards.pending_event_count > 0, |this| {
+                    this.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(p.gold)
+                            .child(format!("{} 条待处理", cards.pending_event_count)),
+                    )
+                })
+                .into_any_element(),
+        );
+        for card in &cards.cards {
+            children.push(widget_card(card, &p, cx));
+        }
+    }
+
     // ---- Tool loop toggle ----
     children.push(
         Switch::new("tools-loop-panel")
@@ -412,5 +584,16 @@ mod tests {
         assert!(rows(&json!({})).is_empty());
         assert!(rows(&json!(5)).is_empty());
         assert_eq!(ReactionMode::Auto.label(), "自动");
+    }
+
+    #[test]
+    fn card_tones_map_to_the_palette() {
+        let p = palette();
+        assert_eq!(tone_color("success", p), p.ok);
+        assert_eq!(tone_color("warning", p), p.gold);
+        assert_eq!(tone_color("danger", p), p.error);
+        assert_eq!(tone_color("accent", p), p.accent);
+        assert_eq!(tone_color("neutral", p), p.muted);
+        assert_eq!(tone_color("unknown", p), p.muted);
     }
 }
