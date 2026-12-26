@@ -3,7 +3,8 @@
 //!
 //! Also the function the generation path calls: [`assemble_for_generation`].
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use axum::Json;
@@ -83,11 +84,30 @@ struct ModelTokenCounter {
     /// The connection's calibration multiplier (1.0 while uncalibrated).
     multiplier: f64,
     estimated: std::sync::atomic::AtomicBool,
+    /// The unscaled count of every message seen, keyed by what the API receives.
+    raw: Mutex<HashMap<MessageKey, usize>>,
+}
+
+type MessageKey = (String, Option<String>, String);
+
+fn message_key(message: &OutgoingMessage) -> MessageKey {
+    (message.role.clone(), message.name.clone(), message.content.clone())
 }
 
 impl ModelTokenCounter {
     fn scale(&self, raw: usize) -> usize {
         calibration::scale(raw, self.multiplier)
+    }
+
+    /// The unscaled sum of the final prompt messages. Candidate messages that
+    /// were dropped by the budget do not count because they are not in
+    /// `messages`.
+    fn raw_prompt_tokens(&self, messages: &[OutgoingMessage]) -> usize {
+        let raw = self.raw.lock().unwrap_or_else(PoisonError::into_inner);
+        messages
+            .iter()
+            .map(|message| raw.get(&message_key(message)).copied().unwrap_or(0))
+            .sum()
     }
 }
 
@@ -116,6 +136,7 @@ impl TokenCounter for ModelTokenCounter {
                 estimate_tokens(&message.content) as usize + 4
             }
         };
+        self.raw.lock().unwrap_or_else(PoisonError::into_inner).insert(message_key(message), raw);
         self.scale(raw)
     }
 }
@@ -143,6 +164,9 @@ pub(crate) struct PreparedAssembly {
     pub document: Value,
     pub chat_settings: ChatCompletionSettings,
     pub calibration: Calibration,
+    /// The assembled prompt's unscaled token count: what calibration divides
+    /// the API's reported usage by.
+    pub raw_prompt_tokens: usize,
 }
 
 /// The assembly for one request.
@@ -360,9 +384,11 @@ pub(crate) async fn assemble_for_generation(
         model,
         multiplier: cal.multiplier(),
         estimated: Default::default(),
+        raw: Default::default(),
     });
     let assembler = PromptAssembler::new(Arc::clone(&resolved.macros) as Arc<dyn MacroExpander>, counter.clone() as Arc<dyn TokenCounter>);
     let prompt = assembler.assemble(&request).await.map_err(|error| ApiError::from(to_application_error(error)))?;
+    let raw_prompt_tokens = counter.raw_prompt_tokens(&prompt.messages);
     let counting = if counter.estimated.load(std::sync::atomic::Ordering::Relaxed) { "estimate" } else { "tokenizer" };
     let response = AssembleResponse {
         prompt,
@@ -377,6 +403,7 @@ pub(crate) async fn assemble_for_generation(
         document: document.as_ref().clone(),
         chat_settings: settings,
         calibration: cal,
+        raw_prompt_tokens,
     })
 }
 
@@ -466,6 +493,7 @@ mod tests {
             model: "claude".to_string(),
             multiplier: calibration.multiplier(),
             estimated: Default::default(),
+            raw: Default::default(),
         }
     }
 
@@ -515,6 +543,16 @@ mod tests {
         let adjusted = counter(Some(100), calibrated());
         assert_eq!(adjusted.count(&outgoing).await, 0);
         assert!(!adjusted.estimated.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn raw_prompt_tokens_sums_only_the_unscaled_final_messages() {
+        let kept = message("kept");
+        let dropped = message("dropped");
+        let adjusted = counter(Some(100), calibrated());
+        assert_eq!(adjusted.count(&kept).await, 150);
+        assert_eq!(adjusted.count(&dropped).await, 150);
+        assert_eq!(adjusted.raw_prompt_tokens(&[kept]), 100, "the kept message is unscaled; the dropped one is not summed");
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub use request::PreparedRequest;
 pub use stream::{StreamError, WireFormat};
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -130,7 +131,8 @@ pub struct GenerationRequest {
     /// the variables.
     pub chat: Option<String>,
     pub prepared: PreparedRequest,
-    /// What the prompt was estimated at, after the calibration multiplier.
+    /// The prompt's unscaled token estimate: what [`calibration::Calibration::observe`]
+    /// divides the API's reported usage by.
     pub estimated_prompt_tokens: usize,
     /// The calibration the estimate was scaled by.
     pub calibration: calibration::Calibration,
@@ -158,6 +160,11 @@ struct InFlight {
     machine: Mutex<GenerationMachine>,
     character: String,
     chat: Option<String>,
+    /// When the entry was registered; [`GenerationService::abort_active`]
+    /// picks the newest active entry.
+    started_at: Instant,
+    /// Registration order tiebreaker for [`Self::started_at`].
+    seq: u64,
     /// When the run ended, for the sweep.
     finished_at: Mutex<Option<Instant>>,
     /// Every frame emitted so far, for late SSE subscribers.
@@ -206,6 +213,7 @@ pub struct GenerationService {
     renderer: Arc<MessageRenderer>,
     tokenization: Option<Arc<TokenizationService>>,
     in_flight: Mutex<HashMap<String, Arc<InFlight>>>,
+    next_seq: AtomicU64,
 }
 
 impl GenerationService {
@@ -225,6 +233,7 @@ impl GenerationService {
             renderer,
             tokenization,
             in_flight: Mutex::new(HashMap::new()),
+            next_seq: AtomicU64::new(0),
         }
     }
 
@@ -239,35 +248,54 @@ impl GenerationService {
             api: request.prepared.api.clone(),
             model: request.prepared.model.clone(),
         };
-        let machine = GenerationMachine::new(&request.id, request.operation, options, chrono::Utc::now());
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let (done, _) = watch::channel(false);
-        let entry = Arc::new(InFlight {
-            machine: Mutex::new(machine),
-            character: request.character.clone(),
-            chat: request.chat.clone(),
-            finished_at: Mutex::new(None),
-            history: Mutex::new(Vec::new()),
-            events,
-            done,
-            final_text: Mutex::new(None),
-        });
 
         let mut in_flight = self.lock_registry();
         Self::sweep(&mut in_flight);
-        if in_flight.values().any(|active| !active.lock().is_terminal() && active.character == request.character && active.chat == request.chat) {
+        if in_flight.contains_key(&request.id) {
+            return Err(ApplicationError::Conflict(format!("Generation id already in use: {}", request.id)));
+        }
+        if Self::has_active_locked(&in_flight, &request.character, request.chat.as_deref()) {
             return Err(ApplicationError::Conflict(format!(
                 "A generation is already running on {}/{}",
                 request.character,
                 request.chat.clone().unwrap_or_default()
             )));
         }
+        let started_at = Instant::now();
+        let seq = self.next_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let machine = GenerationMachine::new(&request.id, request.operation, options, chrono::Utc::now());
+        let entry = Arc::new(InFlight {
+            machine: Mutex::new(machine),
+            character: request.character.clone(),
+            chat: request.chat.clone(),
+            started_at,
+            seq,
+            finished_at: Mutex::new(None),
+            history: Mutex::new(Vec::new()),
+            events,
+            done,
+            final_text: Mutex::new(None),
+        });
         in_flight.insert(request.id.clone(), Arc::clone(&entry));
         drop(in_flight);
 
         let service = Arc::clone(self);
         tokio::spawn(async move { service.run(request, entry, sink).await });
         Ok(())
+    }
+
+    /// Whether a generation is currently streaming for this chat.
+    pub fn has_active_for_chat(&self, character: &str, chat: Option<&str>) -> bool {
+        let in_flight = self.lock_registry();
+        Self::has_active_locked(&in_flight, character, chat)
+    }
+
+    /// Whether a generation with this id is still registered (running, or
+    /// finished within [`FINISHED_TTL`]).
+    pub fn has_generation(&self, id: &str) -> bool {
+        self.lock_registry().contains_key(id)
     }
 
     /// The user's stop. The text so far is kept; `done` follows with
@@ -283,17 +311,16 @@ impl GenerationService {
         aborted
     }
 
-    /// Aborts the currently running generation (or returns `None` if none is active).
+    /// Aborts the most recently started active generation (or returns `None`
+    /// if none is active).
     pub fn abort_active(&self) -> Option<String> {
         let id = {
             let in_flight = self.lock_registry();
-            let mut active: Vec<String> = in_flight
+            in_flight
                 .iter()
                 .filter(|(_, entry)| !entry.lock().is_terminal())
-                .map(|(id, _)| id.clone())
-                .collect();
-            active.sort();
-            active.into_iter().next()?
+                .max_by_key(|(_, entry)| (entry.started_at, entry.seq))
+                .map(|(id, _)| id.clone())?
         };
         if self.abort(&id) { Some(id) } else { None }
     }
@@ -333,6 +360,12 @@ impl GenerationService {
             }
         }
         let machine = entry.lock();
+        // A finished or aborted generation can still carry an error recorded
+        // by persistence or variable saving; `wait` reports it as a failure.
+        if let Some(error) = machine.error() {
+            let (code, message) = (error.code.clone(), error.message.clone());
+            return Err(ApplicationError::InternalError(format!("{code}: {message}")));
+        }
         match machine.phase() {
             Phase::Finished | Phase::Aborted => {
                 drop(machine);
@@ -345,13 +378,7 @@ impl GenerationService {
                     _ => machine.text().to_string(),
                 })
             }
-            Phase::Failed => {
-                let (code, message) = match machine.error() {
-                    Some(error) => (error.code.clone(), error.message.clone()),
-                    None => ("internal".to_string(), "Generation failed".to_string()),
-                };
-                Err(ApplicationError::InternalError(format!("{code}: {message}")))
-            }
+            Phase::Failed => Err(ApplicationError::InternalError(format!("Generation {id} failed"))),
             Phase::Starting | Phase::Streaming => Err(ApplicationError::InternalError(format!("Generation {id} ended without a terminal phase"))),
         }
     }
@@ -395,6 +422,13 @@ impl GenerationService {
 
     fn find(&self, id: &str) -> Option<Arc<InFlight>> {
         self.lock_registry().get(id).cloned()
+    }
+
+    /// Whether `in_flight` holds a non-terminal generation on `character/chat`.
+    fn has_active_locked(in_flight: &HashMap<String, Arc<InFlight>>, character: &str, chat: Option<&str>) -> bool {
+        in_flight
+            .values()
+            .any(|entry| !entry.lock().is_terminal() && entry.character == character && entry.chat.as_deref() == chat)
     }
 
     fn lock_registry(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<InFlight>>> {
@@ -504,7 +538,9 @@ impl GenerationService {
             self.complete(&request, &entry, sink, &mut cache, aborted).await;
         }
         *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
-        let _ = entry.done.send(true);
+        // `send_replace`, not `send`: a `wait` subscriber may subscribe after
+        // the run ended, and must still observe the terminal value.
+        entry.done.send_replace(true);
     }
 
     /// The stream ended: save the reply, the variables and the calibration,
@@ -530,10 +566,13 @@ impl GenerationService {
                 }
                 Ok(None) => {}
                 Err(error) => {
+                    // The reply failed to save, but the generation itself
+                    // finished: record the error for `status`/`wait` instead
+                    // of emitting an `error` frame, so the stream ends with
+                    // the single terminal `done` (with `persisted: false`).
                     let (code, message) = failure(&error);
                     tracing::error!(generation_id = %id, code = %code, "the reply could not be saved: {message}");
-                    entry.lock().record_error(code.clone(), message.clone());
-                    entry.emit(sink, &GenerationEvent::Error { code, message });
+                    entry.lock().record_error(code, message);
                 }
             }
         } else {
@@ -575,11 +614,13 @@ impl GenerationService {
         let Some(chat_file) = request.chat.as_deref() else {
             return Err(ApplicationError::ValidationError("A chat is required to save a reply".to_string()));
         };
-        let mut chat: Chat = self.chats.get_chat(&request.character, chat_file).await?;
+        // Count before reading the chat: no `.await` between the read and the
+        // write, so a concurrent edit cannot slip in during token counting.
         let token_count = match (&self.tokenization, request.count_tokens) {
             (Some(tokenization), true) => count_tokens(tokenization, &request.prepared.model, result).await,
             _ => None,
         };
+        let mut chat: Chat = self.chats.get_chat(&request.character, chat_file).await?;
         let settings = PersistSettings { continue_postfix: request.continue_postfix.clone(), cleanup: &request.cleanup, token_count };
         let persisted = persist::apply(&mut chat, request.operation, result, &settings).map_err(persist_error)?;
         let stored = persisted
@@ -599,9 +640,9 @@ impl GenerationService {
             return Ok(());
         };
         let variables = macros.environment().variables;
-        if let Some(chat_file) = request.chat.as_deref()
-            && !variables.local.is_empty()
-        {
+        // Compare with what is stored even when the map is now empty: deleting
+        // the last variable must persist `{}`.
+        if let Some(chat_file) = request.chat.as_deref() {
             let stored = self.chats.get_character_chat_metadata(&request.character, chat_file).await?;
             let stored = object_of(stored.get("variables"));
             let local = serde_json::to_value(&variables.local)
@@ -610,15 +651,13 @@ impl GenerationService {
                 self.chats.set_character_chat_metadata_variables(&request.character, chat_file, local).await?;
             }
         }
-        if !variables.global.is_empty() {
-            let document = self.settings.sillytavern_document().await?;
-            let stored = object_of(document.pointer("/extension_settings/variables/global"));
-            let global = serde_json::to_value(&variables.global)
-                .map_err(|error| ApplicationError::InternalError(format!("Could not serialize global variables: {error}")))?;
-            if Value::Object(stored) != global {
-                let ops = calibration::set_nested(&document, &["extension_settings", "variables", "global"], global);
-                self.save_settings(ops).await?;
-            }
+        let document = self.settings.sillytavern_document().await?;
+        let stored = object_of(document.pointer("/extension_settings/variables/global"));
+        let global = serde_json::to_value(&variables.global)
+            .map_err(|error| ApplicationError::InternalError(format!("Could not serialize global variables: {error}")))?;
+        if Value::Object(stored) != global {
+            let ops = calibration::set_nested(&document, &["extension_settings", "variables", "global"], global);
+            self.save_settings(ops).await?;
         }
         Ok(())
     }
@@ -1770,5 +1809,152 @@ mod tests {
         let _ = await_first_delta(&service, "g-one").await;
         assert!(service.abort_active().is_some());
         assert_eq!(service.wait("g-one").await.expect("wait"), "one");
+    }
+
+    #[tokio::test]
+    async fn has_active_for_chat_matches_the_running_chat_only() {
+        let first = content_chunk("half");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        assert!(!service.has_active_for_chat("Alice", Some("Story")));
+        service.start(request("g-chat", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let _ = await_first_delta(&service, "g-chat").await;
+
+        assert!(service.has_active_for_chat("Alice", Some("Story")));
+        assert!(!service.has_active_for_chat("Alice", Some("Other")));
+        assert!(!service.has_active_for_chat("Bob", Some("Story")));
+        assert!(!service.has_active_for_chat("Alice", None));
+        assert!(service.has_generation("g-chat"));
+        assert!(!service.has_generation("g-unknown"));
+
+        assert!(service.abort("g-chat"));
+        assert_eq!(service.wait("g-chat").await.expect("wait"), "half");
+        assert!(!service.has_active_for_chat("Alice", Some("Story")), "the aborted generation is no longer active");
+        assert!(service.has_generation("g-chat"), "a finished entry stays for replay until swept");
+    }
+
+    #[tokio::test]
+    async fn reusing_a_generation_id_conflicts() {
+        let first = content_chunk("one");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("g-dup", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("first starts");
+        let mut other_chat = request("g-dup", Operation::Impersonate);
+        other_chat.chat = Some("Other".to_string());
+        let error = service
+            .start(other_chat, Arc::clone(&sink) as Arc<dyn GenerationSink>)
+            .expect_err("a reused id conflicts even on another chat");
+        assert!(matches!(&error, ApplicationError::Conflict(message) if message.contains("already in use")), "got {error:?}");
+
+        let _ = await_first_delta(&service, "g-dup").await;
+        assert!(service.abort("g-dup"));
+        assert_eq!(service.wait("g-dup").await.expect("wait"), "one");
+
+        let mut again = request("g-dup", Operation::Impersonate);
+        again.chat = Some("Other".to_string());
+        let error = service
+            .start(again, Arc::clone(&sink) as Arc<dyn GenerationSink>)
+            .expect_err("a finished id stays in use while retained for replay");
+        assert!(matches!(&error, ApplicationError::Conflict(_)), "got {error:?}");
+    }
+
+    #[tokio::test]
+    async fn abort_active_picks_the_most_recently_started_generation() {
+        let first = content_chunk("half");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        let mut older = request("g-z-older", Operation::Impersonate);
+        older.chat = Some("Older".to_string());
+        service.start(older, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("older starts");
+        let mut newer = request("g-a-newer", Operation::Impersonate);
+        newer.chat = Some("Newer".to_string());
+        service.start(newer, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("newer starts");
+
+        let _ = await_first_delta(&service, "g-z-older").await;
+        let _ = await_first_delta(&service, "g-a-newer").await;
+        assert_eq!(service.abort_active(), Some("g-a-newer".to_string()), "the newest start wins, not the smallest id");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let _ = service.wait("g-a-newer").await;
+            let _ = service.wait("g-z-older").await;
+        })
+        .await
+        .expect("both streams end after the shared gateway cancel");
+        assert_eq!(service.abort_active(), None, "nothing is active anymore");
+    }
+
+    #[tokio::test]
+    async fn a_persistence_failure_records_the_error_and_ends_with_one_done() {
+        let reply = content_chunk("Hi");
+        let gateway = ScriptedGateway::ok(vec![reply, "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-save-fail", Operation::Normal);
+        generation.chat = Some("Missing".to_string());
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let error = service.wait("g-save-fail").await.expect_err("a failed save is reported by wait");
+        assert!(matches!(error, ApplicationError::InternalError(_)), "got {error:?}");
+
+        let events = sink.events();
+        let terminal: Vec<&GenerationEvent> = events
+            .iter()
+            .filter(|event| matches!(event, GenerationEvent::Done { .. } | GenerationEvent::Error { .. }))
+            .collect();
+        assert_eq!(terminal.len(), 1, "exactly one terminal frame: {events:?}");
+        match terminal[0] {
+            GenerationEvent::Done { persisted, status, .. } => {
+                assert!(!persisted, "nothing was saved");
+                assert_eq!(*status, Phase::Finished);
+            }
+            other => panic!("expected done, got {other:?}"),
+        }
+        let status = service.status("g-save-fail").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Finished);
+        assert_eq!(status.snapshot.error.as_ref().map(|error| error.code.as_str()), Some("not_found"));
+    }
+
+    #[tokio::test]
+    async fn deleting_the_last_variable_persists_the_empty_maps() {
+        let done_chunk = content_chunk("Done");
+        let gateway = ScriptedGateway::ok(vec![done_chunk, "[DONE]".to_string()]);
+        let mut chat = sample_chat();
+        chat.chat_metadata.variables.insert("hp".to_string(), json!("10"));
+        let chats = MemoryChats::of(vec![chat]);
+        let (settings, settings_repo) = settings_with(json!({
+            "extension_settings": { "variables": { "global": { "gold": 3 } } }
+        }))
+        .await;
+        let service = service(gateway, Arc::clone(&chats), settings);
+
+        let mut env = macro_env(BTreeMap::from([("gold".to_string(), json!(3))]));
+        env.variables.local.insert("hp".to_string(), json!("10"));
+        let macros = MacroService::shared(env);
+        assert_eq!(macros.expand("{{deletevar::hp}}{{deleteglobalvar::gold}}", None), "");
+
+        let mut generation = request("g-vars-empty", Operation::Normal);
+        generation.macros = Some(macros);
+        let sink = Arc::new(CollectingSink::default());
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-vars-empty").await.expect("wait"), "Done");
+
+        assert_eq!(chats.variables_writes(), vec![json!({})], "the emptied local map is persisted");
+        assert!(chats.saved("Story").chat_metadata.variables.is_empty());
+        let document = settings_repo.document().await;
+        assert_eq!(document.pointer("/extension_settings/variables/global"), Some(&json!({})));
     }
 }
