@@ -457,6 +457,20 @@ impl ChatService {
         Ok(())
     }
 
+    pub async fn set_character_chat_metadata_variables(
+        &self,
+        character_name: &str,
+        file_name: &str,
+        variables: Value,
+    ) -> Result<(), ApplicationError> {
+        self.chat_repository
+            .set_character_chat_metadata_variables(character_name, file_name, variables)
+            .await?;
+        self.note_current_committed(character_name, file_name, CurrentCommitReason::Mutation)
+            .await;
+        Ok(())
+    }
+
     pub async fn get_character_chat_store_json(
         &self,
         character_name: &str,

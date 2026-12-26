@@ -66,6 +66,29 @@ fn apply_metadata_extension_update(
     Ok(())
 }
 
+fn apply_metadata_variables_update(
+    header_value: &mut Value,
+    variables: Value,
+) -> Result<(), DomainError> {
+    let variables_map = ensure_object(variables, "chat_metadata.variables")?;
+
+    let header_map = header_value
+        .as_object_mut()
+        .ok_or_else(|| DomainError::InvalidData("Chat header is not a JSON object".to_string()))?;
+
+    let meta_value = header_map
+        .entry("chat_metadata".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+
+    let meta_map = meta_value.as_object_mut().ok_or_else(|| {
+        DomainError::InvalidData("chat_metadata is not a JSON object".to_string())
+    })?;
+
+    meta_map.insert("variables".to_string(), Value::Object(variables_map));
+
+    Ok(())
+}
+
 impl FileChatRepository {
     pub(super) async fn read_chat_metadata_from_path(
         &self,
@@ -80,17 +103,19 @@ impl FileChatRepository {
         ensure_object(meta, "chat_metadata").map(Value::Object)
     }
 
-    pub(super) async fn set_chat_metadata_extension_in_path(
+    pub(super) async fn rewrite_chat_header_in_path<F>(
         &self,
         path: &Path,
-        namespace: &str,
-        value: Value,
-    ) -> Result<(), DomainError> {
+        update: F,
+    ) -> Result<(), DomainError>
+    where
+        F: FnOnce(&mut Value) -> Result<(), DomainError>,
+    {
         let _write_guard = self.acquire_payload_mutation_lock(path).await;
 
         let (header, header_end_offset) = read_first_line_and_end_offset(path).await?;
         let mut header_value = parse_header_json(&header)?;
-        apply_metadata_extension_update(&mut header_value, namespace, value)?;
+        update(&mut header_value)?;
         let serialized = serialize_header_json(&header_value)?;
 
         let temp_path = Self::temp_payload_path(path);
@@ -135,11 +160,45 @@ impl FileChatRepository {
         replace_file_with_fallback(&temp_path, path).await?;
         self.remove_summary_cache_for_path(path).await;
 
+        Ok(())
+    }
+
+    pub(super) async fn set_chat_metadata_extension_in_path(
+        &self,
+        path: &Path,
+        namespace: &str,
+        value: Value,
+    ) -> Result<(), DomainError> {
+        self.rewrite_chat_header_in_path(path, |header_value| {
+            apply_metadata_extension_update(header_value, namespace, value)
+        })
+        .await?;
+
         tracing::debug!(
             "Updated chat metadata extension for {:?}: {}",
             path,
             namespace
         );
+
+        Ok(())
+    }
+
+    pub(super) async fn set_chat_metadata_variables_in_path(
+        &self,
+        path: &Path,
+        variables: Value,
+    ) -> Result<(), DomainError> {
+        if !variables.is_object() {
+            return Err(DomainError::InvalidData(
+                "chat_metadata.variables is not a JSON object".to_string(),
+            ));
+        }
+        self.rewrite_chat_header_in_path(path, move |header_value| {
+            apply_metadata_variables_update(header_value, variables)
+        })
+        .await?;
+
+        tracing::debug!("Updated chat metadata variables for {:?}", path);
 
         Ok(())
     }

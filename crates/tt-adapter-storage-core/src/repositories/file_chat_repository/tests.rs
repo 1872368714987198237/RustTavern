@@ -5057,6 +5057,125 @@ async fn group_chat_store_update_json_and_key_work() {
     let _ = fs::remove_dir_all(&root).await;
 }
 
+#[tokio::test]
+async fn character_chat_metadata_variables_rewrites_header_and_preserves_payload() {
+    let (repository, root) = setup_repository().await;
+
+    let mut payload = payload_with_integrity("vars-a");
+    payload[0]["chat_metadata"]["note_prompt"] = json!("keep note");
+    payload[0]["chat_metadata"]["extensions"] = json!({
+        "keep-ext": { "enabled": true },
+    });
+    payload[0]["chat_metadata"]["variables"] = json!({
+        "old": "value",
+    });
+    payload.push(json!({
+        "name": "Alice",
+        "is_user": false,
+        "send_date": "2026-01-01T00:00:01.000Z",
+        "mes": "second message",
+        "extra": {},
+    }));
+
+    save_chat_payload_from_values(&repository, &root, "alice", "session", &payload, false)
+        .await
+        .expect("save chat payload");
+
+    // Warm the in-memory chat cache and read the prior metadata.
+    let cached_before = repository
+        .get_chat("alice", "session")
+        .await
+        .expect("load chat before update");
+    assert_eq!(
+        cached_before.chat_metadata.variables.get("old"),
+        Some(&json!("value"))
+    );
+    let metadata_before = repository
+        .get_character_chat_metadata("alice", "session")
+        .await
+        .expect("read metadata before update");
+    assert_eq!(metadata_before["variables"], json!({ "old": "value" }));
+
+    let new_variables = json!({
+        "counter": "3",
+        "nested": { "enabled": true },
+    });
+    repository
+        .set_character_chat_metadata_variables("alice", "session", new_variables.clone())
+        .await
+        .expect("set chat variables");
+
+    let metadata_after = repository
+        .get_character_chat_metadata("alice", "session")
+        .await
+        .expect("read metadata after update");
+    assert_eq!(metadata_after["variables"], new_variables);
+    assert_eq!(metadata_after["note_prompt"], json!("keep note"));
+    assert_eq!(metadata_after["extensions"], payload[0]["chat_metadata"]["extensions"]);
+    assert_eq!(metadata_after["integrity"], json!("vars-a"));
+
+    let chat_after = repository
+        .get_chat("alice", "session")
+        .await
+        .expect("reload chat after update");
+    assert_eq!(
+        chat_after.chat_metadata.variables.get("counter"),
+        Some(&json!("3"))
+    );
+    assert!(!chat_after.chat_metadata.variables.contains_key("old"));
+    assert_eq!(chat_after.chat_metadata.note_prompt, "keep note");
+    assert_eq!(chat_after.messages.len(), 2);
+    assert_eq!(chat_after.messages[0].mes, "hello");
+    assert_eq!(chat_after.messages[1].mes, "second message");
+
+    let payload_after = repository
+        .get_chat_payload("alice", "session")
+        .await
+        .expect("read payload after update");
+    assert_eq!(payload_after[0]["chat_metadata"]["variables"], new_variables);
+    assert_eq!(payload_after[0]["chat_metadata"]["note_prompt"], json!("keep note"));
+    assert_eq!(
+        payload_after[0]["chat_metadata"]["extensions"],
+        payload[0]["chat_metadata"]["extensions"]
+    );
+    assert_eq!(payload_after[1..], payload[1..]);
+
+    let _ = fs::remove_dir_all(&root).await;
+}
+
+#[tokio::test]
+async fn character_chat_metadata_variables_rejects_non_object() {
+    let (repository, root) = setup_repository().await;
+
+    save_chat_payload_from_values(
+        &repository,
+        &root,
+        "alice",
+        "session",
+        &payload_with_integrity("vars-invalid"),
+        false,
+    )
+    .await
+    .expect("save chat payload");
+
+    let error = repository
+        .set_character_chat_metadata_variables("alice", "session", json!("not-an-object"))
+        .await
+        .expect_err("non-object variables must be rejected");
+    assert!(
+        matches!(&error, DomainError::InvalidData(message) if message.contains("variables")),
+        "expected validation error, got {error:?}"
+    );
+
+    let metadata = repository
+        .get_character_chat_metadata("alice", "session")
+        .await
+        .expect("read metadata after rejected update");
+    assert!(metadata.get("variables").is_none());
+
+    let _ = fs::remove_dir_all(&root).await;
+}
+
 async fn save_chat_payload_from_values(
     repository: &FileChatRepository,
     root: &Path,
