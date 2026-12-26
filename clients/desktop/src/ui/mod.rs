@@ -9,7 +9,6 @@ pub mod topbar;
 pub mod viewport;
 
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -17,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, VirtualListScrollHandle};
 use gpui_kit::component::input::InputEvent;
-use gpui_kit::{AnyElement, App, Context, Entity, Render, Size, Task, Window, div, prelude::*, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Render, Task, Window, div, prelude::*, px};
 
 use crate::coalesce::{Coalesce, StreamCoalescer};
 use crate::model::{App as ClientState, Modal};
@@ -40,10 +39,8 @@ pub struct AppView {
     pub(super) cherry_path: Entity<InputState>,
     pub(super) cherry_json: Entity<TextareaState>,
     pub(super) messages_scroll: VirtualListScrollHandle,
-    /// Estimated (conservative) row sizes for the virtualized chat list.
-    pub(super) item_sizes: Rc<Vec<Size<gpui_kit::Pixels>>>,
-    /// (chat file, message count, live text length, live reasoning length, width)
-    pub(super) sizes_key: (String, usize, usize, usize, u32),
+    /// Cached conservative row sizes: stored messages + the live streaming row.
+    pub(super) sizes: viewport::SizeCache,
     /// Explicitly toggled collapsible panels (reasoning / tool cards).
     pub(super) toggled: HashSet<u64>,
     pub(super) coalescer: StreamCoalescer,
@@ -120,8 +117,7 @@ impl AppView {
             cherry_path,
             cherry_json,
             messages_scroll: VirtualListScrollHandle::new(),
-            item_sizes: Rc::new(Vec::new()),
-            sizes_key: (String::new(), usize::MAX, usize::MAX, usize::MAX, 0),
+            sizes: viewport::SizeCache::default(),
             toggled: HashSet::new(),
             coalescer: StreamCoalescer::new(),
             flush_task: None,
@@ -138,7 +134,7 @@ impl AppView {
         if !drain.any {
             return;
         }
-        if !drain.active {
+        if !drain.active || self.app.live.is_none() {
             self.coalescer.stop();
             self.flush_task = None;
             self.sync_inputs_from_model(cx);
@@ -147,9 +143,12 @@ impl AppView {
         }
         if drain.stream {
             match self.coalescer.on_frame(now_ms()) {
-                Coalesce::NotifyNow => cx.notify(),
+                Coalesce::NotifyNow => {
+                    self.flush_task = None;
+                    cx.notify();
+                }
                 Coalesce::Wait { due_ms } => self.arm_flush(due_ms, cx),
-                Coalesce::Idle => {}
+                Coalesce::Idle => self.flush_task = None,
             }
         } else {
             self.sync_inputs_from_model(cx);
@@ -177,10 +176,14 @@ impl AppView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.flush_task = None;
+                if view.app.live.is_none() {
+                    view.coalescer.stop();
+                    return;
+                }
                 match view.coalescer.on_timer(now_ms()) {
                     Coalesce::NotifyNow => cx.notify(),
                     Coalesce::Wait { due_ms } => view.arm_flush(due_ms, cx),
-                    Coalesce::Idle => {}
+                    Coalesce::Idle => view.coalescer.stop(),
                 }
             });
         }));

@@ -3,6 +3,7 @@
 //! rendered as collapsible cards above the reply; a `card_kind: "dice"` result
 //! gets the D&D dice-chip layout (NAT 20 gold, NAT 1 crimson).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::component::{Sizable, button::*, h_flex, v_flex, v_virtual_list};
@@ -10,13 +11,25 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClipboardItem, Context, FontWeight, Size, Window, div, px};
 
 use super::AppView;
-use crate::api::{DiceResult, Message, ToolRun};
+use crate::api::{Chat, DiceResult, Message, ToolRun};
 use crate::markdown;
 use crate::model::Live;
 use crate::theme::palette;
 
 fn text_lines(chars: usize, chars_per_line: f32) -> f32 {
     ((chars as f32) / chars_per_line).ceil().max(1.0)
+}
+
+fn reasoning_toggle_key(row: usize) -> u64 {
+    ((row as u64) << 8) | 1
+}
+
+/// Order-independent hash of the collapsible-panel toggle set; HashSet
+/// iteration order is arbitrary.
+fn toggled_hash(toggled: &HashSet<u64>) -> u64 {
+    toggled.iter().fold(0u64, |hash, key| {
+        hash ^ key.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    })
 }
 
 fn markdown_height(text: &str, content_width: f32, reasoning_open: bool) -> f32 {
@@ -56,14 +69,16 @@ fn markdown_height(text: &str, content_width: f32, reasoning_open: bool) -> f32 
     height.max(24.0)
 }
 
-fn estimate_message(message: &Message, content_width: f32) -> f32 {
+fn estimate_message(message: &Message, content_width: f32, reasoning_open: bool) -> f32 {
     let extra = message.extra.as_ref();
     let runs = extra.map_or(0, |extra| extra.tool_runs.len());
     let reasoning = extra.and_then(|extra| extra.reasoning.as_deref());
-    let reasoning_h = if reasoning.is_some_and(|r| !r.trim().is_empty()) {
-        32.0
-    } else {
-        0.0
+    let reasoning_h = match reasoning.filter(|reasoning| !reasoning.trim().is_empty()) {
+        Some(reasoning) if reasoning_open => {
+            markdown_height(reasoning, content_width, true) + 36.0
+        }
+        Some(_) => 32.0,
+        None => 0.0,
     };
     let tools_h = runs as f32 * 30.0;
     let header = if message.is_system { 0.0 } else { 64.0 };
@@ -89,50 +104,92 @@ fn estimate_live(live: &Live, content_width: f32) -> f32 {
     64.0 + reasoning_h + tools_h + markdown_height(&live.text, content_width, true) + 20.0
 }
 
-/// Recomputes conservative row heights only when the chat, message count,
-/// live text length or window width changed. No work on static frames.
-pub(super) fn ensure_sizes(view: &mut AppView, window: &mut Window, _cx: &mut Context<AppView>) {
-    let width = window.viewport_size().width.as_f32();
-    let messages = view.app.chat.as_ref().map(|chat| chat.messages.len()).unwrap_or(0);
-    let live_len = view.app.live.as_ref().map_or(0, |live| live.text.len());
-    let live_reasoning = view
-        .app
-        .live
-        .as_ref()
-        .map_or(0, |live| live.reasoning.len());
-    let key = (
-        view.app.chat_file.clone().unwrap_or_default(),
-        messages,
-        live_len,
-        live_reasoning,
-        width.round() as u32,
-    );
-    if view.sizes_key == key {
-        return;
+/// Row-height cache for the virtualized list. Stored message heights are
+/// recomputed only when the chat, message count, viewport width or a
+/// collapsible panel changes; the live streaming row is measured on its own
+/// in O(1) on each coalesced flush.
+#[derive(Debug, Default)]
+pub(crate) struct SizeCache {
+    /// (chat file, stored message count, width px, toggled hash)
+    stored_key: Option<(String, usize, u32, u64)>,
+    stored_sizes: Vec<gpui_kit::Pixels>,
+    live_key: Option<(usize, usize, usize)>,
+    item_sizes: Rc<Vec<Size<gpui_kit::Pixels>>>,
+}
+
+impl SizeCache {
+    pub(super) fn item_sizes(&self) -> Rc<Vec<Size<gpui_kit::Pixels>>> {
+        self.item_sizes.clone()
     }
-    view.sizes_key = key;
-    let content_width = (width * 0.62).clamp(320.0, 760.0);
-    let mut sizes: Vec<Size<gpui_kit::Pixels>> = Vec::with_capacity(messages + 1);
-    if let Some(chat) = &view.app.chat {
-        for message in &chat.messages {
-            let height = if message.is_system {
-                markdown_height(&message.mes, content_width * 0.6, false) + 20.0
-            } else {
-                estimate_message(message, content_width)
-            };
+
+    /// Refreshes the cached heights. Returns `true` when the stored message
+    /// heights were recomputed.
+    pub(super) fn sync(
+        &mut self,
+        chat_file: Option<&str>,
+        chat: Option<&Chat>,
+        live: Option<&Live>,
+        width: f32,
+        toggled: &HashSet<u64>,
+    ) -> bool {
+        let messages = chat.map_or(0, |chat| chat.messages.len());
+        let key = (
+            chat_file.unwrap_or_default().to_string(),
+            messages,
+            width.round() as u32,
+            toggled_hash(toggled),
+        );
+        let stored_changed = self.stored_key.as_ref() != Some(&key);
+        let content_width = (width * 0.62).clamp(320.0, 760.0);
+        if stored_changed {
+            self.stored_key = Some(key);
+            let mut heights = Vec::with_capacity(messages);
+            if let Some(chat) = chat {
+                for (row, message) in chat.messages.iter().enumerate() {
+                    let height = if message.is_system {
+                        markdown_height(&message.mes, content_width * 0.6, false) + 20.0
+                    } else {
+                        let reasoning_open = toggled.contains(&reasoning_toggle_key(row));
+                        estimate_message(message, content_width, reasoning_open)
+                    };
+                    heights.push(px(height.max(44.0)));
+                }
+            }
+            self.stored_sizes = heights;
+        }
+        let live_key = live.map(|live| (live.text.len(), live.reasoning.len(), live.runs.len()));
+        if !stored_changed && self.live_key == live_key {
+            return false;
+        }
+        self.live_key = live_key;
+        let mut sizes =
+            Vec::with_capacity(self.stored_sizes.len() + usize::from(live.is_some()));
+        for &height in &self.stored_sizes {
             sizes.push(Size {
                 width: px(width),
-                height: px(height.max(44.0)),
+                height,
             });
         }
+        if let Some(live) = live {
+            sizes.push(Size {
+                width: px(width),
+                height: px(estimate_live(live, content_width).max(64.0)),
+            });
+        }
+        self.item_sizes = Rc::new(sizes);
+        stored_changed
     }
-    if let Some(live) = &view.app.live {
-        sizes.push(Size {
-            width: px(width),
-            height: px(estimate_live(live, content_width).max(64.0)),
-        });
-    }
-    view.item_sizes = Rc::new(sizes);
+}
+
+/// Refreshes row heights only when the chat, stored messages, viewport
+/// width, panel toggles or live streaming content changed.
+pub(super) fn ensure_sizes(view: &mut AppView, window: &mut Window, _cx: &mut Context<AppView>) {
+    let width = window.viewport_size().width.as_f32();
+    let chat_file = view.app.chat_file.as_deref();
+    let chat = view.app.chat.as_ref();
+    let live = view.app.live.as_ref();
+    let toggled = &view.toggled;
+    let _ = view.sizes.sync(chat_file, chat, live, width, toggled);
 }
 
 pub fn render(
@@ -142,13 +199,14 @@ pub fn render(
 ) -> impl gpui_kit::IntoElement {
     let _ = window;
     let p = *palette();
-    let count = view.item_sizes.len();
+    let item_sizes = view.sizes.item_sizes();
+    let count = item_sizes.len();
     let empty = count == 0;
     let scroll = view.messages_scroll.clone();
     let list = v_virtual_list(
         cx.entity(),
         "messages",
-        view.item_sizes.clone(),
+        item_sizes,
         |view, range, window, cx| view.render_messages(range, window, cx),
     )
     .track_scroll(&scroll);
@@ -323,7 +381,7 @@ impl AppView {
         );
 
         if let Some(reasoning) = reasoning.filter(|r| !r.trim().is_empty()) {
-            let key = ((row as u64) << 8) | 1;
+            let key = reasoning_toggle_key(row);
             let default_open = streaming;
             let open = default_open ^ self.toggled.contains(&key);
             let header = div()
@@ -550,6 +608,77 @@ mod tests {
             mes: "line\n".repeat(80),
             ..Message::default()
         };
-        assert!(estimate_message(&long, 600.0) > estimate_message(&short, 600.0));
+        assert!(estimate_message(&long, 600.0, false) > estimate_message(&short, 600.0, false));
+    }
+
+    #[test]
+    fn stored_sizes_do_not_invalidate_when_only_live_text_grows() {
+        let mut cache = SizeCache::default();
+        let chat = Chat {
+            file_name: "chat.jsonl".to_string(),
+            character_name: "Alice".to_string(),
+            messages: vec![Message {
+                name: "Alice".to_string(),
+                mes: "hello".to_string(),
+                ..Message::default()
+            }],
+            ..Chat::default()
+        };
+        let mut live = Live {
+            generation_id: "g".to_string(),
+            estimated_prompt_tokens: 0,
+            text: String::new(),
+            reasoning: String::new(),
+            runs: Vec::new(),
+            retry: None,
+        };
+        let toggled = HashSet::new();
+        assert!(cache.sync(Some("chat.jsonl"), Some(&chat), Some(&live), 1200.0, &toggled));
+        let stored_before = cache.stored_sizes.clone();
+        let live_height = |cache: &SizeCache| {
+            cache
+                .item_sizes
+                .last()
+                .map_or(0.0, |size| size.height.as_f32())
+        };
+        let live_before = live_height(&cache);
+        live.text = "streaming more tokens ".repeat(10);
+        let recomputed = cache.sync(Some("chat.jsonl"), Some(&chat), Some(&live), 1200.0, &toggled);
+        assert!(
+            !recomputed,
+            "live text growth must not recompute stored message heights"
+        );
+        assert_eq!(cache.stored_sizes, stored_before);
+        assert!(live_height(&cache) > live_before);
+    }
+
+    #[test]
+    fn toggling_stored_reasoning_open_recomputes_and_grows_height() {
+        let mut cache = SizeCache::default();
+        let chat = Chat {
+            file_name: "chat.jsonl".to_string(),
+            character_name: "Alice".to_string(),
+            messages: vec![Message {
+                name: "Alice".to_string(),
+                mes: "answer".to_string(),
+                extra: Some(crate::api::MessageExtra {
+                    reasoning: Some("line\n".repeat(40)),
+                    ..Default::default()
+                }),
+                ..Message::default()
+            }],
+            ..Chat::default()
+        };
+        let mut toggled = HashSet::new();
+        cache.sync(Some("chat.jsonl"), Some(&chat), None, 1200.0, &toggled);
+        let closed = cache.stored_sizes[0].as_f32();
+        toggled.insert(reasoning_toggle_key(0));
+        assert!(cache.sync(Some("chat.jsonl"), Some(&chat), None, 1200.0, &toggled));
+        let open = cache.stored_sizes[0].as_f32();
+        assert!(open > closed);
+        assert!(
+            estimate_message(&chat.messages[0], 600.0, true)
+                > estimate_message(&chat.messages[0], 600.0, false)
+        );
     }
 }

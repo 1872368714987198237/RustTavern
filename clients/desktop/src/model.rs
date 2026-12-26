@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -209,7 +209,10 @@ pub struct Job {
 pub enum Effect {
     Health(Result<(), ApiError>),
     Characters(Result<Vec<Character>, ApiError>),
-    Chats(Result<Vec<ChatSummary>, ApiError>),
+    Chats {
+        character: String,
+        result: Result<Vec<ChatSummary>, ApiError>,
+    },
     Chat {
         file: String,
         result: Result<Chat, ApiError>,
@@ -662,15 +665,36 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("rusttavern-events".to_string())
             .spawn(move || {
+                let mut attempt: u32 = 0;
                 while !cancel.load(Ordering::Relaxed) {
-                    let result = Client::new(&connection).stream_events(&cancel, |event| {
-                        if let GlobalEvent::ResourceChanged(changed) = event {
-                            tx.send(Effect::Remote(changed));
-                        }
-                    });
-                    if result.is_err() && !cancel.load(Ordering::Relaxed) {
-                        std::thread::sleep(Duration::from_millis(1500));
+                    let connected_tx = tx.clone();
+                    let reconnecting = attempt > 0;
+                    let mut connected_now = false;
+                    let result = Client::new(&connection).stream_events(
+                        &cancel,
+                        |event| {
+                            if let GlobalEvent::ResourceChanged(changed) = event {
+                                tx.send(Effect::Remote(changed));
+                            }
+                        },
+                        || {
+                            connected_now = true;
+                            if reconnecting {
+                                connected_tx.send(Effect::Remote(resync_event()));
+                            }
+                        },
+                    );
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
                     }
+                    // Clean EOF (server restart) and transport errors both
+                    // back off; otherwise a restarted server would spin.
+                    let _ = result;
+                    if connected_now {
+                        attempt = 0;
+                    }
+                    sleep_interruptibly(&cancel, backoff_delay(attempt));
+                    attempt = attempt.saturating_add(1);
                 }
             });
         if spawned.is_err() {
@@ -1031,18 +1055,25 @@ impl App {
                 }
             }
             Effect::Characters(Err(error)) => self.notify(error.to_string(), true),
-            Effect::Chats(Ok(chats)) => {
-                self.chats = chats;
-                let known = self
-                    .chat_file
-                    .as_deref()
-                    .is_some_and(|file| self.chats.iter().any(|chat| chat.file_name == file));
-                // The most recent chat opens first, as in every chat app.
-                if !known && let Some(next) = self.chats.iter().max_by_key(|chat| chat.date) {
-                    self.open_chat(&next.file_name.clone());
+            Effect::Chats { character, result } => match result {
+                Ok(chats) => {
+                    // A list for a character that is no longer selected is stale.
+                    if self.character().map(|c| c.name.as_str()) == Some(character.as_str()) {
+                        self.chats = chats;
+                        let known = self
+                            .chat_file
+                            .as_deref()
+                            .is_some_and(|file| self.chats.iter().any(|chat| chat.file_name == file));
+                        // The most recent chat opens first, as in every chat app.
+                        if !known
+                            && let Some(next) = self.chats.iter().max_by_key(|chat| chat.date)
+                        {
+                            self.open_chat(&next.file_name.clone());
+                        }
+                    }
                 }
-            }
-            Effect::Chats(Err(error)) => self.notify(error.to_string(), true),
+                Err(error) => self.notify(error.to_string(), true),
+            },
             Effect::Chat { file, result } => match result {
                 Ok(chat) => {
                     if self.chat_file.as_deref() == Some(file.as_str()) {
@@ -1287,10 +1318,14 @@ impl App {
         if changed.origin_client_id.as_deref() == Some(crate::api::client_id()) {
             return;
         }
+        if changed.resource == "resync" || changed.action == "resync" {
+            self.resync();
+            return;
+        }
         match changed.resource.as_str() {
             "settings" => self.post(JobKind::Settings),
             "connections" => self.post(JobKind::Connections),
-            "preset" => self.post(JobKind::Presets),
+            "preset" | "presets" => self.post(JobKind::Presets),
             "character" => {
                 self.post(JobKind::Characters);
                 if let Some(character) = self.character().map(|c| c.name.clone()) {
@@ -1298,21 +1333,50 @@ impl App {
                 }
             }
             "chat" => {
-                if let Some(character) = self.character().map(|c| c.name.clone()) {
-                    self.post(JobKind::Chats(character));
-                }
-                let touches_open = changed.target.as_deref().is_none_or(|target| {
-                    Some(target) == self.chat_file.as_deref()
-                        || Some(target) == self.character().map(|c| c.name.as_str())
+                let current_character = self.character().map(|c| c.name.clone());
+                let current_file = self.chat_file.clone();
+                let target_character = changed.target.as_deref().and_then(|target| {
+                    chat_target_character(target, current_character.as_deref())
                 });
-                if touches_open {
+                if let Some(character) = target_character {
+                    self.post(JobKind::Chats(character.to_string()));
+                }
+                if chat_target_touches_open(
+                    changed.target.as_deref(),
+                    current_character.as_deref(),
+                    current_file.as_deref(),
+                ) {
                     self.refresh_chat();
                     self.refresh_state();
                 }
             }
-            "backup" if self.modal == Modal::Backups => self.refresh_backups(),
-            _ => {}
+            "backup" => {
+                if self.modal == Modal::Backups {
+                    self.refresh_backups();
+                }
+            }
+            // worldinfo / groups / personas / regex and future resources are
+            // not modelled by this client; refresh the visible slices safely.
+            _ => self.refresh_active(),
         }
+    }
+
+    /// Refreshes the character and chat lists plus the open chat.
+    fn refresh_active(&mut self) {
+        self.post(JobKind::Characters);
+        if let Some(character) = self.character().map(|c| c.name.clone()) {
+            self.post(JobKind::Chats(character));
+        }
+        self.refresh_chat();
+        self.refresh_state();
+    }
+
+    /// Re-reads every slice after a reconnect or an explicit resync.
+    fn resync(&mut self) {
+        self.post(JobKind::Presets);
+        self.post(JobKind::Settings);
+        self.post(JobKind::Connections);
+        self.refresh_active();
     }
 
     /// `POST /api/v1/slash/execute`'s outcome: the chat when it changed, the
@@ -1364,6 +1428,62 @@ impl App {
     }
 }
 
+/// Synthetic change sent after the event stream reconnects: events missed
+/// while disconnected are recovered by refreshing every visible slice.
+fn resync_event() -> ResourceChanged {
+    ResourceChanged {
+        resource: "resync".to_string(),
+        action: "reconnected".to_string(),
+        target: None,
+        origin_client_id: None,
+        timestamp: String::new(),
+        revision: None,
+    }
+}
+
+/// Exponential reconnect backoff: 1s, 2s, 4s, 8s, 16s, then 30s.
+fn backoff_delay(attempt: u32) -> Duration {
+    Duration::from_secs((1u64 << attempt.min(5)).min(30))
+}
+
+/// Sleeps for `delay`, waking early when the listener is cancelled.
+fn sleep_interruptibly(cancel: &AtomicBool, delay: Duration) {
+    let deadline = Instant::now() + delay;
+    while !cancel.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        std::thread::sleep((deadline - now).min(Duration::from_millis(100)));
+    }
+}
+
+/// Character named by a backend chat target (`"{character}/{file_name}"`);
+/// a bare target keeps the selected character.
+fn chat_target_character<'a>(target: &'a str, fallback: Option<&'a str>) -> Option<&'a str> {
+    target
+        .split_once('/')
+        .map_or(fallback, |(character, _)| Some(character))
+}
+
+/// Whether a backend chat target names the open conversation. A bare target
+/// matches either side for legacy payloads without a character prefix.
+fn chat_target_touches_open(
+    target: Option<&str>,
+    character: Option<&str>,
+    file: Option<&str>,
+) -> bool {
+    let Some(target) = target else {
+        return true;
+    };
+    match target.split_once('/') {
+        Some((target_character, target_file)) => {
+            (Some(target_character), Some(target_file)) == (character, file)
+        }
+        None => Some(target) == character || Some(target) == file,
+    }
+}
+
 /// The id of the generation a slash command started, if it started one.
 fn started_generation(result: &Value) -> Option<&str> {
     result["effects"]
@@ -1407,7 +1527,10 @@ fn worker(rx: Receiver<Job>, tx: EffectSender) {
                 Effect::Health(client.wait_health(std::time::Duration::from_secs(30)))
             }
             JobKind::Characters => Effect::Characters(client.characters()),
-            JobKind::Chats(name) => Effect::Chats(client.chats(&name)),
+            JobKind::Chats(name) => Effect::Chats {
+                result: client.chats(&name),
+                character: name,
+            },
             JobKind::OpenChat { character, file } => Effect::Chat {
                 file: file.clone(),
                 result: client.chat(&character, &file),
@@ -1706,6 +1829,48 @@ mod tests {
             revision: None,
         }));
         assert!(app.pending >= before + 2);
+    }
+
+    #[test]
+    fn remote_chat_targets_match_the_open_character_and_file() {
+        assert!(chat_target_touches_open(
+            Some("Alice/chat.jsonl"),
+            Some("Alice"),
+            Some("chat.jsonl"),
+        ));
+        assert!(!chat_target_touches_open(
+            Some("Alice/other.jsonl"),
+            Some("Alice"),
+            Some("chat.jsonl"),
+        ));
+        assert!(!chat_target_touches_open(
+            Some("Bob/chat.jsonl"),
+            Some("Alice"),
+            Some("chat.jsonl"),
+        ));
+        assert!(chat_target_touches_open(
+            None,
+            Some("Alice"),
+            Some("chat.jsonl")
+        ));
+        assert!(chat_target_touches_open(
+            Some("Alice"),
+            Some("Alice"),
+            Some("chat.jsonl")
+        ));
+        assert_eq!(
+            chat_target_character("Bob/chat.jsonl", Some("Alice")),
+            Some("Bob")
+        );
+        assert_eq!(
+            chat_target_character("chat.jsonl", Some("Alice")),
+            Some("Alice")
+        );
+        assert_eq!(backoff_delay(0), Duration::from_secs(1));
+        assert_eq!(backoff_delay(1), Duration::from_secs(2));
+        assert_eq!(backoff_delay(2), Duration::from_secs(4));
+        assert_eq!(backoff_delay(5), Duration::from_secs(30));
+        assert_eq!(backoff_delay(50), Duration::from_secs(30));
     }
 
     #[test]
