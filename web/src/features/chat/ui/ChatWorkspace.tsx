@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { chatDisplayName, messageSwipeId, type ChatMessage } from '@/entities/chat';
-import { ChatStageFrame, Drawer } from '@/shared/ui';
+import { ChatStageFrame } from '@/shared/ui';
 import { isAssistantCharacter } from '../lib/assistant';
-import { useChatStore, type ChatHostContext } from '../model/chatStore';
+import { useChatStore } from '../model/chatStore';
 import { useChatActions } from '../model/useChatActions';
 import { useChatComposer } from '../model/useChatComposer';
 import { useChatDetails, useChatList } from '../model/useChatQueries';
@@ -10,37 +10,17 @@ import { useChatWorkspaceSync } from '../model/useChatWorkspaceSync';
 import { useGenerationStream } from '../model/useGenerationStream';
 import { AttachmentTray } from './AttachmentTray';
 import { ChatEmptyStates } from './ChatEmptyStates';
-import { ChatMessageList, type MessageActionHandlers, type RenderHtmlBlock } from './ChatMessageList';
+import { ChatMessageList, type MessageActionHandlers } from './ChatMessageList';
 import { ChatQuickActions } from './ChatQuickActions';
-import { ChatSidebarList } from './ChatSidebarList';
-import { PromptInspectDrawer } from './PromptInspectDrawer';
+import { ChatWorkspaceDrawers } from './ChatWorkspaceDrawers';
+import { ChatWorkspaceTopExtras } from './ChatWorkspaceTopExtras';
 import { SlashAutocomplete } from './SlashAutocomplete';
-import { TopicPromptPopover } from './TopicPromptPopover';
+import type { ChatWorkspaceProps } from './chatWorkspaceProps';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
+export type { ChatWorkspaceProps } from './chatWorkspaceProps';
 
 const EMPTY_MESSAGES: readonly ChatMessage[] = [];
-
-export interface ChatWorkspaceProps {
-  character: string | null;
-  /** Controlled chat file name; omit to select through the chat store. */
-  fileName?: string | null;
-  characterTitle?: string;
-  characterSubtitle?: string;
-  characterTag?: string;
-  backgroundUrl?: string;
-  userName?: string | null;
-  preset?: string | null;
-  /** Optional statusbar runtime renderer; falls back to a `<pre>` preview. */
-  renderHtmlBlock?: RenderHtmlBlock;
-  /** Optional compact widget in the stage top bar (model/preset pill, …). */
-  topBarExtra?: ReactNode;
-  autoSelectFirst?: boolean;
-  /** Called whenever the active chat snapshot changes (statusbar hostContext). */
-  onContextChange?: (context: ChatHostContext) => void;
-  onChatSelected?: (fileName: string) => void;
-  onMenu?: () => void;
-}
 
 /**
  * Full chat workspace: stage frame, virtualized messages, composer send/slash,
@@ -57,6 +37,12 @@ export function ChatWorkspace({
   preset,
   renderHtmlBlock,
   topBarExtra,
+  interactiveTrigger,
+  eventQueueBar,
+  onCustomSlashCommand,
+  delegatedTools,
+  onDelegatedToolCall,
+  streamControlsRef,
   autoSelectFirst = true,
   onContextChange,
   onChatSelected,
@@ -83,7 +69,21 @@ export function ChatWorkspace({
     messages,
     userName: resolvedUserName,
     preset,
+    delegatedTools,
+    onDelegatedToolCall,
   });
+  useEffect(() => {
+    if (!streamControlsRef) return;
+    streamControlsRef.current = {
+      start: stream.start,
+      abort: stream.abort,
+      isStreaming: stream.isStreaming,
+    };
+    return () => {
+      streamControlsRef.current = null;
+    };
+  }, [streamControlsRef, stream.start, stream.abort, stream.isStreaming]);
+
   const actions = useChatActions({
     character,
     fileName: activeFileName,
@@ -91,6 +91,7 @@ export function ChatWorkspace({
     userName: resolvedUserName,
     preset,
     onChatSelected,
+    onCustomSlashCommand,
     startGeneration: stream.start,
   });
   const composer = useChatComposer({
@@ -132,20 +133,10 @@ export function ChatWorkspace({
   );
   const assistantCharacter = isAssistantCharacter(character);
   const showTopic = assistantCharacter && Boolean(activeFileName);
-  const topExtras =
-    topBarExtra || showTopic ? (
-      <>
-        {topBarExtra}
-        {showTopic && character && activeFileName ? (
-          <TopicPromptPopover
-            key={`${character}:${activeFileName}`}
-            character={character}
-            chat={activeFileName}
-            metadata={chat?.chat_metadata}
-          />
-        ) : null}
-      </>
-    ) : undefined;
+  const topic =
+    showTopic && character && activeFileName
+      ? { character, fileName: activeFileName, metadata: chat?.chat_metadata }
+      : null;
 
   const chips = (
     <ChatQuickActions
@@ -202,10 +193,17 @@ export function ChatWorkspace({
         onNewChat={character ? () => void actions.newChat() : undefined}
         hint={stream.isStreaming ? '正在生成，可随时停止…' : undefined}
         chips={chips}
-        topBarExtra={topExtras}
+        topBarExtra={
+          <ChatWorkspaceTopExtras
+            interactiveTrigger={interactiveTrigger}
+            topBarExtra={topBarExtra}
+            topic={topic}
+          />
+        }
         composer={{
           above: (
             <>
+              {eventQueueBar}
               <AttachmentTray attachments={composer.attachments} onRemove={composer.removeAttachment} onAddFiles={composer.addFiles} />
               <SlashAutocomplete value={composer.draft} cursor={composer.cursor} textareaRef={composer.textareaRef} onInsert={composer.insertSlash} />
             </>
@@ -219,28 +217,24 @@ export function ChatWorkspace({
       >
         {content}
       </ChatStageFrame>
-      <Drawer open={historyOpen} onClose={() => setHistoryOpen(false)} title="聊天历史" variant="side">
-        <ChatSidebarList
-          character={character}
-          activeFileName={activeFileName}
-          onSelect={(next) => {
-            selectChat(character, next);
-            onChatSelected?.(next);
-            setHistoryOpen(false);
-          }}
-          onNewChat={() => {
-            setHistoryOpen(false);
-            void actions.newChat();
-          }}
-        />
-      </Drawer>
-      <PromptInspectDrawer
-        open={inspectOpen}
-        onClose={() => setInspectOpen(false)}
+      <ChatWorkspaceDrawers
         character={character}
-        chat={activeFileName}
+        activeFileName={activeFileName}
         userName={resolvedUserName}
-        preset={preset}
+        preset={preset ?? null}
+        historyOpen={historyOpen}
+        inspectOpen={inspectOpen}
+        onCloseHistory={() => setHistoryOpen(false)}
+        onCloseInspect={() => setInspectOpen(false)}
+        onSelectChat={(next) => {
+          selectChat(character, next);
+          onChatSelected?.(next);
+          setHistoryOpen(false);
+        }}
+        onNewChat={() => {
+          setHistoryOpen(false);
+          void actions.newChat();
+        }}
       />
     </>
   );

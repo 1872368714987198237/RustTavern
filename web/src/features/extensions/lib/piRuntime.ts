@@ -32,6 +32,11 @@ export const PI_WIDGET_EVENT = 'rusttavern:widget-event';
 /** Internal events already dispatched to hooks by `reportEvent`. */
 const internalWidgetEvents = new WeakSet<Event>();
 
+/** True when the DOM event originated from `PiRuntime.reportEvent` (hooks already ran). */
+export function isInternalWidgetEvent(event: Event): boolean {
+  return internalWidgetEvents.has(event);
+}
+
 export interface SyncOptions {
   /** Drop local entries missing from the server list (default true). */
   removeMissing?: boolean;

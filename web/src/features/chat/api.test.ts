@@ -84,13 +84,23 @@ describe('chat endpoints', () => {
     fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await startGeneration({ character: 'Alice', chat: 'Story.jsonl', operation: 'swipe' });
+    await startGeneration({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      operation: 'swipe',
+      delegated_tools: [],
+    });
     await abortGeneration();
     await abortGeneration('gen-1');
     await branchChat({ character: 'Alice', chat: 'Story.jsonl', upto: 2, swipe_id: 1 });
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/generation/start');
-    expect(bodyOf(0)).toEqual({ character: 'Alice', chat: 'Story.jsonl', operation: 'swipe' });
+    expect(bodyOf(0)).toEqual({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      operation: 'swipe',
+      delegated_tools: [],
+    });
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/generation/abort');
     expect(bodyOf(1)).toEqual({});
     expect(bodyOf(2)).toEqual({ generation_id: 'gen-1' });

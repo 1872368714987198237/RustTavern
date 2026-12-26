@@ -16,6 +16,18 @@ export {
   startGeneration,
   streamUrl,
 } from './api';
+export {
+  consumeWidgetEvents,
+  getInteractiveState,
+  interactiveKeys,
+  listBuiltinTools,
+  listWidgetEvents,
+  patchInteractiveState,
+  recordWidgetEvent,
+  rollDice,
+  rollbackInteractiveState,
+  submitToolResult,
+} from './interactiveApi';
 export type {
   Calibration,
   CreateChatRequest,
@@ -43,18 +55,27 @@ export type {
   GenerationDoneFrame,
   GenerationFrame,
   GenerationToolCall,
+  GenerationToolCallRequestFrame,
+  GenerationToolResultFrame,
   TokenUsage,
 } from './lib/streamFrames';
 export { parseGenerationFrame } from './lib/streamFrames';
+export { applyToolResultFrame, parsePersistedToolRuns, pendingToolRun } from './lib/toolRunFrames';
+export type { ToolCallRequestFrame, ToolResultFrame } from './lib/toolRunFrames';
 export { countStatusbarBlocks, splitRenderedHtml } from './lib/htmlBlocks';
 export type { HtmlSegment } from './lib/htmlBlocks';
-export { useChatHostContext, useChatStore } from './model/chatStore';
+export { DEFAULT_ENABLED_BUILTIN_TOOLS, useChatHostContext, useChatStore } from './model/chatStore';
 export type {
   ChatHostContext,
   FinishStreamingInput,
   StartStreamingInput,
   StreamingState,
 } from './model/chatStore';
+export type {
+  ChatStreamControls,
+  DelegatedToolHandler,
+  StartGenerationInput,
+} from './model/useGenerationStream';
 export {
   chatKeys,
   useChatDetails,
@@ -66,10 +87,7 @@ export {
   useSaveChat,
 } from './model/useChatQueries';
 export { streamTargetFor, useGenerationStream } from './model/useGenerationStream';
-export type {
-  StartGenerationInput,
-  UseGenerationStreamOptions,
-} from './model/useGenerationStream';
+export type { UseGenerationStreamOptions } from './model/useGenerationStream';
 export { ChatSidebarList } from './ui/ChatSidebarList';
 export type { ChatSidebarListProps } from './ui/ChatSidebarList';
 export { ChatMessageList } from './ui/ChatMessageList';
@@ -128,3 +146,26 @@ export type {
   UseSlashAutocompleteOptions,
   UseSlashAutocompleteResult,
 } from './model/useSlashAutocomplete';
+export { DiceRollCard } from './ui/DiceRollCard';
+export type { DiceRollCardProps } from './ui/DiceRollCard';
+export { InteractiveSidePanel } from './ui/InteractiveSidePanel';
+export type { InteractiveSidePanelProps } from './ui/InteractiveSidePanel';
+export { ToolRunCard } from './ui/ToolRunCard';
+export type { ToolRunCardProps } from './ui/ToolRunCard';
+export { WidgetEventQueueBar } from './ui/WidgetEventQueueBar';
+export type { WidgetEventQueueBarProps } from './ui/WidgetEventQueueBar';
+export {
+  BUILTIN_TOOL_NAMES,
+  isRecord,
+  type BuiltinToolName,
+  type DiceRollRequest,
+  type DiceRollView,
+  type ExtensionToolSummary,
+  type InteractiveStateView,
+  type InteractiveTab,
+  type ReactionMode,
+  type StateSnapshotView,
+  type ToolRunView,
+  type ToolToggleSettings,
+  type WidgetEventView,
+} from './lib/interactiveTypes';

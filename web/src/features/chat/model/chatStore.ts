@@ -6,7 +6,10 @@
 import { create } from 'zustand';
 import type { Chat, ChatMessage } from '@/entities/chat';
 import type { TokenUsage } from '../lib/streamFrames';
+import { BUILTIN_TOOL_NAMES, type ToolRunView } from '../lib/interactiveTypes';
 import type { GenerationOperation } from '../api';
+
+export const DEFAULT_ENABLED_BUILTIN_TOOLS: readonly string[] = [...BUILTIN_TOOL_NAMES];
 
 export interface StreamingState {
   generationId: string | null;
@@ -71,6 +74,11 @@ interface ChatStoreState {
   activeChatFile: string | null;
   activeChat: Chat | null;
   streaming: StreamingState | null;
+  /** Tool calls observed in the active generation stream (reset per run). */
+  streamingToolRuns: ToolRunView[];
+  /** Master switch for built-in + delegated tools on generation start. */
+  toolsEnabled: boolean;
+  enabledBuiltinTools: string[];
   selectChat: (character: string | null, fileName: string | null) => void;
   setActiveChat: (character: string | null, fileName: string | null, chat: Chat | null) => void;
   startStreaming: (input: StartStreamingInput) => void;
@@ -80,6 +88,11 @@ interface ChatStoreState {
   finishStreaming: (input: FinishStreamingInput) => void;
   failStreaming: (error: { code?: string; message: string }) => void;
   clearStreaming: () => void;
+  pushStreamingToolRun: (run: ToolRunView) => void;
+  setStreamingToolRuns: (runs: ToolRunView[]) => void;
+  setToolsEnabled: (enabled: boolean) => void;
+  setEnabledBuiltinTools: (names: string[]) => void;
+  toggleBuiltinTool: (name: string, enabled?: boolean) => void;
 }
 
 export const useChatStore = create<ChatStoreState>((set) => ({
@@ -87,12 +100,16 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   activeChatFile: null,
   activeChat: null,
   streaming: null,
+  streamingToolRuns: [],
+  toolsEnabled: true,
+  enabledBuiltinTools: [...DEFAULT_ENABLED_BUILTIN_TOOLS],
   selectChat: (character, fileName) =>
     set({ activeCharacter: character, activeChatFile: fileName }),
   setActiveChat: (character, fileName, chat) =>
     set({ activeCharacter: character, activeChatFile: fileName, activeChat: chat }),
   startStreaming: (input) =>
     set({
+      streamingToolRuns: [],
       streaming: {
         generationId: input.generationId,
         streamId: input.streamId,
@@ -162,7 +179,28 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     set((state) =>
       state.streaming ? { streaming: { ...state.streaming, status: 'error', error } } : state,
     ),
-  clearStreaming: () => set({ streaming: null }),
+  clearStreaming: () => set({ streaming: null, streamingToolRuns: [] }),
+  pushStreamingToolRun: (run) =>
+    set((state) => ({
+      streamingToolRuns: [
+        ...state.streamingToolRuns.filter((item) => item.call_id !== run.call_id),
+        run,
+      ],
+    })),
+  setStreamingToolRuns: (runs) => set({ streamingToolRuns: runs }),
+  setToolsEnabled: (enabled) => set({ toolsEnabled: enabled }),
+  setEnabledBuiltinTools: (names) => set({ enabledBuiltinTools: names }),
+  toggleBuiltinTool: (name, enabled) =>
+    set((state) => {
+      const active = state.enabledBuiltinTools.includes(name);
+      const next = enabled ?? !active;
+      if (next === active) return state;
+      return {
+        enabledBuiltinTools: next
+          ? [...state.enabledBuiltinTools, name]
+          : state.enabledBuiltinTools.filter((item) => item !== name),
+      };
+    }),
 }));
 
 export function useChatHostContext(): ChatHostContext {

@@ -17,6 +17,7 @@ import {
   prefault,
   safeParse,
   string,
+  unknown,
 } from 'zod/mini';
 import type { output } from 'zod/mini';
 
@@ -54,6 +55,22 @@ const frameSchema = discriminatedUnion('type', [
     is_final: prefault(boolean(), false),
   }),
   extend(toolCallSchema, { type: literal('tool_call') }),
+  object({
+    type: literal('tool_call_request'),
+    call_id: prefault(string(), ''),
+    name: prefault(string(), ''),
+    arguments: prefault(string(), ''),
+    delegated: prefault(boolean(), false),
+  }),
+  object({
+    type: literal('tool_result'),
+    call_id: prefault(string(), ''),
+    name: prefault(string(), ''),
+    ok: prefault(boolean(), false),
+    content: prefault(string(), ''),
+    data: optional(unknown()),
+    card_kind: optional(nullable(string())),
+  }),
   extend(usageSchema, { type: literal('usage') }),
   object({
     type: literal('done'),
@@ -80,6 +97,8 @@ export type GenerationFrame = output<typeof frameSchema>;
 export type TokenUsage = output<typeof usageSchema>;
 export type GenerationToolCall = output<typeof toolCallSchema>;
 export type GenerationDoneFrame = Extract<GenerationFrame, { type: 'done' }>;
+export type GenerationToolCallRequestFrame = Extract<GenerationFrame, { type: 'tool_call_request' }>;
+export type GenerationToolResultFrame = Extract<GenerationFrame, { type: 'tool_result' }>;
 
 /** One `data:` frame of a generation stream; `null` for unparseable/unknown frames. */
 export function parseGenerationFrame(data: string): GenerationFrame | null {

@@ -7,7 +7,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage } from '@/entities/chat';
-import type { ChatAttachment } from '@/generated';
 import { sseMessages } from '@/shared/api';
 import { toast } from '@/shared/model/uiStore';
 import {
@@ -15,12 +14,19 @@ import {
   errorMessage,
   startGeneration,
   streamUrl,
-  type GenerationOperation,
   type GenerationStartResult,
 } from '../api';
+import { buildGenerationStartRequest } from '../lib/generationRequest';
 import { parseGenerationFrame, type TokenUsage } from '../lib/streamFrames';
+import { applyToolResultFrame } from '../lib/toolRunFrames';
+import { streamTargetFor } from '../lib/streamTarget';
 import { useChatStore } from './chatStore';
+import { handleToolCallFrame } from './streamToolHandler';
+import type { ChatStreamControls, DelegatedToolHandler, StartGenerationInput } from './generationStreamTypes';
 import { chatKeys } from './useChatQueries';
+
+export { streamTargetFor };
+export type { ChatStreamControls, DelegatedToolHandler, StartGenerationInput };
 
 export interface UseGenerationStreamOptions {
   character: string | null;
@@ -28,40 +34,16 @@ export interface UseGenerationStreamOptions {
   messages: readonly ChatMessage[];
   userName?: string | null;
   preset?: string | null;
-}
-
-export interface StartGenerationInput {
-  operation?: GenerationOperation;
-  text?: string;
-  quietPrompt?: string;
-  attachments?: ChatAttachment[];
-}
-
-/** Where the streamed text belongs: a new trailing row or the last reply. */
-export function streamTargetFor(
-  operation: GenerationOperation,
-  messages: readonly ChatMessage[],
-  hasUserText: boolean,
-): { targetIndex: number; replaceExisting: boolean } {
-  if (operation === 'normal') {
-    return { targetIndex: messages.length + (hasUserText ? 1 : 0), replaceExisting: false };
-  }
-  if (operation === 'impersonate') {
-    return { targetIndex: messages.length, replaceExisting: false };
-  }
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message && !message.is_user && !message.is_system) {
-      return { targetIndex: index, replaceExisting: true };
-    }
-  }
-  return { targetIndex: messages.length, replaceExisting: false };
+  delegatedTools?: readonly unknown[];
+  onDelegatedToolCall?: DelegatedToolHandler;
 }
 
 export function useGenerationStream(options: UseGenerationStreamOptions) {
-  const { character, chat, messages, userName, preset } = options;
+  const { character, chat, messages, userName, preset, delegatedTools } = options;
   const queryClient = useQueryClient();
   const controllerRef = useRef<AbortController | null>(null);
+  const onDelegatedRef = useRef(options.onDelegatedToolCall);
+  onDelegatedRef.current = options.onDelegatedToolCall;
   const isStreaming = useChatStore((state) => state.streaming !== null);
 
   useEffect(
@@ -94,6 +76,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
   const consume = useCallback(
     async (
       streamId: string,
+      generationId: string,
       controller: AbortController,
       targetCharacter: string,
       targetChat: string | null,
@@ -111,6 +94,12 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
             store.applyDelta(textDelta, frame.reasoning ?? '');
           } else if (frame.type === 'html') {
             store.applyHtml(frame.html, frame.text, frame.is_final);
+          } else if (frame.type === 'tool_call_request') {
+            handleToolCallFrame(generationId, frame, onDelegatedRef.current);
+          } else if (frame.type === 'tool_result') {
+            store.setStreamingToolRuns(
+              applyToolResultFrame(useChatStore.getState().streamingToolRuns, frame),
+            );
           } else if (frame.type === 'usage') {
             lastUsage = {
               prompt_tokens: frame.prompt_tokens,
@@ -182,18 +171,24 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
       }
       const hasUserContent = Boolean(text && text.trim().length > 0) || attachments.length > 0;
       const target = streamTargetFor(operation, messages, hasUserContent);
+      const tools = useChatStore.getState();
       let result: GenerationStartResult;
       try {
-        result = await startGeneration({
-          character,
-          ...(chat ? { chat } : {}),
-          ...(userName ? { user_name: userName } : {}),
-          ...(preset ? { preset } : {}),
-          operation,
-          ...(text ? { text } : {}),
-          ...(attachments.length > 0 ? { attachments } : {}),
-          ...(input.quietPrompt ? { quiet_prompt: input.quietPrompt } : {}),
-        });
+        result = await startGeneration(
+          buildGenerationStartRequest({
+            character,
+            chat,
+            userName,
+            preset,
+            operation,
+            text,
+            attachments,
+            quietPrompt: input.quietPrompt,
+            toolsEnabled: tools.toolsEnabled,
+            enabledTools: tools.enabledBuiltinTools,
+            delegatedTools: delegatedTools ?? [],
+          }),
+        );
       } catch (error) {
         toast.error('生成失败', { description: errorMessage(error) });
         return null;
@@ -218,10 +213,10 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
         targetIndex: target.targetIndex,
         replaceExisting: target.replaceExisting,
       });
-      void consume(result.stream_id, controller, character, chat);
+      void consume(result.stream_id, result.generation_id, controller, character, chat);
       return result;
     },
-    [character, chat, messages, userName, preset, queryClient, consume],
+    [character, chat, messages, userName, preset, delegatedTools, queryClient, consume],
   );
 
   const abort = useCallback(async () => {
