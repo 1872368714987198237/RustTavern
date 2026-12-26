@@ -84,6 +84,53 @@
   --z-toast: 60;
 }
 
+/* Light theme: toggled by `applyTheme()` in shared/model/uiStore.ts. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-canvas: #f5f6fa;
+  --color-panel: #ffffff;
+  --color-card: #ffffff;
+  --color-raised: #eef0f6;
+  --color-glass: rgb(255 255 255 / 68%);
+  --color-glass-strong: rgb(255 255 255 / 88%);
+  --color-glass-bubble: rgb(255 255 255 / 74%);
+  --color-line: rgb(15 20 35 / 10%);
+  --color-line-strong: rgb(15 20 35 / 18%);
+  --color-fg: #161a26;
+  --color-fg-muted: #525a6e;
+  --color-fg-faint: #7c8497;
+  --color-fg-inverse: #ffffff;
+  --color-accent-soft: rgb(124 92 255 / 12%);
+  --color-rose-soft: rgb(255 107 157 / 12%);
+  --color-success-soft: rgb(61 220 151 / 16%);
+  --color-warning-soft: rgb(255 182 72 / 18%);
+  --color-danger-soft: rgb(255 92 122 / 14%);
+  --shadow-float: 0 12px 32px rgb(20 25 45 / 16%), 0 2px 8px rgb(20 25 45 / 10%);
+  --shadow-sheet: 0 -12px 40px rgb(20 25 45 / 18%);
+  --shadow-text: 0 1px 4px rgb(255 255 255 / 55%);
+  --scrollbar-thumb: rgb(15 20 35 / 18%);
+  --scrollbar-thumb-hover: rgb(15 20 35 / 30%);
+}
+
+:root[data-theme='light'] .stage-vignette {
+  background: linear-gradient(
+    180deg,
+    rgb(245 246 250 / 78%) 0%,
+    rgb(245 246 250 / 30%) 14%,
+    rgb(245 246 250 / 0%) 30%,
+    rgb(245 246 250 / 0%) 44%,
+    rgb(245 246 250 / 58%) 62%,
+    rgb(245 246 250 / 88%) 78%,
+    var(--color-canvas) 96%
+  );
+}
+
+:root[data-theme='light'] .stage-title-sub,
+:root[data-theme='light'] .stage-hint {
+  color: var(--color-fg-muted);
+  text-shadow: none;
+}
+
 @keyframes ken-burns {
   from {
     scale: 1.03;

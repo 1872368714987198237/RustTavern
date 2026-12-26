@@ -17,6 +17,7 @@ import type {
   GenerationStartResult,
   PromptAssembleRequest,
   PromptAssembleResult,
+  SlashCommandsResponse,
   SlashExecuteRequest,
   SlashExecuteResponse,
 } from '@/entities/chat';
@@ -116,6 +117,10 @@ export function streamUrl(streamId: string): string {
 
 export function executeSlash(request: SlashExecuteRequest): Promise<SlashExecuteResponse> {
   return post<SlashExecuteResponse>('/slash/execute', request);
+}
+
+export function listSlashCommands(signal?: AbortSignal): Promise<SlashCommandsResponse> {
+  return get<SlashCommandsResponse>('/slash/commands', { signal });
 }
 
 export function assemblePrompt(

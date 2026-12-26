@@ -8,6 +8,7 @@ export {
   executeSlash,
   getChat,
   listChats,
+  listSlashCommands,
   renderMessage,
   saveChat,
   startGeneration,
@@ -31,6 +32,7 @@ export type {
   SaveChatRequest,
   SaveChatResult,
 } from './api';
+export type { SlashCommandInfo, SlashCommandsResponse } from '@/entities/chat';
 export type {
   GenerationDoneFrame,
   GenerationFrame,
@@ -79,3 +81,14 @@ export { MessageActionsMenu } from './ui/MessageActionsMenu';
 export type { MessageActionsMenuProps } from './ui/MessageActionsMenu';
 export { PromptInspectDrawer } from './ui/PromptInspectDrawer';
 export type { PromptInspectDrawerProps } from './ui/PromptInspectDrawer';
+export { SlashAutocomplete } from './ui/SlashAutocomplete';
+export type { SlashAutocompleteProps } from './ui/SlashAutocomplete';
+export { slashKeys, useSlashCommands } from './model/useSlashCommands';
+export type { UseSlashCommandsOptions } from './model/useSlashCommands';
+export { useSlashAutocomplete } from './model/useSlashAutocomplete';
+export type {
+  SlashCompletion,
+  SlashKeyEvent,
+  UseSlashAutocompleteOptions,
+  UseSlashAutocompleteResult,
+} from './model/useSlashAutocomplete';

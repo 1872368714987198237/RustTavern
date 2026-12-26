@@ -24,6 +24,8 @@ export type {
   PromptAssembleRequest,
   PromptAssembleResult,
   PromptGenerationType,
+  SlashCommandInfo,
+  SlashCommandsResponse,
   SlashEffect,
   SlashExecuteRequest,
   SlashExecuteResponse,

@@ -11,10 +11,11 @@ import {
   updateCharacter,
 } from '../api';
 
-export function useCharacters() {
+export function useCharacters(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: characterKeys.list(),
     queryFn: ({ signal }) => listCharacters(signal),
+    enabled: options.enabled ?? true,
   });
 }
 

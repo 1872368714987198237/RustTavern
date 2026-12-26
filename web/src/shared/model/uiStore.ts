@@ -113,23 +113,48 @@ export const toast = {
 
 export const PREFS_STORAGE_KEY = 'rusttavern.prefs';
 
+export type Theme = 'dark' | 'light';
+
+const THEME_BG: Record<Theme, string> = { dark: '#0b0c10', light: '#f5f6fa' };
+
+/** Applies theme tokens (`data-theme`) and browser chrome colors to `<html>`. */
+export function applyTheme(theme: Theme): void {
+  const root = document.documentElement;
+  root.dataset.theme = theme;
+  root.style.colorScheme = theme;
+  root.style.background = THEME_BG[theme];
+  const scheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (scheme) scheme.content = theme;
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) themeColor.content = THEME_BG[theme];
+}
+
 interface Prefs {
   /** Run scripts inside HTML code blocks (statusbar runtime). Default on. */
   allowStatusBarScripts: boolean;
   setAllowStatusBarScripts: (value: boolean) => void;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  toggleTheme: () => void;
 }
 
 export const usePrefsStore = create<Prefs>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       allowStatusBarScripts: true,
       setAllowStatusBarScripts: (value) => set({ allowStatusBarScripts: value }),
+      theme: 'dark',
+      setTheme: (theme) => set({ theme }),
+      toggleTheme: () => set({ theme: get().theme === 'dark' ? 'light' : 'dark' }),
     }),
     {
       name: PREFS_STORAGE_KEY,
       version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({ allowStatusBarScripts: state.allowStatusBarScripts }),
+      partialize: (state) => ({
+        allowStatusBarScripts: state.allowStatusBarScripts,
+        theme: state.theme,
+      }),
     },
   ),
 );
