@@ -371,6 +371,64 @@ async function main() {
         `${assembled.json?.messages?.length ?? '?'} messages, ${assembled.json?.total_tokens ?? '?'} tokens, counting by ${assembled.json?.counting ?? '?'}`,
     );
 
+    const abortUnknown = await request('/api/v1/generation/abort', {
+        method: 'POST',
+        body: JSON.stringify({ generation_id: '__no_such_generation__' }),
+    });
+    report(
+        'POST /generation/abort for an unknown id answers { aborted: false }',
+        abortUnknown.status === 200 && abortUnknown.json?.aborted === false,
+        JSON.stringify(abortUnknown.json ?? abortUnknown.text.slice(0, 80)),
+    );
+
+    const missingGeneration = await request(`/api/v1/generation/${encode('__no_such_generation__')}`);
+    const missingGenerationProblem = expectError(missingGeneration, 404, 'not_found');
+    report('GET /generation/{id} for an unknown id → 404 not_found', !missingGenerationProblem, missingGenerationProblem ?? '');
+
+    const badGenerationOperation = await request('/api/v1/generation/start', {
+        method: 'POST',
+        body: JSON.stringify({ character: 'Alice', operation: 'not-an-operation' }),
+    });
+    const badGenerationOperationProblem = expectError(badGenerationOperation, 400, 'bad_request');
+    report(
+        'POST /generation/start with an unknown operation → 400 bad_request',
+        !badGenerationOperationProblem,
+        badGenerationOperationProblem ?? '',
+    );
+
+    const missingCharacterGeneration = await request('/api/v1/generation/start', {
+        method: 'POST',
+        body: JSON.stringify({ operation: 'normal' }),
+    });
+    const missingCharacterGenerationProblem = expectError(missingCharacterGeneration, 400, 'bad_request');
+    report(
+        'POST /generation/start without character → 400 bad_request',
+        !missingCharacterGenerationProblem,
+        missingCharacterGenerationProblem ?? '',
+    );
+
+    const missingChatGeneration = await request('/api/v1/generation/start', {
+        method: 'POST',
+        body: JSON.stringify({ character: 'Alice', operation: 'normal' }),
+    });
+    const missingChatGenerationProblem = expectError(missingChatGeneration, 400, 'bad_request');
+    report(
+        'POST /generation/start for a persisting operation without chat → 400 bad_request',
+        !missingChatGenerationProblem,
+        missingChatGenerationProblem ?? '',
+    );
+
+    const branchMissingChat = await request('/api/v1/generation/branch', {
+        method: 'POST',
+        body: JSON.stringify({ character: '__no_such_character__', chat: '__no_such_chat__.jsonl' }),
+    });
+    const branchMissingChatProblem = expectError(branchMissingChat, 404, 'not_found');
+    report(
+        'POST /generation/branch for an unknown chat → 404 not_found',
+        !branchMissingChatProblem,
+        branchMissingChatProblem ?? '',
+    );
+
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
 
