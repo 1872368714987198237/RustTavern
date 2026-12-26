@@ -406,7 +406,7 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 | D | 宏与变量：常用宏全量、聊天 / 全局 / 消息级变量 | `tt-domain`（纯规则）+ `tt-application` |
 | E | 世界书激活：关键词、次关键词、常量、选择性、概率、扫描深度、递归、预算、分组、顺序 | `tt-application`，规范 = `src/scripts/world-info.js` |
 | F | Prompt 组装：Prompt Manager 顺序与注入深度、instruct / context 模板、token 预算、缓存友好的稳定前缀 | `tt-application`，规范 = `src/scripts/PromptManager.js`、`openai.js`、`instruct-mode.js`、`templates.js` |
-| G | 生成状态机与 SSE 协议：swipe / 重新生成 / 继续 / impersonate / 分支 / Function Calling 循环；事件 `delta` `html` `tool_call` `done` `error` | `tt-application` + host |
+| G | **✅ 已完成**：生成状态机与 SSE 协议（`normal`/`swipe`/`regenerate`/`continue`/`impersonate`/`branch`、`GET /api/v1/stream/{id}` 无竞态重放、`POST /api/v1/generation/{start,abort,branch}`、`GET /api/v1/generation/{id}`、变量持久化、§11.7 按连接原始估算校准与 Claude 缓存 token 统计）及 `/api/v1` 写接口补齐 | `tt-application` + `tt-ports` + `tt-adapter-storage-core` + host |
 | H | Slash 首批 17 个（§4） | `tt-application` |
 | I | 排查 6 个忽略测试（已完成并合入 `dev`）；`ts-rs` 导出与依赖精简（待 G/H 定型后执行） | 各 crate |
 

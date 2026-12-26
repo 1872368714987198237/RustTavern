@@ -145,3 +145,12 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - 已提交自动刷新的 `Cargo.lock`。
 - 全量门：`cargo clippy --workspace --all-targets --keep-going -- -D warnings`、`cargo test --workspace --no-fail-fast`（0 失败，仅剩 2 条 doctest ignored）、`pnpm run check` 全绿。
 
+### Milestone 2：Phase 2 G（生成状态机 + SSE 重放 + 持久化 + 校准 + `/api/v1` 写接口）
+
+- **G1**：`ChatRepository::set_character_chat_metadata_variables` 端口方法 + `FileChatRepository` 原子仅改头部实现（自动失效内存缓存）+ 单测。
+- **G2A/G2B**：完整落地 `crates/tt-application/src/services/generation/`（`machine` / `stream` / `persist` / `cleanup` / `request` / `calibration` / `mod`），含无竞态 `subscribe` 重放缓冲、零轮询 `wait`、`abort_active`（按最新启动选择）、分支快照、变量持久化（支持清空最后一个变量）与 68 项单测。
+- **G2C**：补齐 Phase 3 / 状态栏运行时所需的 `/api/v1` 写接口（角色导入/更新/删除、聊天新建/保存/删除、设置 patch、变量写入、世界书/预设保存与删除）。
+- **G3/G4**：`ModelTokenCounter` 接入按连接校准系数并暴露未缩放 `raw_prompt_tokens`；新增 `/api/v1/generation/{start,abort,branch}`、`GET /api/v1/generation/{id}`，升级 `GET /api/v1/stream/{stream_id}` 支持先重放后实时续播并自动收口；同步更新 `docs/api/v1.md` 与 `scripts/api-v1-smoke.mjs`（51 项 `server::api` 测试全绿）。
+- **GLM-5.4 异构二审修复（G5）**：修复校准系数误除以缩放估算导致收敛到 $\sqrt{R}$ 的问题（B1）、Claude 流式 usage 漏计缓存 token 问题（B2）、先冲突校验再追加用户消息（C1）、复用 `stream_id` 冲突拦截（C2）、`wait()` 错误与单终止帧语义（C4）及角色路径穿越校验。
+
+
