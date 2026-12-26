@@ -16,7 +16,7 @@ use tt_application::dto::chat_dto::ChatDto;
 use tt_application::dto::chat_dto::ChatSearchResultDto;
 use tt_application::errors::ApplicationError;
 use tt_application::services::chat_recall_service::{self, RecallQuery};
-use tt_domain::models::chat::ChatMessage;
+use tt_domain::models::chat::{ChatMessage, normalize_chat_file_name, strip_jsonl_extension};
 
 use super::regex::{body_error, character_storage_stem};
 use crate::server::api::{app_state, log_api, ApiError};
@@ -56,6 +56,27 @@ pub struct ChatSearchHit {
 pub struct ChatSearchResponse {
     pub hits: Vec<ChatSearchHit>,
     pub scanned_chats: usize,
+}
+
+/// Resolves the character and full `.jsonl` chat file name a hit points at.
+///
+/// `chat_service.get_chat` returns the stored file stem without `.jsonl`, and
+/// legacy headers may carry an empty `character_name`; fall back to the target
+/// locator so clients can still jump to the chat.
+fn hit_identity(character: &str, chat_file: &str, loaded: &ChatDto) -> (String, String) {
+    let hit_character = if loaded.character_name.trim().is_empty() {
+        character.to_string()
+    } else {
+        loaded.character_name.clone()
+    };
+    let file_name = if loaded.file_name.trim().is_empty() {
+        chat_file
+    } else {
+        loaded.file_name.as_str()
+    };
+    let hit_chat = normalize_chat_file_name(file_name)
+        .unwrap_or_else(|| format!("{}.jsonl", strip_jsonl_extension(file_name)));
+    (hit_character, hit_chat)
 }
 
 fn excerpt_for(text: &str, needle: &str) -> String {
@@ -288,9 +309,10 @@ pub async fn search(
         };
         scanned_chats += 1;
         let messages: Vec<ChatMessage> = loaded.messages.iter().cloned().map(ChatMessage::from).collect();
+        let (hit_character, hit_chat) = hit_identity(&character, &chat_file, &loaded);
         let mut chat_hits = search_chat_messages(
-            &loaded.character_name,
-            &loaded.file_name,
+            &hit_character,
+            &hit_chat,
             &messages,
             &query,
             limit,
@@ -312,7 +334,41 @@ pub async fn search(
 
 #[cfg(test)]
 mod tests {
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Method, Request, StatusCode};
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
     use super::*;
+
+    async fn call(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(match body {
+                Some(body) => Body::from(body.to_string()),
+                None => Body::empty(),
+            })
+            .expect("request");
+        let response = router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response");
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json)
+    }
 
     fn message(name: &str, is_user: bool, text: &str) -> ChatMessage {
         ChatMessage {
@@ -371,5 +427,60 @@ mod tests {
         assert!(excerpt.contains("needle"));
         assert!(excerpt.starts_with('…') && excerpt.ends_with('…'));
         assert_eq!(excerpt.chars().count(), MAX_EXCERPT_CHARS + 2);
+    }
+
+    #[tokio::test]
+    async fn search_hits_use_created_chat_file_name_and_character() {
+        let (server, _state, root) =
+            crate::server::api::slash::tests::test_state("chat-search-routes").await;
+        let router = crate::server::api::routes().with_state(server);
+        let card_name = "SearchSmokeCard";
+        let created_file_name = "smoke-search.jsonl";
+
+        let (status, created_card) = call(
+            &router,
+            Method::POST,
+            "/api/v1/characters",
+            Some(json!({
+                "name": card_name,
+                "first_mes": "Hello from a searchable smoke greeting."
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created_card}");
+
+        let (status, created_chat) = call(
+            &router,
+            Method::POST,
+            &format!("/api/v1/chats/{card_name}"),
+            Some(json!({
+                "file_name": created_file_name,
+                "greeting": "Hello from a searchable smoke greeting."
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created_chat}");
+        assert_eq!(created_chat["file_name"], json!(created_file_name));
+
+        let (status, searched) = call(
+            &router,
+            Method::POST,
+            "/api/v1/search/chats",
+            Some(json!({
+                "query": "searchable",
+                "character": card_name,
+                "chat": created_file_name,
+                "limit": 5
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{searched}");
+        assert_eq!(searched["scanned_chats"], json!(1));
+        let hits = searched["hits"].as_array().expect("hits");
+        assert_eq!(hits.len(), 1, "{searched}");
+        assert_eq!(hits[0]["character"], json!(card_name));
+        assert_eq!(hits[0]["chat"], json!(created_file_name));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
