@@ -11,27 +11,29 @@
 </div>
 
 > [!NOTE]
-> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md) 与 [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md)。
+> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md) 与 [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md)。
 
-**RustTavern** 是一个面向纯对话体验（替代 SillyTavern / Cherry Studio 等重型客户端）的高性能本地 AI 对话平台：
-**全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互与呈现**（React 19 + TypeScript 严格模式，零 JS 正则/Markdown 引擎开销），并附带零 WebView 原生客户端起步工程（Windows 纯 Rust `egui` + Android / 鸿蒙 4.2 Jetpack Compose）。
+**RustTavern** 是一个面向纯对话与互动叙事体验（替代 SillyTavern / Cherry Studio / RikkaHub）的高性能本地 AI 对话平台：
+**全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、多轮流式工具环、D&D/COC 骰子与 BM25 长对话检索、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互、可视化与 H5 小游戏/单文件 JS 扩展宿主**（React 19 + TypeScript 严格模式），并附带零 WebView 原生客户端（Windows 纯 Rust `egui` + Android / 鸿蒙 4.2 Jetpack Compose）。
 
 ## 核心特性
 
-- **纯二进制 Rust 后端（All-in Backend）** —— 基于 axum + tokio + mimalloc 的单二进制 HTTP 服务，部署期不需要 Node.js 运行时。12 个 Clean Architecture crate 严格单向依赖，支持 4 种 Custom API 格式（OpenAI / Claude / Google / Custom）。
-- **完整服务端对话引擎（`/api/v1` REST + SSE）**：
+- **纯二进制 Rust 后端（All-in Backend）** —— 基于 axum + tokio + mimalloc 的单二进制 HTTP 服务，部署期不需要 Node.js 运行时。12 个 Clean Architecture crate 严格单向依赖，支持 4 种 Custom API 格式（OpenAI / Claude / Google / Custom）与多连接档案 / 安全密钥库 / 远端模型拉取测活。
+- **完整服务端对话引擎（`/api/v1` REST + SSE，179 个 `ts-rs` 导出类型）**：
   - 四级作用域正则引擎（全局 / 角色 / 预设 / 聊天，`regress` 兼容 JS 正则）
   - `comrak` + `ammonia` 服务端 Markdown 渲染与 HTML 净化（保留状态栏 HTML 代码块标记）
-  - 完整宏求值器与聊天/全局变量存储
-  - 世界书关键词 / 递归 / 预算 / 定时激活
-  - 服务端 Prompt 组装、Token 预算裁剪与按连接自动校准（Claude 分词器近似 × 实际 usage 校准）
-  - 无竞态 SSE 流式重放生成状态机（`normal` / `swipe` / `regenerate` / `continue` / `impersonate` / `branch`）
-  - 首批 19 个 Slash 命令（含无 `eval` `/if`、消息落地白名单与 `dry_run`）
-  - `ts-rs` 12 自动导出全部 111 个 `/api/v1` TypeScript 类型至 `web/src/generated/`
-- **React 19 + TypeScript 新前端（`web/`）** —— 融合 **猫箱** 沉浸式全屏立绘聊天、**Tavo** 清晰移动/桌面结构，以及 **Cherry Studio / RikkaHub** 高效率对话体验（顶部模型/预设快捷胶囊、可折叠推理面板、Token 统计、代码块一键复制、按需 KaTeX 数学公式渲染、虚拟长列表）。严格 FSD 五层架构（`app → pages → features → entities → shared`），所有文件 ≤ 250 行。
-- **完整状态栏运行时（同源无沙箱 iframe）** —— 原生运行角色卡内的 HTML/JS 状态栏与互动小游戏，兼容酒馆助手脚本 API（`TavernHelper`、`triggerSlash`、`SillyTavern.getContext()`、`toastr`、`_`、`YAML`、`z`、`showdown`、`EjsTemplate`；按约定跳过 MVU），通过 `黑杰克.json` 21 点夹具 **15 / 15 宿主自检**实机验收；提供「预览 / 源码」切换与全局脚本开关。
-- **零 WebView 原生客户端起步工程（`clients/`）** —— 针对 Windows 与 Android / 鸿蒙 4.2（彻底绕开系统 WebView 卡顿与发热）提供独立客户端架构方案 [`docs/plan/native-clients.md`](docs/plan/native-clients.md)、纯 Rust `egui` 桌面客户端（[`clients/desktop/`](clients/desktop/)）与 Kotlin Jetpack Compose 安卓客户端骨架（[`clients/android/`](clients/android/)）。
-- **SillyTavern 数据格式兼容 & 默认安全** —— 保持 `default-user`、`characters`、`chats`、`worlds`、`presets` 等目录布局与 V2 角色卡 PNG/JSON 兼容；默认仅监听 `127.0.0.1`，绑定非回环地址时强制要求 `security.authMode: basic` 或 `security.whitelist`（fail-fast）。
+  - 完整宏求值器、世界书激活、服务端 Prompt 组装、Token 占比拆分与按连接校准
+  - 多模态图片/文本附件透传（兼容 OpenAI / Claude / Gemini）与「纯助手 / 话题」模式
+  - 无竞态 SSE 流式重放生成状态机（`normal` / `swipe` / `regenerate` / `continue` / `impersonate` / `branch` / 并发 `compare` 多模型并排对比）
+  - 群聊 CRUD、快捷回复、跨聊天全文检索、角色卡新建与 JSON/PNG 导出、聊天级作者注
+- **Pi 式轻量反应式对话内核（Chat-First，非重型写代码 Agent）**：
+  - **多轮流式微工具闭环**（支持内置 Rust 工具 + 宿主委托扩展工具）：内置 `roll_dice`（完整 D&D / COC 骰池、`kh/kl/dl/dh`、优势/劣势、爆炸骰、DC 与 COC 检定）、`get_state` / `update_state`（RFC 7396 合并与版本回滚）、`recall_chat`（纯 Rust 中英文 BM25 长对话检索）与 `calc`。
+  - **状态栏 ↔ 对话双向事件桥**：H5 互动小游戏（21 点、扑克、麻将、回合制战斗等）通过 `RustTavern.reportEvent` 上报结果，自动同步结构化状态进 Prompt 的 `[实时状态与互动事件]`，默认以 `queue` 队列栏挂在输入框上方一键 **「让 TA 回应」**，也支持按单卡/小游戏切换防抖 `auto` 自动接话或 `silent` 静默同步。
+  - **单文件 JS 扩展运行时（`/api/v1/extensions` + 浏览器热加载）**：支持 `export default function(pi)` 注册自定义工具、斜杠命令与事件钩子，随包内置 `21点荷官联动` 与 `D&D 跑团快检` 两个可编辑种子扩展。
+- **React 19 + TypeScript 新前端（`web/`）** —— 融合 **猫箱** 沉浸式全屏立绘聊天、**Tavo** 结构与 **Cherry Studio / RikkaHub** 高效率纯对话体验（顶栏模型/预设/思考强度快切 Popover、`Ctrl+K` 全局命令面板、`/` Slash 自动补全、上下文 Token 占比条 + TTFT/tok/s 速率、多模型同题并排对比、跨聊天搜索、分支树抽屉、代码语法高亮、懒加载 Mermaid 图表与 KaTeX 数学公式、虚拟长列表与状态栏首屏拆包）。严格 FSD 五层架构，单文件 ≤ 250 行。
+- **完整状态栏运行时（同源无沙箱 iframe）** —— 原生运行角色卡内 HTML/JS 状态栏与互动小游戏，兼容酒馆助手非 MVU 169 项 API，升级版 `黑杰克.json` 通过 **15 / 15 宿主自检** + 牌局结算实时联动「让 TA 回应」实机验收。
+- **零 WebView 原生客户端（`clients/`）** —— 彻底绕开 Windows Electron 与鸿蒙 4.2 / Android 系统 WebView 卡顿发热：Windows 纯 Rust `egui` 客户端（[`clients/desktop/`](clients/desktop/)，46 项单测通过，支持快切模型、原生骰子与状态回滚面板、工具卡、代码高亮与本地一键拉起 `rusttavern` 服务）及 Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端（[`clients/android/`](clients/android/)，支持快切底栏、原生骰子/状态底栏、工具卡与局域网 mDNS 自动发现）。
+- **SillyTavern 数据格式兼容 & 默认安全** —— 保持 `default-user`、`characters`、`chats`、`worlds`、`presets`、`QuickReplies` 等目录布局与 V2 角色卡兼容；默认仅监听 `127.0.0.1`，非回环地址强制要求 `basic` 认证或 `whitelist`。
 
 ## 快速开始
 

@@ -302,6 +302,7 @@ web/src/
 | 1 **✅ 已完成（12-17）** | 后端瘦身 G1 → G8；Actions 全绿，Termux 包已出（见 §8.1）；被 ignore 的 5 个历史测试顺延到 Phase 2 排查；删除完成后逐个排查 5 个被 `#[ignore]` 的存活代码测试（自动备份遇到未知摘要、角色浅索引 ×2、tokenizer 前缀计数、settings 缓存失效），是测试过期就修测试，是产品缺陷就修代码并去掉 ignore | Actions 全绿；Termux 包能加载角色、能聊天 |
 | 2 **✅ 已完成（12-26）** | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 重放协议；首批 19 个 Slash 命令；`ts-rs` 12 导出全部 111 个类型至 `web/src/generated/`；全部 6 个历史 `#[ignore]` 测试解开修复。设计见 §11 | `cargo clippy` + `cargo test` 全绿；真服务器 `scripts/api-v1-smoke.mjs` 49/49 通过 |
 | 3 **✅ 已完成（12-26）** | React 19 + TypeScript 新前端（`web/`）全屏落地；**状态栏运行时**（同源无沙箱 iframe + 兼容酒馆助手非 MVU 169 项 API，`docs/frontend/statusbar-runtime/`）；根路径 `/` 托管 `web/dist`，过渡期保留旧 `src/` 于 `/legacy` 与 `/__tt/invoke`（契约测试全绿）；同步交付零 WebView 原生客户端方案与起步工程（`clients/desktop/` + `clients/android/`） | 真服务器 + 内置浏览器实测 0 React 报错，导入 `黑杰克.json` 21 点可玩且宿主自检 15/15 全绿，`/echo` 正常响应 |
+| 4 **✅ 已完成（12-26）** | **Wave A–D 全量能力升级**：Wave A（多连接档案/密钥库/模型拉取/顶栏快切 Popover、多模态图片与文本附件、纯助手话题模式、代码高亮/懒加载 Mermaid/KaTeX 修复/状态栏拆包、Slash 补全与 `Ctrl+K` 面板）；Wave B（**Pi 式轻量反应式对话内核**：多轮流式工具环 + 宿主委托工具、D&D/COC 骰子引擎、RFC 7396 聊天状态/版本回滚、BM25 长对话检索、单文件 JS 扩展运行时与 `/api/v1/extensions`、状态栏双向事件桥与队列/自动/静默回应模式、升级版 `黑杰克.json`）；Wave C（群聊 CRUD、快捷回复、跨聊天全文检索、多模型并排对比、角色新建与 JSON/PNG 导出、Token 占比条 + TTFT/tok/s、作者注与分支树）；Wave D（Windows 纯 Rust `egui` 46 测全绿 + 鸿蒙 4.2/Android 零 WebView Compose 全量接入） | `ts-rs` 179 类型零漂移；真服务器 `/api/v1` 冒烟 98/98 全绿；内置浏览器 0 报错验证 21 点结算实时入队「让 TA 回应」、D&D 骰子盘、实时状态同步与无遮挡排版 |
 
 ---
 

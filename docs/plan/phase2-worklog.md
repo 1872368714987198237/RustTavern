@@ -185,3 +185,12 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
   - 输入框发送 `/echo e2e_slash_ok` 正常弹出系统提示且零控制台报错；
   - 顺手移除 `prelude.ts` 中已废弃的 `unload` 监听（保留 `beforeunload` / `pagehide`），消除 Chromium 的 Permissions-Policy 控制台提示。
 - **结项文档与仓库清理**：重写根 `README.md`，同步更新 `docs/plan/rewrite.md` 与本工作日志；关闭临时测试服务与全部 `omp-swarm` 工人，核验全量检查门禁绿灯并推送 `origin/dev`。
+
+### Phase 4（Wave A → B → C → D）：全量日常可用性 + Pi 式轻量反应式对话内核 + 原生双端实战化 ✅
+
+- **Wave A（`9e915a7`）**：新增 `/api/v1/connections/*` 多连接档案 + `/api/v1/secrets/*` 脱敏密钥管理 + 模型拉取/测活 + 顶栏交互快切 Popover；支持多模态图片/文本附件（跨 OpenAI/Claude/Gemini 透传）与「纯助手 / 话题」模式；修复 KaTeX `\[...\]` 定界符，新增零依赖代码高亮、懒加载 Mermaid、Slash 补全弹窗、`Ctrl+K` 全局命令面板与状态栏首屏拆包（主包缩减 42%）。
+- **Wave B（`af1d16d`）**：落地 **Pi 式轻量反应式对话内核**——纯 Rust D&D/COC 骰子引擎（`tt-domain::dice`）、聊天结构化状态与版本回滚（`chat_state_service`）、中英文 BM25 长对话检索（`chat_recall_service`）、5 项内置微工具（`roll_dice` / `get_state` / `update_state` / `recall_chat` / `calc`）、多轮流式 `tool_calls` 执行环（含本地执行 + 宿主单文件 JS 扩展委托回传）、`/api/v1/extensions` 单文件 JS 扩展存储（内置 `21点荷官联动` 与 `D&D 跑团快检`）与浏览器热加载运行时；接入状态栏双向桥 `RustTavern.reportEvent` 与默认 `queue` 输入框上方队列栏（支持一键「让 TA 回应」与按卡切换防抖 `auto` / `silent`），升级 `黑杰克.json`；经 GLM-5.4 异构二审修复 B1/B2/U1–U3/U5–U6/U9–U10/N1/N4 全部问题并补齐回归单测。
+- **Wave C（`06bba6c`）**：新增群聊 CRUD（`/api/v1/groups`）与角色页群聊 Tab、快捷回复 CRUD（`/api/v1/quick-replies`）、跨聊天全文检索（`/api/v1/search/chats`，并修复实机冒烟捕获的 `.jsonl` 文件名归一化问题）、并发多模型同题并排对比（`/api/v1/generation/compare` + 一键采纳）、角色卡新建向导/多开场白编辑/JSON & PNG 导出、Prompt 上下文 Token 占比拆分与流式 TTFT/tok/s 统计、聊天级作者注、分支树抽屉及 Markdown/JSON 导出；`ts-rs` 增至 **179 类型 / 180 文件**。
+- **Wave D（`3d72bab`）**：GLM-5.4 升级 Windows 纯 Rust `egui` 桌面客户端（快切模型、原生骰子/状态回滚/工具环侧栏、待回应事件栏、工具卡、语法高亮与本地 `rusttavern` 一键拉起，46 项单测全绿、0 clippy 警告）；同步升级 Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端（快切底栏、原生骰子/状态底栏、待回应事件栏、工具卡与 `NsdManager` + `/24` 局域网自动发现，核验零 `android.webkit` 导入）。
+- **最终真机与视觉收官（`8d99e1e`）**：真服务器 `/api/v1` 实机冒烟 **98 / 98 全绿**；内置浏览器全流程实机验收 **0 控制台报错 / 0 页面报错 / 0 `unload` 警告**，验证 21 点结算实时入队「让 TA 回应」与 D&D 骰子盘 + 实时状态同步，并由 GLM-5.4 视觉架构师修复 1280×712 下的顶栏与底部停靠栏排版重叠后二次截图确认零遮挡。
+
