@@ -9,6 +9,19 @@ const OVER_MAX_WHITELIST = new Set([
     'src/host/main/perf/perf-hud.js',
 ]);
 
+const REACT_WEB_ROOT = 'web/src';
+const REACT_MAX_FILE_LINES = 250;
+const REACT_LAYER_RANK = new Map([
+    ['app', 5],
+    ['pages', 4],
+    ['features', 3],
+    ['entities', 2],
+    ['shared', 1],
+    ['generated', 0],
+]);
+const REACT_FORBIDDEN_ENGINE_PACKAGES = new Set(['marked', 'markdown-it', 'comrak', 'dompurify']);
+const REACT_SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts']);
+
 function toPosixPath(value) {
     return String(value).replace(/\\/g, '/');
 }
@@ -219,6 +232,308 @@ async function maybeUpdateBaseline({ repoRoot, baseline, hostFiles, filesByPath 
     console.log(`[guardrails] Updated baseline (tightened) at ${toPosixPath(path.relative(repoRoot, baseline.absPath))}`);
 }
 
+function isReactWebTestFile(posixRepoRelativePath) {
+    return /\.test\.(ts|tsx)$/.test(posixRepoRelativePath);
+}
+
+function isReactWebGeneratedFile(posixRepoRelativePath) {
+    return posixRepoRelativePath.startsWith(`${REACT_WEB_ROOT}/generated/`);
+}
+
+function reactWebLayerOf(posixRepoRelativePath) {
+    const prefix = `${REACT_WEB_ROOT}/`;
+    if (!posixRepoRelativePath.startsWith(prefix)) {
+        return null;
+    }
+
+    const [layer] = posixRepoRelativePath.slice(prefix.length).split('/');
+    return REACT_LAYER_RANK.has(layer) ? layer : null;
+}
+
+function reactWebSubFolderOf(posixRepoRelativePath, layer) {
+    const prefix = `${REACT_WEB_ROOT}/${layer}/`;
+    if (!posixRepoRelativePath.startsWith(prefix)) {
+        return null;
+    }
+
+    const [folder] = posixRepoRelativePath.slice(prefix.length).split('/');
+    return folder || null;
+}
+
+async function listReactWebFiles(repoRoot) {
+    const webSrcDir = path.join(repoRoot, ...REACT_WEB_ROOT.split('/'));
+    if (!(await pathExists(webSrcDir))) {
+        return null;
+    }
+
+    const files = [];
+    const stack = [webSrcDir];
+
+    while (stack.length > 0) {
+        const current = stack.pop();
+        let entries;
+        try {
+            entries = await fs.readdir(current, { withFileTypes: true });
+        } catch {
+            continue;
+        }
+
+        for (const entry of entries) {
+            const fullPath = path.join(current, entry.name);
+            if (entry.isDirectory()) {
+                stack.push(fullPath);
+                continue;
+            }
+
+            if (!REACT_SOURCE_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+                continue;
+            }
+
+            files.push(toPosixPath(path.relative(repoRoot, fullPath)));
+        }
+    }
+
+    return files.sort();
+}
+
+function stripJsComments(source) {
+    let output = '';
+    let index = 0;
+    let quote = null;
+
+    while (index < source.length) {
+        const char = source[index];
+        const next = source[index + 1];
+
+        if (quote) {
+            output += char;
+            if (char === '\\' && index + 1 < source.length) {
+                output += next;
+                index += 2;
+                continue;
+            }
+            if (char === quote) {
+                quote = null;
+            }
+            index += 1;
+            continue;
+        }
+
+        if (char === "'" || char === '"' || char === '`') {
+            quote = char;
+            output += char;
+            index += 1;
+            continue;
+        }
+
+        if (char === '/' && next === '/') {
+            while (index < source.length && source[index] !== '\n') {
+                index += 1;
+            }
+            continue;
+        }
+
+        if (char === '/' && next === '*') {
+            index += 2;
+            while (index < source.length && !(source[index] === '*' && source[index + 1] === '/')) {
+                if (source[index] === '\n') {
+                    output += '\n';
+                }
+                index += 1;
+            }
+            index += 2;
+            continue;
+        }
+
+        output += char;
+        index += 1;
+    }
+
+    return output;
+}
+
+const REACT_IMPORT_SPECIFIER_PATTERNS = [
+    /\b(?:import|export)\s+(?:type\s+)?[\w*\s{},$]+\s+from\s+['"]([^'"]+)['"]/g,
+    /\bimport\s+['"]([^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+];
+
+function regexModuleSpecifiers(source) {
+    const stripped = stripJsComments(source);
+    const specifiers = new Set();
+
+    for (const pattern of REACT_IMPORT_SPECIFIER_PATTERNS) {
+        pattern.lastIndex = 0;
+        for (const match of stripped.matchAll(pattern)) {
+            if (match[1]) {
+                specifiers.add(match[1]);
+            }
+        }
+    }
+
+    return Array.from(specifiers);
+}
+
+async function extractReactModuleSpecifiers(text, posixRepoRelativePath) {
+    // es-module-lexer handles TS but cannot parse TSX/JSX; fall back to a regex matcher then.
+    if (!posixRepoRelativePath.endsWith('.tsx')) {
+        try {
+            const [imports] = parse(stripJsComments(text));
+            const specifiers = imports
+                .map((entry) => entry?.n)
+                .filter((specifier) => typeof specifier === 'string' && specifier.length > 0);
+            if (specifiers.length > 0) {
+                return Array.from(new Set(specifiers));
+            }
+        } catch {
+            // Fall through to regex extraction.
+        }
+    }
+
+    return regexModuleSpecifiers(text);
+}
+
+function resolveReactWebSpecifier(importerPosixPath, specifier) {
+    if (typeof specifier !== 'string') {
+        return null;
+    }
+
+    let resolved;
+    if (specifier.startsWith('@/')) {
+        resolved = path.posix.normalize(`${REACT_WEB_ROOT}/${specifier.slice(2)}`);
+    } else if (specifier.startsWith('./') || specifier.startsWith('../')) {
+        resolved = path.posix.normalize(path.posix.join(path.posix.dirname(importerPosixPath), specifier));
+    } else {
+        return null;
+    }
+
+    if (!resolved.startsWith(`${REACT_WEB_ROOT}/`)) {
+        return null;
+    }
+
+    return resolved;
+}
+
+function packageNameOfSpecifier(specifier) {
+    if (specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('@/')) {
+        return null;
+    }
+
+    if (specifier.startsWith('@')) {
+        const parts = specifier.split('/');
+        return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : parts[0];
+    }
+
+    return specifier.split('/')[0];
+}
+
+function isReactWebFetchAllowed(posixRepoRelativePath) {
+    if (posixRepoRelativePath.startsWith(`${REACT_WEB_ROOT}/shared/api/`)) {
+        return true;
+    }
+
+    return /^web\/src\/features\/[^/]+\/api\.ts$/.test(posixRepoRelativePath);
+}
+
+async function checkReactWebGuardrails(repoRoot) {
+    const files = await listReactWebFiles(repoRoot);
+    const result = {
+        files: files || [],
+        lineErrors: [],
+        importErrors: [],
+        engineErrors: [],
+        fetchErrors: [],
+    };
+
+    if (!files) {
+        console.log('[guardrails] React web guardrails skipped (web/src not found)');
+        return result;
+    }
+
+    for (const posixPath of files) {
+        const text = await readTextFile(path.join(repoRoot, posixPath));
+        const isTest = isReactWebTestFile(posixPath);
+        const isGenerated = isReactWebGeneratedFile(posixPath);
+
+        if (!isTest && !isGenerated) {
+            const lines = countLines(text);
+            if (lines > REACT_MAX_FILE_LINES) {
+                result.lineErrors.push(`${posixPath}: ${lines} lines (max ${REACT_MAX_FILE_LINES})`);
+            }
+        }
+
+        const specifiers = await extractReactModuleSpecifiers(text, posixPath);
+
+        for (const specifier of specifiers) {
+            const packageName = packageNameOfSpecifier(specifier);
+            if (packageName && REACT_FORBIDDEN_ENGINE_PACKAGES.has(packageName)) {
+                result.engineErrors.push(`${posixPath}: must not import "${specifier}" (regex/Markdown engines run only in the Rust backend)`);
+                continue;
+            }
+
+            if (packageName === 'showdown' && !posixPath.startsWith(`${REACT_WEB_ROOT}/features/statusbar/`)) {
+                result.engineErrors.push(`${posixPath}: "showdown" may only be imported inside web/src/features/statusbar/ (Tavern-Helper shim)`);
+            }
+
+            if (isTest) {
+                continue;
+            }
+
+            const importeePosix = resolveReactWebSpecifier(posixPath, specifier);
+            if (!importeePosix) {
+                continue;
+            }
+
+            const importerLayer = reactWebLayerOf(posixPath);
+            const importeeLayer = reactWebLayerOf(importeePosix);
+            if (!importerLayer || !importeeLayer) {
+                continue;
+            }
+
+            const importerRank = REACT_LAYER_RANK.get(importerLayer);
+            const importeeRank = REACT_LAYER_RANK.get(importeeLayer);
+
+            if (importerRank < importeeRank) {
+                result.importErrors.push(`${posixPath}: layer "${importerLayer}" must not import higher layer "${importeeLayer}" (${specifier})`);
+                continue;
+            }
+
+            if (importerLayer === 'features' && importeeLayer === 'features') {
+                const importerFeature = reactWebSubFolderOf(posixPath, 'features');
+                const importeeFeature = reactWebSubFolderOf(importeePosix, 'features');
+                if (importerFeature !== importeeFeature) {
+                    result.importErrors.push(`${posixPath}: features must not import other features (${specifier})`);
+                }
+            }
+
+            if (importerLayer === 'pages' && importeeLayer === 'pages') {
+                const importerPage = reactWebSubFolderOf(posixPath, 'pages');
+                const importeePage = reactWebSubFolderOf(importeePosix, 'pages');
+                if (importerPage !== importeePage) {
+                    result.importErrors.push(`${posixPath}: pages must not import other pages (${specifier})`);
+                }
+            }
+        }
+
+        if (!isTest && !isGenerated && !isReactWebFetchAllowed(posixPath) && /\bfetch\s*\(/.test(stripJsComments(text))) {
+            result.fetchErrors.push(`${posixPath}: raw fetch( is only allowed in web/src/shared/api/ or web/src/features/*/api.ts`);
+        }
+    }
+
+    console.log(`[guardrails] React web files checked (${files.length})`);
+    return result;
+}
+
+function appendErrorSection(errors, title, messages) {
+    if (messages.length === 0) {
+        return;
+    }
+    errors.push(title);
+    for (const message of messages) {
+        errors.push(`- ${message}`);
+    }
+}
+
 async function main() {
     const repoRoot = process.cwd();
 
@@ -336,10 +651,18 @@ async function main() {
         }
     }
 
+    const reactWeb = await checkReactWebGuardrails(repoRoot);
+
     if (args.verbose) {
         console.log(`[guardrails] Host files checked (${hostFiles.length}):`);
         for (const p of hostFiles) {
             console.log(`- ${p}`);
+        }
+        if (reactWeb.files.length > 0) {
+            console.log(`[guardrails] React web files checked (${reactWeb.files.length}):`);
+            for (const p of reactWeb.files) {
+                console.log(`- ${p}`);
+            }
         }
     }
 
@@ -364,6 +687,11 @@ async function main() {
             errors.push(`- ${message}`);
         }
     }
+
+    appendErrorSection(errors, `React web line budget violations (max ${REACT_MAX_FILE_LINES} lines):`, reactWeb.lineErrors);
+    appendErrorSection(errors, 'React web dependency boundary violations:', reactWeb.importErrors);
+    appendErrorSection(errors, 'React web backend-engine violations:', reactWeb.engineErrors);
+    appendErrorSection(errors, 'React web API-layer violations:', reactWeb.fetchErrors);
 
     if (errors.length > 0) {
         console.error(`[guardrails] FAILED\n${errors.join('\n')}`);
