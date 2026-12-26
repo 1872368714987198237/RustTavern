@@ -113,6 +113,14 @@ fn export_bindings_v1() {
     export::<tt_application::services::slash_command::ExecuteResponse>(&cfg);
     export::<tt_application::services::slash_command::CommandSpec>(&cfg);
 
+    // Extensions.
+    export::<super::extensions::PiExtensionSummary>(&cfg);
+    export::<super::extensions::PiExtensionDetail>(&cfg);
+    export::<super::extensions::ExtensionsListResponse>(&cfg);
+    export::<super::extensions::PiExtensionUpsertRequest>(&cfg);
+    export::<super::extensions::PiExtensionToggleRequest>(&cfg);
+    export::<super::extensions::PiExtensionDeleteResponse>(&cfg);
+
     // Connections and secrets.
     export::<super::connections::ConnectionsOverviewResponse>(&cfg);
     export::<super::connections::ActiveConnectionSummary>(&cfg);

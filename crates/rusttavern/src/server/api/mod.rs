@@ -17,6 +17,7 @@ pub mod characters;
 pub mod chats;
 pub mod connections;
 pub mod error;
+pub mod extensions;
 pub mod generation;
 pub mod groups;
 pub mod macros;
@@ -210,6 +211,20 @@ pub fn routes() -> Router<Arc<ServerState>> {
             "/api/v1/assistant/topic",
             axum::routing::patch(assistant::patch_topic),
         )
+        .route(
+            "/api/v1/extensions",
+            axum::routing::get(extensions::list).post(extensions::create),
+        )
+        .route(
+            "/api/v1/extensions/{id}",
+            axum::routing::get(extensions::get)
+                .put(extensions::update)
+                .delete(extensions::delete),
+        )
+        .route(
+            "/api/v1/extensions/{id}/toggle",
+            axum::routing::patch(extensions::toggle),
+        )
         .route("/api/v1/health", axum::routing::get(health))
 }
 
@@ -286,7 +301,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 50] = [
+    const DATA_ROUTES: [(&Method, &str); 56] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -336,6 +351,12 @@ mod tests {
         (&Method::GET, "/api/v1/generation/gen-1"),
         (&Method::POST, "/api/v1/slash/execute"),
         (&Method::GET, "/api/v1/slash/commands"),
+        (&Method::GET, "/api/v1/extensions"),
+        (&Method::POST, "/api/v1/extensions"),
+        (&Method::GET, "/api/v1/extensions/blackjack-dealer-bridge"),
+        (&Method::PUT, "/api/v1/extensions/blackjack-dealer-bridge"),
+        (&Method::DELETE, "/api/v1/extensions/blackjack-dealer-bridge"),
+        (&Method::PATCH, "/api/v1/extensions/blackjack-dealer-bridge/toggle"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -360,6 +381,15 @@ mod tests {
                     Body::from(r#"{"command":"/echo hi","dry_run":true}"#)
                 }
                 _ if path == "/api/v1/assistant/ensure" => Body::from("{}"),
+                _ if path.starts_with("/api/v1/extensions") => {
+                    if *method == Method::PATCH {
+                        Body::from(r#"{"enabled":false}"#)
+                    } else {
+                        Body::from(
+                            r#"{"name":"Test Extension","code":"export default function (pi) {}"}"#,
+                        )
+                    }
+                }
                 _ if path == "/api/v1/connections/profiles"
                     || (*method == Method::PUT
                         && path.starts_with("/api/v1/connections/profiles/")) =>
