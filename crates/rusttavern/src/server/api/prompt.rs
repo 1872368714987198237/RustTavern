@@ -1,7 +1,7 @@
 //! `POST /api/v1/prompt/assemble` — the chat-completion prompt for a chat,
 //! assembled the way the legacy frontend did it, shown message by message.
 //!
-//! Also the function the generation path calls: [`assemble_for`].
+//! Also the function the generation path calls: [`assemble_for_generation`].
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use axum::extract::{State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tt_application::dto::tokenization_dto::OpenAiTokenCountRequestDto;
+use tt_application::services::generation::calibration::{self, Calibration};
 use tt_application::services::prompt_assembly::{
     AssembleRequest, AssembledPrompt, ChatCompletionSettings, ExampleLine, ExtensionPrompt, GenerationType, OutgoingMessage, PromptAssembler,
     PromptInputs, SourceMessage, SourceRole, TokenCounter, parse_examples,
@@ -21,7 +22,7 @@ use tt_domain::models::preset::PresetType;
 use tt_domain::models::world_info_entry::EntryRole;
 use tt_domain::models::regex_script::{RegexPlacement, RegexTarget};
 
-use super::regex::{ChatScope, body_error, resolve};
+use super::regex::{ChatScope, Resolved, body_error, resolve};
 use super::worldinfo_activation::activation;
 use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
@@ -71,13 +72,23 @@ pub struct AssembleResponse {
     pub counting: &'static str,
     pub preset: String,
     pub generation_type: String,
+    /// The connection's token-usage calibration the counts were scaled by.
+    pub calibration: Calibration,
 }
 
 /// Counts with the app's tokenizer; the estimate when it is not available.
 struct ModelTokenCounter {
     tokenization: Arc<tt_application::services::tokenization_service::TokenizationService>,
     model: String,
+    /// The connection's calibration multiplier (1.0 while uncalibrated).
+    multiplier: f64,
     estimated: std::sync::atomic::AtomicBool,
+}
+
+impl ModelTokenCounter {
+    fn scale(&self, raw: usize) -> usize {
+        calibration::scale(raw, self.multiplier)
+    }
 }
 
 #[async_trait]
@@ -90,7 +101,7 @@ impl TokenCounter for ModelTokenCounter {
         if let Some(name) = &message.name {
             value["name"] = json!(name);
         }
-        match self
+        let raw = match self
             .tokenization
             .count_openai_tokens(OpenAiTokenCountRequestDto {
                 model: self.model.clone(),
@@ -104,7 +115,8 @@ impl TokenCounter for ModelTokenCounter {
                 tracing::warn!(%error, "token counting fell back to the estimate");
                 estimate_tokens(&message.content) as usize + 4
             }
-        }
+        };
+        self.scale(raw)
     }
 }
 
@@ -120,8 +132,30 @@ pub async fn assemble(
     Ok(Json(response))
 }
 
+/// Everything the generation path needs from one assembly: the prompt, the
+/// resolved scope, the settings document, the chat-completion settings and the
+/// calibration the counts used. Nothing is re-read twice.
+// The generation path reads the remaining fields; this assembly only exposes them.
+#[allow(dead_code)]
+pub(crate) struct PreparedAssembly {
+    pub response: AssembleResponse,
+    pub resolved: Resolved,
+    pub document: Value,
+    pub chat_settings: ChatCompletionSettings,
+    pub calibration: Calibration,
+}
+
 /// The assembly for one request.
 pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Result<AssembleResponse, ApiError> {
+    assemble_for_generation(state, body, None).await.map(|prepared| prepared.response)
+}
+
+/// The assembly for a generation request, with the quiet prompt it carries.
+pub(crate) async fn assemble_for_generation(
+    state: &AppState,
+    body: &AssembleBody,
+    quiet_prompt: Option<String>,
+) -> Result<PreparedAssembly, ApiError> {
     let resolved = resolve(state, &body.scope).await?;
     let document = state
         .services
@@ -298,7 +332,7 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
         world_info_before: world.before.join("\n"),
         world_info_after: world.after.join("\n"),
         bias: None,
-        quiet_prompt: None,
+        quiet_prompt,
         cycle_prompt: None,
         system_prompt_override: card.map(|card| card.system_prompt.trim()).filter(|text| !text.is_empty()).map(str::to_string),
         jailbreak_prompt_override: card.map(|card| card.post_history_instructions.trim()).filter(|text| !text.is_empty()).map(str::to_string),
@@ -318,20 +352,31 @@ pub(crate) async fn assemble_for(state: &AppState, body: &AssembleBody) -> Resul
         max_context: body.max_context,
         max_reply: body.max_reply,
     };
+    let connection_key = calibration::connection_key(&document);
+    let cal = calibration::from_document(&document, &connection_key);
     let model = document.get("custom_model").and_then(Value::as_str).unwrap_or("claude").to_string();
     let counter = Arc::new(ModelTokenCounter {
         tokenization: Arc::clone(&state.services.tokenization_service),
         model,
+        multiplier: cal.multiplier(),
         estimated: Default::default(),
     });
     let assembler = PromptAssembler::new(Arc::clone(&resolved.macros) as Arc<dyn MacroExpander>, counter.clone() as Arc<dyn TokenCounter>);
     let prompt = assembler.assemble(&request).await.map_err(|error| ApiError::from(to_application_error(error)))?;
     let counting = if counter.estimated.load(std::sync::atomic::Ordering::Relaxed) { "estimate" } else { "tokenizer" };
-    Ok(AssembleResponse {
+    let response = AssembleResponse {
         prompt,
         counting,
         preset: preset_name,
         generation_type: kind.as_str().to_string(),
+        calibration: cal,
+    };
+    Ok(PreparedAssembly {
+        response,
+        resolved,
+        document: document.as_ref().clone(),
+        chat_settings: settings,
+        calibration: cal,
     })
 }
 
@@ -370,4 +415,139 @@ fn author_note(metadata: Option<&Value>, user_messages: usize) -> Option<Note> {
         depth: metadata.get("note_depth").and_then(Value::as_u64).map(|depth| depth as u32),
         role: metadata.get("note_role").and_then(Value::as_i64).unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use async_trait::async_trait;
+    use serde_json::{Value, json};
+    use tt_application::services::prompt_assembly::{OutgoingMessage, TokenCounter};
+    use tt_application::services::tokenization_service::TokenizationService;
+    use tt_application::services::world_info_activation::estimate_tokens;
+    use tt_domain::errors::DomainError;
+    use tt_domain::models::world_info_entry::EntryRole;
+    use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
+
+    use super::{Calibration, ModelTokenCounter, author_note, calibration, role_code};
+
+    /// Counts every message as a fixed number, or cannot load at all.
+    struct FakeTokenizer {
+        count: Option<usize>,
+    }
+
+    #[async_trait]
+    impl TokenizerRepository for FakeTokenizer {
+        async fn ensure_model_ready(&self, _model: &str) -> Result<(), DomainError> {
+            match self.count {
+                Some(_) => Ok(()),
+                None => Err(DomainError::InternalError("no tokenizer in tests".to_string())),
+            }
+        }
+
+        fn encode(&self, _model: &str, _text: &str) -> Result<Vec<u32>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        fn decode(&self, _model: &str, _token_ids: &[u32]) -> Result<String, DomainError> {
+            Ok(String::new())
+        }
+
+        fn count_messages(&self, _model: &str, _messages: &[Value]) -> Result<usize, DomainError> {
+            self.count.ok_or_else(|| DomainError::InternalError("no tokenizer in tests".to_string()))
+        }
+    }
+
+    fn counter(count: Option<usize>, calibration: Calibration) -> ModelTokenCounter {
+        ModelTokenCounter {
+            tokenization: Arc::new(TokenizationService::new(Arc::new(FakeTokenizer { count }))),
+            model: "claude".to_string(),
+            multiplier: calibration.multiplier(),
+            estimated: Default::default(),
+        }
+    }
+
+    fn message(content: &str) -> OutgoingMessage {
+        OutgoingMessage {
+            role: "user".to_string(),
+            content: content.to_string(),
+            name: None,
+            source: "test".to_string(),
+        }
+    }
+
+    fn calibrated() -> Calibration {
+        Calibration { ratio: 1.5, samples: 2 }
+    }
+
+    #[tokio::test]
+    async fn model_token_counter_scales_the_tokenizer_count_by_the_calibration_multiplier() {
+        let outgoing = message("hello");
+        let neutral = counter(Some(100), Calibration::NEUTRAL);
+        assert_eq!(neutral.multiplier, 1.0);
+        assert_eq!(neutral.count(&outgoing).await, calibration::scale(100, 1.0));
+
+        let adjusted = counter(Some(100), calibrated());
+        assert_eq!(adjusted.multiplier, 1.5);
+        assert_eq!(adjusted.count(&outgoing).await, calibration::scale(100, 1.5));
+        assert_eq!(adjusted.count(&outgoing).await, 150);
+        assert!(!adjusted.estimated.load(Ordering::Relaxed), "the tokenizer counted");
+    }
+
+    #[tokio::test]
+    async fn model_token_counter_scales_the_fallback_estimate_too() {
+        let outgoing = message("hello");
+        let raw = estimate_tokens("hello") as usize + 4;
+        let neutral = counter(None, Calibration::NEUTRAL);
+        assert_eq!(neutral.count(&outgoing).await, raw);
+        assert!(neutral.estimated.load(Ordering::Relaxed), "the estimate stood in");
+
+        let adjusted = counter(None, calibrated());
+        assert_eq!(adjusted.count(&outgoing).await, calibration::scale(raw, 1.5));
+        assert!(adjusted.estimated.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn model_token_counter_counts_an_empty_message_as_zero_without_scaling() {
+        let outgoing = message("");
+        let adjusted = counter(Some(100), calibrated());
+        assert_eq!(adjusted.count(&outgoing).await, 0);
+        assert!(!adjusted.estimated.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn role_code_maps_entry_roles_to_legacy_codes() {
+        assert_eq!(role_code(&EntryRole::System), 0);
+        assert_eq!(role_code(&EntryRole::User), 1);
+        assert_eq!(role_code(&EntryRole::Assistant), 2);
+    }
+
+    #[test]
+    fn author_note_is_due_every_interval_and_carries_its_placement() {
+        let metadata = json!({
+            "note_interval": 2,
+            "note_prompt": "remember this",
+            "note_position": 1,
+            "note_depth": 3,
+            "note_role": 2,
+        });
+        let due = author_note(Some(&metadata), 2).expect("a note");
+        assert_eq!(due.value, "remember this");
+        assert_eq!(due.position, 1);
+        assert_eq!(due.depth, Some(3));
+        assert_eq!(due.role, 2);
+
+        let off = author_note(Some(&metadata), 3).expect("a note");
+        assert_eq!(off.value, "", "not due on an odd user count");
+
+        let every_message = json!({ "note_interval": 1, "note_prompt": "always" });
+        assert_eq!(author_note(Some(&every_message), 5).expect("a note").value, "always");
+
+        let disabled = author_note(Some(&json!({ "note_interval": 0, "note_prompt": "never" })), 4).expect("a note");
+        assert_eq!(disabled.value, "");
+
+        assert!(author_note(None, 4).is_none(), "no chat metadata, no note");
+    }
 }
