@@ -286,7 +286,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 40] = [
+    const DATA_ROUTES: [(&Method, &str); 50] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -311,6 +311,16 @@ mod tests {
         (&Method::GET, "/api/v1/presets/chat_completion/Default"),
         (&Method::PUT, "/api/v1/presets/chat_completion/Default"),
         (&Method::DELETE, "/api/v1/presets/chat_completion/Default"),
+        (&Method::GET, "/api/v1/connections"),
+        (&Method::POST, "/api/v1/connections/profiles"),
+        (&Method::PUT, "/api/v1/connections/profiles/p1"),
+        (&Method::DELETE, "/api/v1/connections/profiles/p1"),
+        (&Method::POST, "/api/v1/connections/profiles/p1/activate"),
+        (&Method::POST, "/api/v1/connections/quick-switch"),
+        (&Method::POST, "/api/v1/connections/models"),
+        (&Method::GET, "/api/v1/secrets?key=api_key_custom"),
+        (&Method::POST, "/api/v1/secrets"),
+        (&Method::DELETE, "/api/v1/secrets/api_key_custom/s1"),
         (&Method::GET, "/api/v1/settings"),
         (&Method::PATCH, "/api/v1/settings"),
         (&Method::POST, "/api/v1/regex/apply"),
@@ -350,6 +360,14 @@ mod tests {
                     Body::from(r#"{"command":"/echo hi","dry_run":true}"#)
                 }
                 _ if path == "/api/v1/assistant/ensure" => Body::from("{}"),
+                _ if path == "/api/v1/connections/profiles"
+                    || (*method == Method::PUT
+                        && path.starts_with("/api/v1/connections/profiles/")) =>
+                {
+                    Body::from(
+                        r#"{"name":"Test","format":"openai_compat","url":"https://api.example.com/v1","model":"gpt-example"}"#,
+                    )
+                }
                 _ => Body::from(r#"{"text":"x","placement":"ai_output"}"#),
             };
             let response = router
