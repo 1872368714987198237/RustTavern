@@ -47,7 +47,7 @@ export function ModelPresetPill() {
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative shrink-0">
       <button
         ref={pillRef}
         type="button"
@@ -56,7 +56,7 @@ export function ModelPresetPill() {
         aria-expanded={open}
         title={`模型与预设：${label}（点击快速切换）`}
         onClick={() => setOpen((value) => !value)}
-        className="glass inline-flex max-w-[44vw] items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[0.6875rem] font-medium text-fg-muted transition-colors hover:text-fg sm:max-w-[16rem]"
+        className="glass inline-flex max-w-[44vw] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2.5 py-1 text-[0.6875rem] font-medium text-fg-muted transition-colors hover:text-fg sm:max-w-[16rem]"
       >
         <Cpu size={12} aria-hidden="true" className="shrink-0" />
         <span className="truncate text-fg">{modelLabel}</span>

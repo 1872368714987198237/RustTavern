@@ -47,7 +47,8 @@ export function QuickRepliesBar({
   const currentSet = sets.find((set) => set.name === currentName) ?? sets[0] ?? null;
   const items = (currentSet?.qrList ?? []).filter((item) => !item.isHidden);
 
-  if (sets.length === 0 && !onAdd && !onEdit) return null;
+  // Nothing to click and nothing to manage: skip the empty strip entirely.
+  if (!sets.some((set) => set.qrList.some((item) => !item.isHidden)) && !onAdd && !onEdit) return null;
 
   function handleSetChange(name: string) {
     setSelectedName(name);
@@ -58,7 +59,7 @@ export function QuickRepliesBar({
     <section
       aria-label="快捷回复"
       className={cn(
-        'glass-strong flex min-h-11 items-center gap-1.5 overflow-x-auto rounded-full px-2 py-1',
+        'glass-strong flex min-h-11 shrink-0 items-center gap-1.5 overflow-x-auto rounded-full px-2 py-1',
         className,
       )}
     >

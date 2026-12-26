@@ -102,7 +102,7 @@ export function ContextTokenBar({
 
   return (
     <div
-      className={cn('relative inline-flex items-center', className)}
+      className={cn('relative inline-flex shrink-0 items-center whitespace-nowrap', className)}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
@@ -112,7 +112,7 @@ export function ContextTokenBar({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((previous) => !previous)}
-        className="glass flex min-h-9 items-center gap-2 rounded-full border border-line px-3 text-xs text-fg transition-colors hover:bg-white/10"
+        className="glass flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border border-line px-3 text-xs text-fg transition-colors hover:bg-white/10"
       >
         <span className="font-medium">{formatTokens(safeTotal)} / {formatTokens(safeMax)}</span>
         <span className={cn('font-medium', TONE[tone].text)}>{percent}%</span>
@@ -133,7 +133,7 @@ export function ContextTokenBar({
         </span>
       </button>
       {speed ? (
-        <span className="glass ml-1.5 inline-flex h-9 items-center rounded-full px-2.5 text-[0.6875rem] text-fg-muted">
+        <span className="glass ml-1.5 inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full px-2.5 text-[0.6875rem] text-fg-muted">
           {speed}
         </span>
       ) : null}
@@ -141,7 +141,7 @@ export function ContextTokenBar({
         <div
           role="dialog"
           aria-label="上下文用量明细"
-          className="glass-strong shadow-float absolute top-full left-0 z-30 mt-2 w-64 rounded-2xl p-3"
+          className="glass-strong shadow-float absolute top-full left-0 z-50 mt-2 w-64 rounded-2xl p-3"
         >
           <div className="flex items-baseline justify-between">
             <span className="text-xs font-semibold text-fg">上下文用量</span>

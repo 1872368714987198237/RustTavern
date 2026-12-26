@@ -158,14 +158,14 @@ export function AuthorNotePopover({ metadata, onSave, onClear, disabled = false,
         aria-expanded={open}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openPopover())}
-        className="glass flex h-10 items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-white/10 disabled:opacity-40"
+        className="glass flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-white/10 disabled:opacity-40"
       >
         <NotebookPen size={14} aria-hidden="true" />
         <span>作者注</span>
         {hasNote ? <span aria-hidden="true" className="size-1.5 rounded-full bg-accent shadow-[0_0_6px_currentColor]" /> : null}
       </button>
       {open ? (
-        <form role="dialog" aria-label="作者注" noValidate onSubmit={(event) => void save(event)} className="glass-strong shadow-float absolute top-full right-0 z-30 mt-2 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-3 rounded-2xl p-3.5">
+        <form role="dialog" aria-label="作者注" noValidate onSubmit={(event) => void save(event)} className="glass-strong shadow-float absolute top-full right-0 z-50 mt-2 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-3 rounded-2xl p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">作者注</h2>
             <button type="button" aria-label="关闭作者注" onClick={() => setOpen(false)} className="grid size-8 place-items-center rounded-full text-fg-muted hover:bg-white/8 hover:text-fg">

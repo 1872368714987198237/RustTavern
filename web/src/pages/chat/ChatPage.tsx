@@ -48,7 +48,7 @@ export function ChatPage() {
   });
 
   const topBarExtra = (
-    <div className="flex min-w-0 items-center justify-end gap-1.5">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
       {productivity.context ? (
         <ContextTokenBar
           total={productivity.context.total}

@@ -73,7 +73,7 @@ export function TopicPromptPopover({ character, chat, metadata }: TopicPromptPop
           role="dialog"
           aria-label="话题设置"
           onSubmit={(event) => void save(event)}
-          className="absolute top-full right-0 z-30 mt-2 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-3 rounded-2xl glass-strong p-3.5 shadow-float"
+          className="absolute top-full right-0 z-50 mt-2 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-3 rounded-2xl glass-strong p-3.5 shadow-float"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">话题设置</h2>

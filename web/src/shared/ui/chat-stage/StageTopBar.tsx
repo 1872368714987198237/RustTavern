@@ -18,13 +18,11 @@ export interface StageTopBarProps {
 export function StageTopBar({ title, subtitle, tag, extra, onMenu, onOpenHistory, onNewChat }: StageTopBarProps) {
   return (
     <header className="stage-top">
-      <div className="flex items-center gap-1">
-        {onMenu ? (
-          <IconButton label="打开聊天列表" tone="glass" className="lg:hidden" onClick={onMenu}>
-            <Menu size={20} aria-hidden="true" />
-          </IconButton>
-        ) : null}
-      </div>
+      {onMenu ? (
+        <IconButton label="打开聊天列表" tone="glass" className="lg:hidden shrink-0" onClick={onMenu}>
+          <Menu size={20} aria-hidden="true" />
+        </IconButton>
+      ) : null}
       <div className="stage-title">
         <h1 className="stage-title-text">
           {title}
@@ -32,7 +30,7 @@ export function StageTopBar({ title, subtitle, tag, extra, onMenu, onOpenHistory
         </h1>
         {subtitle ? <p className="stage-title-sub">{subtitle}</p> : null}
       </div>
-      <div className="flex min-w-0 items-center justify-end gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
         {extra}
         {onOpenHistory ? (
           <IconButton label="聊天历史" tone="glass" onClick={onOpenHistory}>
