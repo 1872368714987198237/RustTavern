@@ -1,0 +1,466 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Chat } from '@/entities/chat';
+import { useToastStore } from '@/shared/model/uiStore';
+import { useChatStore } from '../model/chatStore';
+import { ChatWorkspace, type ChatWorkspaceProps } from './ChatWorkspace';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+interface RecordedCall {
+  url: string;
+  method: string;
+  body: Record<string, unknown> | null;
+}
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+function isTerminalFrame(frame: unknown): boolean {
+  return (
+    typeof frame === 'object' &&
+    frame !== null &&
+    ('type' in frame) &&
+    (frame.type === 'done' || frame.type === 'error')
+  );
+}
+
+function sseResponse(frames: readonly unknown[], gate?: Promise<void>): Response {
+  const encoder = new TextEncoder();
+  const encode = (frame: unknown) => encoder.encode(`data: ${JSON.stringify(frame)}\n\n`);
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const frame of frames.filter((item) => !isTerminalFrame(item))) {
+          controller.enqueue(encode(frame));
+        }
+        const finish = () => {
+          for (const frame of frames.filter(isTerminalFrame)) controller.enqueue(encode(frame));
+          controller.close();
+        };
+        if (gate) void gate.then(finish);
+        else finish();
+      },
+    }),
+    { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+  );
+}
+
+const greeting = (text = 'Greeting'): Chat['messages'][number] => ({
+  name: 'Alice',
+  is_user: false,
+  is_system: false,
+  send_date: 't1',
+  mes: text,
+});
+
+function baseChat(): Chat {
+  return {
+    user_name: 'Bob',
+    character_name: 'Alice',
+    create_date: 'today',
+    chat_metadata: {},
+    file_name: 'Story.jsonl',
+    messages: [greeting()],
+  };
+}
+
+interface SetupOptions {
+  chat: Chat;
+  frames?: readonly unknown[];
+  onStream?: () => void;
+  streamGate?: Promise<void>;
+}
+
+let chat: Chat;
+let streamFrames: readonly unknown[] = [];
+let streamGate: Promise<void> | undefined;
+let onStream: (() => void) | null = null;
+let calls: RecordedCall[] = [];
+
+function setupFetch(options: SetupOptions): void {
+  chat = options.chat;
+  streamFrames = options.frames ?? [];
+  streamGate = options.streamGate;
+  onStream = options.onStream ?? null;
+  calls = [];
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const method = init?.method ?? 'GET';
+    const rawBody = typeof init?.body === 'string' ? init.body : null;
+    const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : null;
+    calls.push({ url, method, body });
+
+    if (method === 'GET' && url === '/api/v1/chats?character=Alice') {
+      return jsonResponse([
+        {
+          character_name: 'Alice',
+          file_name: chat.file_name ?? 'Story.jsonl',
+          message_count: chat.messages.length,
+          preview: 'Greeting',
+          date: 1700000000000,
+        },
+      ]);
+    }
+    if (method === 'GET' && url.startsWith('/api/v1/chats/Alice/')) {
+      return jsonResponse(chat);
+    }
+    if (method === 'PUT' && url.startsWith('/api/v1/chats/Alice/')) {
+      const messages = body?.messages;
+      if (Array.isArray(messages)) chat = { ...chat, messages: messages as Chat['messages'] };
+      return jsonResponse({ saved: true, file_name: 'Story.jsonl' });
+    }
+    if (method === 'POST' && url === '/api/v1/chats/Alice') {
+      const created: Chat = {
+        ...baseChat(),
+        file_name: 'New.jsonl',
+        messages: [greeting('New greeting')],
+      };
+      return jsonResponse({ file_name: 'New.jsonl', chat: created });
+    }
+    if (method === 'POST' && url === '/api/v1/render') {
+      const text = typeof body?.text === 'string' ? body.text : '';
+      const statusbar =
+        text === 'Greeting'
+          ? '<pre data-render="html"><code>&lt;span&gt;status&lt;/span&gt;</code></pre>'
+          : '';
+      return jsonResponse({
+        html: `<p>rendered ${text}</p>${statusbar}`,
+        text,
+        changed: false,
+        runs: [],
+        malformed: 0,
+        rules_applied: true,
+      });
+    }
+    if (method === 'POST' && url === '/api/v1/slash/execute') {
+      const command = typeof body?.command === 'string' ? body.command : '';
+      const echo = command.replace(/^\/echo\s*/, '');
+      chat = {
+        ...chat,
+        messages: [...chat.messages, { name: 'Bob', is_user: true, is_system: false, send_date: 't2', mes: echo }],
+      };
+      return jsonResponse({
+        result: {
+          pipe: echo,
+          is_error: false,
+          error_message: null,
+          is_aborted: false,
+          effects: [{ kind: 'toast', severity: 'success', title: 'Echo', text: echo }],
+        },
+        chat,
+      });
+    }
+    if (method === 'POST' && url === '/api/v1/generation/start') {
+      const operation = typeof body?.operation === 'string' ? body.operation : 'normal';
+      const text = typeof body?.text === 'string' ? body.text : null;
+      if (operation === 'normal' && text) {
+        chat = {
+          ...chat,
+          messages: [
+            ...chat.messages,
+            { name: 'Bob', is_user: true, is_system: false, send_date: 't2', mes: text },
+          ],
+        };
+      }
+      return jsonResponse({
+        generation_id: 'gen-1',
+        stream_id: 'gen-1',
+        operation,
+        status: 'starting',
+        estimated_prompt_tokens: 100,
+        calibration: { ratio: 1, samples: 0 },
+      });
+    }
+    if (method === 'POST' && url === '/api/v1/generation/abort') {
+      return jsonResponse({ aborted: true, generation_id: 'gen-1' });
+    }
+    if (method === 'POST' && url === '/api/v1/generation/branch') {
+      return jsonResponse({ chat: 'Story - Branch #1.jsonl' });
+    }
+    if (method === 'GET' && url.startsWith('/api/v1/stream/')) {
+      onStream?.();
+      return sseResponse(streamFrames, streamGate);
+    }
+    if (method === 'POST' && url === '/api/v1/prompt/assemble') {
+      return jsonResponse({
+        messages: [{ role: 'system', content: 'assembled prompt' }],
+        total_tokens: 99,
+        budget_left: 5,
+        counting: 'tokenizer',
+        preset: 'Default',
+        generation_type: 'normal',
+      });
+    }
+    return jsonResponse({ error: { code: 'internal', message: `unhandled ${method} ${url}` } }, 500);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+}
+
+function renderWorkspace(props: Partial<ChatWorkspaceProps> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const merged: ChatWorkspaceProps = { character: 'Alice', fileName: 'Story.jsonl', ...props };
+  return render(
+    <QueryClientProvider client={client}>
+      <ChatWorkspace {...merged} />
+    </QueryClientProvider>,
+  );
+}
+
+const finishFrame = { type: 'done', status: 'finished', text: '', persisted: false };
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  calls = [];
+  useChatStore.setState({
+    activeCharacter: null,
+    activeChatFile: null,
+    activeChat: null,
+    streaming: null,
+  });
+  useToastStore.setState({ toasts: [] });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('ChatWorkspace', () => {
+  it('loads a chat, renders HTML, delegates statusbar blocks and reports host context', async () => {
+    setupFetch({ chat: baseChat() });
+    const renderHtmlBlock = vi.fn(({ html }: { html: string }) => (
+      <div data-testid="status-slot">{html}</div>
+    ));
+    const onContextChange = vi.fn();
+
+    renderWorkspace({ renderHtmlBlock, onContextChange });
+
+    expect(await screen.findByText('rendered Greeting')).toBeInTheDocument();
+    expect(screen.getByTestId('status-slot')).toHaveTextContent('<span>status</span>');
+    expect(renderHtmlBlock).toHaveBeenCalledWith({ html: '<span>status</span>', messageId: 0, blockIndex: 0 });
+    await waitFor(() =>
+      expect(onContextChange).toHaveBeenCalledWith(
+        expect.objectContaining({ character: 'Alice', chatFileName: 'Story.jsonl', userName: 'Bob' }),
+      ),
+    );
+    const renderCall = calls.find((call) => call.url === '/api/v1/render');
+    expect(renderCall?.body).toMatchObject({
+      text: 'Greeting',
+      placement: 'ai_output',
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      author_name: 'Alice',
+      is_first: true,
+    });
+  });
+
+  it('auto-selects the latest chat when uncontrolled', async () => {
+    setupFetch({ chat: baseChat() });
+    renderWorkspace({ fileName: undefined });
+
+    expect(await screen.findByText('rendered Greeting')).toBeInTheDocument();
+    expect(calls.some((call) => call.url === '/api/v1/chats?character=Alice')).toBe(true);
+    expect(useChatStore.getState().activeChatFile).toBe('Story.jsonl');
+  });
+
+  it('executes slash commands from the composer and invalidates the chat', async () => {
+    setupFetch({ chat: baseChat() });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), {
+      target: { value: '/echo hello' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/api/v1/slash/execute')).toBe(true),
+    );
+    const slashCall = calls.find((call) => call.url === '/api/v1/slash/execute');
+    expect(slashCall?.body).toMatchObject({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      command: '/echo hello',
+      source: 'chat_input',
+    });
+    expect(useToastStore.getState().toasts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'success', title: 'Echo', description: 'hello' })]),
+    );
+    expect(await screen.findByText('rendered hello')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '输入消息' })).toHaveValue('');
+  });
+
+  it('streams a normal generation over SSE and refreshes the persisted reply', async () => {
+    const gate = Promise.withResolvers<void>();
+    setupFetch({
+      chat: baseChat(),
+      streamGate: gate.promise,
+      frames: [
+        { type: 'started', generation_id: 'gen-1', operation: 'normal' },
+        { type: 'delta', text: 'Hel' },
+        {
+          type: 'html',
+          html: '<p>partial reply</p>',
+          text: 'partial reply',
+          is_final: false,
+        },
+        {
+          type: 'done',
+          generation_id: 'gen-1',
+          status: 'finished',
+          operation: 'normal',
+          text: 'Final reply',
+          usage: { prompt_tokens: 10, completion_tokens: 4 },
+          message_index: 2,
+          swipe_id: 0,
+          persisted: true,
+        },
+      ],
+      onStream: () => {
+        chat = {
+          ...chat,
+          messages: [...chat.messages, greeting('Final reply')],
+        };
+      },
+    });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), {
+      target: { value: 'Hi there' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/generation/start')).toBe(true));
+    expect(calls.find((call) => call.url === '/api/v1/generation/start')?.body).toMatchObject({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      operation: 'normal',
+      text: 'Hi there',
+    });
+    expect(await screen.findByText('partial reply')).toBeInTheDocument();
+    expect(await screen.findByText('rendered Hi there')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止生成' })).toBeInTheDocument();
+    expect(screen.queryByText('rendered Final reply')).not.toBeInTheDocument();
+
+    gate.resolve();
+
+    expect(await screen.findByText('rendered Final reply')).toBeInTheDocument();
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+    expect(screen.queryByText('partial reply')).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url === '/api/v1/stream/gen-1')).toBe(true);
+    expect(calls.filter((call) => call.method === 'GET' && call.url === '/api/v1/chats/Alice/Story.jsonl').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('switches existing swipes and persists the selection', async () => {
+    const swiped: Chat = {
+      ...baseChat(),
+      messages: [
+        greeting(),
+        {
+          name: 'Alice',
+          is_user: false,
+          is_system: false,
+          send_date: 't2',
+          mes: 'alt one',
+          swipe_id: 0,
+          swipes: ['alt one', 'alt two'],
+        },
+      ],
+    };
+    setupFetch({ chat: swiped });
+    renderWorkspace();
+
+    expect(await screen.findByText('rendered alt one')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '下一滑条' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.method === 'PUT' && call.url.includes('Story.jsonl'))).toBe(true),
+    );
+    const putCall = calls.find((call) => call.method === 'PUT');
+    const messages = putCall?.body?.messages as Chat['messages'];
+    expect(messages[1]).toMatchObject({ mes: 'alt two', swipe_id: 1, swipes: ['alt one', 'alt two'] });
+    expect(await screen.findByText('rendered alt two')).toBeInTheDocument();
+  });
+
+  it('runs regenerate, continue and impersonate operations from the quick chips', async () => {
+    setupFetch({ chat: baseChat(), frames: [finishFrame] });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    const startCalls = () => calls.filter((call) => call.url === '/api/v1/generation/start');
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+    await waitFor(() => expect(startCalls().length).toBe(1));
+    expect(startCalls()[0]?.body).toMatchObject({ operation: 'regenerate' });
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '继续' }));
+    await waitFor(() => expect(startCalls().length).toBe(2));
+    expect(startCalls()[1]?.body).toMatchObject({ operation: 'continue' });
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '扮演用户' }));
+    await waitFor(() => expect(startCalls().length).toBe(3));
+    expect(startCalls()[2]?.body).toMatchObject({ operation: 'impersonate' });
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+  });
+
+  it('creates branches, creates new chats and opens the prompt inspector', async () => {
+    setupFetch({ chat: baseChat() });
+    const onChatSelected = vi.fn();
+    renderWorkspace({ onChatSelected });
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: '创建分支' }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.url === '/api/v1/generation/branch')?.body).toEqual({
+        character: 'Alice',
+        chat: 'Story.jsonl',
+      }),
+    );
+    expect(onChatSelected).toHaveBeenCalledWith('Story - Branch #1.jsonl');
+
+    fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/chats/Alice')).toBe(true));
+    expect(onChatSelected).toHaveBeenCalledWith('New.jsonl');
+
+    fireEvent.click(screen.getByRole('button', { name: '查看提示词' }));
+    expect(await screen.findByRole('heading', { name: '提示词检查' })).toBeInTheDocument();
+    expect(await screen.findByText('99 tokens')).toBeInTheDocument();
+    expect(screen.getByText('assembled prompt')).toBeInTheDocument();
+    expect(calls.find((call) => call.url === '/api/v1/prompt/assemble')?.body).toMatchObject({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      generation_type: 'normal',
+    });
+  });
+
+  it('deletes and hides messages through message actions', async () => {
+    const two: Chat = {
+      ...baseChat(),
+      messages: [
+        greeting(),
+        { name: 'Bob', is_user: true, is_system: false, send_date: 't2', mes: 'user line' },
+      ],
+    };
+    setupFetch({ chat: two });
+    renderWorkspace();
+    await screen.findByText('rendered user line');
+
+    const actionButtons = screen.getAllByRole('button', { name: '消息操作' });
+    fireEvent.click(actionButtons[1]!);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '隐藏' }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'PUT')).toBe(true));
+    const hidePut = calls.filter((call) => call.method === 'PUT')[0];
+    expect((hidePut?.body?.messages as Chat['messages'])[1]).toMatchObject({ is_system: true });
+    await waitFor(() => expect(screen.getByText('已隐藏')).toBeInTheDocument());
+
+    const afterHideButtons = screen.getAllByRole('button', { name: '消息操作' });
+    fireEvent.click(afterHideButtons[1]!);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '删除' }));
+    await waitFor(() => expect(calls.filter((call) => call.method === 'PUT').length).toBe(2));
+    const deletePut = calls.filter((call) => call.method === 'PUT')[1];
+    expect(deletePut?.body?.messages).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByText('rendered user line')).not.toBeInTheDocument());
+  });
+});
