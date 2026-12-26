@@ -36,6 +36,7 @@ import { SillyTavern } from './sillyTavern';
 import { createTavernHelperObject } from './tavernHelperObject';
 import { toastr } from './toastr';
 import { getAllVariablesForIframe } from './variablesApi';
+import { createRustTavernGlobal } from './rustTavernGlobal';
 
 export type StatusBarEventListener = (...args: never[]) => unknown;
 
@@ -119,6 +120,7 @@ export function installHostGlobals(target: Window = window): void {
   defineGlobal(target, 'z', z);
   defineGlobal(target, 'showdown', showdown);
   defineGlobal(target, 'EjsTemplate', EjsTemplate);
+  defineGlobal(target, 'RustTavern', createRustTavernGlobal(target));
   defineGlobal(target, STATUS_BAR_BRIDGE_KEY, bridge);
   // MVU is intentionally unsupported: never define window.Mvu.
 }

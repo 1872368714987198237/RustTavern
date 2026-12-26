@@ -1,3 +1,4 @@
+import { ExtensionsPanel } from '@/features/extensions';
 import { PersonasPanel } from '@/features/personas';
 import { PresetsPanel } from '@/features/presets';
 import { RegexPanel } from '@/features/regex';
@@ -5,13 +6,14 @@ import { WorldInfoPanel } from '@/features/worldinfo';
 import { PageFrame, SegmentedNav, type SegmentedItem } from '@/shared/ui';
 import { useUiStore } from '@/shared/model/uiStore';
 
-type StudioSection = 'worldinfo' | 'presets' | 'regex' | 'personas';
+type StudioSection = 'worldinfo' | 'presets' | 'regex' | 'personas' | 'extensions';
 
 const SECTIONS: readonly { id: StudioSection; label: string; href: string }[] = [
   { id: 'worldinfo', label: '世界书', href: '#/studio/worldinfo' },
   { id: 'presets', label: '预设', href: '#/studio/presets' },
   { id: 'regex', label: '正则', href: '#/studio/regex' },
   { id: 'personas', label: '人设', href: '#/studio/personas' },
+  { id: 'extensions', label: '扩展', href: '#/studio/extensions' },
 ];
 
 function sectionFromRoute(route: string): StudioSection {
@@ -19,7 +21,7 @@ function sectionFromRoute(route: string): StudioSection {
   return SECTIONS.find((item) => item.id === raw)?.id ?? 'presets';
 }
 
-/** Studio: world info, chat-completion presets, regex and personas. */
+/** Studio: world info, chat-completion presets, regex, personas and extensions. */
 export default function StudioPage() {
   const route = useUiStore((state) => state.route);
   const section = sectionFromRoute(route);
@@ -38,6 +40,7 @@ export default function StudioPage() {
       {section === 'presets' ? <PresetsPanel /> : null}
       {section === 'regex' ? <RegexPanel /> : null}
       {section === 'personas' ? <PersonasPanel /> : null}
+      {section === 'extensions' ? <ExtensionsPanel /> : null}
     </PageFrame>
   );
 }

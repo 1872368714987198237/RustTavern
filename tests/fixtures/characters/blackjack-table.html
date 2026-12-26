@@ -46,6 +46,7 @@
     background: linear-gradient(#1d6a50, #14503c);
   }
   button.ghost { background: transparent; }
+  button.mode { margin-left: auto; padding: 6px 12px; font-size: 12px; opacity: 0.9; }
   button:disabled { opacity: 0.4; }
   .check {
     margin-top: 14px; padding: 8px 10px; border-radius: 10px;
@@ -66,11 +67,12 @@
 <div class="label"><span>你</span><span class="total" id="playerTotal"></span></div>
 <div class="hand" id="playerHand"></div>
 <div class="status" id="status"></div>
-<div class="controls">
-  <button id="hit" type="button">要牌</button>
-  <button id="stand" type="button">停牌</button>
-  <button id="next" type="button" class="ghost">下一局</button>
-</div>
+ <div class="controls">
+   <button id="hit" type="button">要牌</button>
+   <button id="stand" type="button">停牌</button>
+   <button id="next" type="button" class="ghost">下一局</button>
+   <button id="reactionMode" type="button" class="ghost mode" title="互动回应模式">队列回应</button>
+ </div>
 <div class="check" id="check">
   <h4 id="checkTitle">宿主自检</h4>
   <ul id="checkList"></ul>
@@ -151,8 +153,17 @@ function payout(outcome, bet) {
 (function () {
   const BET = 100;
   const MIN_SHOE = 15;
+  const REACTION_MODES = ['queue', 'auto', 'silent'];
+  const REACTION_LABELS = { queue: '队列回应', auto: '自动接话', silent: '静默' };
   let shoe = [];
   let chips = 1000;
+  let rounds = 0;
+  let wins = 0;
+  let losses = 0;
+  let streak = 0;
+  let lastOutcome = null;
+  let lastDelta = 0;
+  let reactionMode = 'queue';
   let player = [];
   let dealer = [];
   let phase = 'idle';
@@ -212,6 +223,24 @@ function payout(outcome, bet) {
 
   function say(text) { $('status').textContent = text; }
 
+  function renderReactionMode() {
+    const button = $('reactionMode');
+    if (!button) return;
+    button.textContent = REACTION_LABELS[reactionMode];
+    button.title = '互动回应模式：' + REACTION_LABELS[reactionMode];
+  }
+
+  function cycleReactionMode() {
+    const index = REACTION_MODES.indexOf(reactionMode);
+    reactionMode = REACTION_MODES[(index + 1) % REACTION_MODES.length];
+    renderReactionMode();
+    try {
+      if (window.RustTavern && typeof window.RustTavern.setReactionMode === 'function') {
+        window.RustTavern.setReactionMode(reactionMode);
+      }
+    } catch (error) {}
+  }
+
   function start() {
     if (chips < BET) chips += 1000;
     player = [draw(), draw()];
@@ -240,9 +269,22 @@ function payout(outcome, bet) {
 
   function finish(note) {
     phase = 'done';
+    const playerTotal = handValue(player).total;
     const outcome = settle(player, dealer);
     const delta = payout(outcome, BET);
     chips += delta;
+    rounds += 1;
+    if (outcome === 'blackjack' || outcome === 'win') {
+      wins += 1;
+      streak = streak > 0 ? streak + 1 : 1;
+    } else if (outcome === 'lose') {
+      losses += 1;
+      streak = streak < 0 ? streak - 1 : -1;
+    } else {
+      streak = 0;
+    }
+    lastOutcome = outcome;
+    lastDelta = delta;
     render(false);
     let text;
     if (outcome === 'blackjack') text = '黑杰克！赢得 ' + delta + ' 筹码。';
@@ -250,6 +292,39 @@ function payout(outcome, bet) {
     else if (outcome === 'push') text = '平局，退回底注。';
     else text = note || '荷官赢，这一局输了 ' + BET + ' 筹码。';
     say(text + ' 点“下一局”再玩。');
+    const deltaStr = delta > 0 ? '+' + delta : String(delta);
+    const outcomeText =
+      outcome === 'blackjack' ? '玩家黑杰克'
+      : outcome === 'win' ? '玩家赢'
+      : outcome === 'push' ? '平局'
+      : playerTotal > 21 ? '玩家爆牌'
+      : '荷官赢';
+    const summary =
+      '21点第' + rounds + '局：' + outcomeText +
+      '（玩家 ' + describe(player) + ' vs 荷官 ' + describe(dealer) +
+      '，筹码变动 ' + deltaStr + '，当前筹码 ' + chips + '）';
+    if (window.RustTavern && typeof window.RustTavern.reportEvent === 'function') {
+      try {
+        const pending = window.RustTavern.reportEvent({
+          source: 'blackjack',
+          event: 'round_settled',
+          summary: summary,
+          statePatch: {
+            blackjack: {
+              chips: chips,
+              rounds: rounds,
+              wins: wins,
+              losses: losses,
+              streak: streak,
+              lastOutcome: outcome,
+              lastDelta: delta,
+            },
+          },
+          reaction: reactionMode,
+        });
+        if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+      } catch (error) {}
+    }
   }
 
   // 宿主自检：这段代码跑在应用的 iframe 里，看看运行时给了哪些能力。每项只探测，不改动任何数据。
@@ -305,13 +380,29 @@ function payout(outcome, bet) {
 
   window.__bj = {
     state: function () {
-      return { phase: phase, chips: chips, player: player.slice(), dealer: dealer.slice(), shoe: shoe.length };
+      return {
+        phase: phase,
+        chips: chips,
+        rounds: rounds,
+        wins: wins,
+        losses: losses,
+        streak: streak,
+        reactionMode: reactionMode,
+        lastOutcome: lastOutcome,
+        lastDelta: lastDelta,
+        player: player.slice(),
+        dealer: dealer.slice(),
+        shoe: shoe.length,
+      };
     },
   };
 
   $('hit').onclick = hit;
   $('stand').onclick = stand;
   $('next').onclick = start;
+  const reactionButton = $('reactionMode');
+  if (reactionButton) reactionButton.onclick = cycleReactionMode;
+  renderReactionMode();
   selfCheck();
   start();
 })();
