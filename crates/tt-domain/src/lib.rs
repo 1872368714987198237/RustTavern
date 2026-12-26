@@ -1,3 +1,4 @@
+pub mod dice;
 pub mod errors;
 pub mod json_merge;
 pub mod macros;
