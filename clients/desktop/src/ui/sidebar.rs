@@ -32,7 +32,22 @@ pub fn draw(app: &mut App, ctx: &Context, theme: &Theme) {
                     .desired_width(f32::INFINITY)
                     .margin(vec2(10.0, 6.0)),
             );
-            caption(ui, theme, "角色");
+            ui.horizontal(|ui| {
+                caption(ui, theme, "角色");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(
+                            egui::RichText::new("＋ 纯助手新话题").small(),
+                        ))
+                        .on_hover_text(
+                            "POST /api/v1/assistant/ensure：内置「助手」角色 + 一个新话题",
+                        )
+                        .clicked()
+                    {
+                        app.new_assistant_topic();
+                    }
+                });
+            });
             let filter = app.filter.clone();
             let mut pick = None;
             egui::ScrollArea::vertical()

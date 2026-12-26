@@ -3,8 +3,10 @@
 
 mod api;
 mod config;
+mod highlight;
 mod markdown;
 mod model;
+mod server_launcher;
 mod sse;
 mod theme;
 mod ui;

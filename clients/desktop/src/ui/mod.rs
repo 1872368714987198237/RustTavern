@@ -1,6 +1,7 @@
 //! Window layout: sidebar, top bar, message viewport, composer, modals.
 
 mod composer;
+mod interactive;
 mod settings;
 mod sidebar;
 mod topbar;
@@ -17,6 +18,9 @@ pub fn draw(app: &mut App, ctx: &Context) {
     topbar::draw(app, ctx, theme);
     composer::draw(app, ctx, theme);
     sidebar::draw(app, ctx, theme);
+    if app.panel {
+        interactive::draw(app, ctx, theme);
+    }
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(theme.bg))
         .show(ctx, |ui| viewport::draw(app, ui, theme));
