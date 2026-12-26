@@ -21,6 +21,7 @@ use tt_application::services::regex_service::{BasicMacroExpander, RegexService};
 use tt_application::services::quick_reply_service::QuickReplyService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::{RequestProxyRuntime, SettingsService};
+use tt_application::services::slash_command::{NoGeneration, SlashCommandService};
 use tt_application::services::theme_service::ThemeService;
 use tt_application::services::tokenization_service::TokenizationService;
 use tt_application::services::user_directory_service::UserDirectoryService;
@@ -126,6 +127,15 @@ pub(super) async fn build(
         message_renderer.clone(),
         Some(tokenization_service.clone()),
     ));
+    let slash_command_service = Arc::new(
+        SlashCommandService::new(
+            repositories.chat_repository.clone(),
+            Arc::new(NoGeneration),
+            settings_service.clone(),
+        )
+        .with_regex(regex_service.clone())
+        .with_characters(character_service.clone()),
+    );
 
     Ok(AppServices {
         character_service,
@@ -134,6 +144,7 @@ pub(super) async fn build(
         chat_history_coordinator,
         chat_payload_commit_service,
         settings_service,
+        slash_command_service,
         user_directory_service,
         secret_service,
         content_service,

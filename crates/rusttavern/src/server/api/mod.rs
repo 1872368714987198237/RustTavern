@@ -24,6 +24,7 @@ pub mod prompt;
 pub mod regex;
 pub mod render;
 pub mod settings;
+pub mod slash;
 pub mod stream;
 pub mod variables;
 pub mod worldinfo;
@@ -146,6 +147,14 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(generation::status),
         )
         .route(
+            "/api/v1/slash/execute",
+            axum::routing::post(slash::execute),
+        )
+        .route(
+            "/api/v1/slash/commands",
+            axum::routing::get(slash::commands),
+        )
+        .route(
             "/api/v1/worldinfo/activate",
             axum::routing::post(worldinfo_activation::activate_world_info),
         )
@@ -230,7 +239,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 36] = [
+    const DATA_ROUTES: [(&Method, &str); 38] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -266,6 +275,8 @@ mod tests {
         (&Method::POST, "/api/v1/generation/abort"),
         (&Method::POST, "/api/v1/generation/branch"),
         (&Method::GET, "/api/v1/generation/gen-1"),
+        (&Method::POST, "/api/v1/slash/execute"),
+        (&Method::GET, "/api/v1/slash/commands"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -282,6 +293,9 @@ mod tests {
                 Method::GET | Method::DELETE => Body::empty(),
                 _ if path == "/api/v1/generation/branch" => {
                     Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
+                }
+                _ if path == "/api/v1/slash/execute" => {
+                    Body::from(r#"{"command":"/echo hi","dry_run":true}"#)
                 }
                 _ => Body::from(r#"{"text":"x","placement":"ai_output"}"#),
             };
