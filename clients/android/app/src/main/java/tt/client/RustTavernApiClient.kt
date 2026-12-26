@@ -1,0 +1,208 @@
+package tt.client
+
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Where `rusttavern` listens and how to authenticate. */
+data class Connection(val baseUrl: String, val username: String = "", val password: String = "") {
+    val base: String get() = baseUrl.trim().trimEnd('/')
+}
+
+/** A failure with the server's stable code: `{"error": {"code", "message"}}`. */
+class ApiException(val code: String, message: String) : IOException("[$code] $message")
+
+/**
+ * The `/api/v1` client. Every state-changing request and every stream
+ * carries the CSRF header `x-tt-invoke: 1` (see `server::security`).
+ */
+class RustTavernApiClient(private val connection: Connection) {
+    private val json = "application/json; charset=utf-8".toMediaType()
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    /** A stream idles between tokens; it gets its own reader timeout. */
+    private val streamClient = client.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
+
+    private fun request(method: String, path: String, body: JSONObject? = null, stream: Boolean = false): Request {
+        val builder = Request.Builder()
+            .url(connection.base + path)
+            .header("x-tt-invoke", "1")
+            .header("Accept", "application/json")
+        if (connection.username.isNotEmpty() || connection.password.isNotEmpty()) {
+            val credentials = okhttp3.Credentials.basic(connection.username, connection.password)
+            builder.header("Authorization", credentials)
+        }
+        when {
+            method == "GET" -> builder.get()
+            body != null -> builder.method(method, body.toString().toRequestBody(json))
+            else -> builder.method(method, ByteArray(0).toRequestBody(null))
+        }
+        if (stream) builder.header("Accept", "text/event-stream")
+        return builder.build()
+    }
+
+    private fun call(request: Request, onResult: (Result<String>) -> Unit): Call {
+        val call = client.newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = onResult(Result.failure(e))
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val text = it.body?.string() ?: ""
+                    if (it.isSuccessful) onResult(Result.success(text))
+                    else onResult(Result.failure(errorOf(it.code, text)))
+                }
+            }
+        })
+        return call
+    }
+
+    private inline fun <reified T> json(request: Request, crossinline read: (JSONObject) -> T, onResult: (Result<T>) -> Unit): Call =
+        call(request) { result ->
+            onResult(result.mapCatching { read(JSONObject(it)) })
+        }
+
+    private fun errorOf(status: Int, body: String): IOException {
+        val error = runCatching { JSONObject(body).optJSONObject("error") }.getOrNull()
+            ?: return IOException("HTTP $status: ${body.trim()}")
+        return ApiException(error.optString("code", "unknown"), error.optString("message"))
+    }
+
+    private fun path(vararg segments: String) = segments.joinToString("/") { s ->
+        java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%2F", "/")
+    }
+
+    fun health(onResult: (Result<Unit>) -> Unit): Call =
+        call(request("GET", "/api/v1/health")) { onResult(it.mapCatching { body ->
+            if (body.trim() == "ok") Unit else throw IOException("unexpected health body: $body")
+        }) }
+
+    fun listCharacters(onResult: (Result<List<Character>>) -> Unit): Call =
+        call(request("GET", "/api/v1/characters")) { result ->
+            onResult(result.mapCatching { body ->
+                JSONArray(body).let { array ->
+                    (0 until array.length()).map { i ->
+                        val o = array.getJSONObject(i)
+                        Character(o.getString("name"), o.optString("chat"))
+                    }
+                }
+            })
+        }
+
+    fun chats(character: String, onResult: (Result<List<ChatSummary>>) -> Unit): Call =
+        call(request("GET", "/api/v1/characters/${path(character)}/chats")) { result ->
+            onResult(result.mapCatching { body ->
+                JSONArray(body).let { array ->
+                    (0 until array.length()).map { i ->
+                        val o = array.getJSONObject(i)
+                        ChatSummary(o.getString("file_name"), o.getInt("message_count"), o.optString("preview"), o.optLong("date"))
+                    }
+                }
+            })
+        }
+
+    fun chat(character: String, file: String, onResult: (Result<Chat>) -> Unit): Call =
+        json(request("GET", "/api/v1/chats/${path(character)}/${path(file)}"), ::readChat, onResult)
+
+    fun start(character: String, chat: String, operation: String, text: String?, onResult: (Result<String>) -> Unit): Call {
+        val body = JSONObject().put("character", character).put("chat", chat).put("operation", operation)
+        if (text != null) body.put("text", text)
+        return json(request("POST", "/api/v1/generation/start", body), { it.getString("generation_id") }, onResult)
+    }
+
+    fun abort(generationId: String?, onResult: (Result<Boolean>) -> Unit): Call {
+        val body = JSONObject().put("generation_id", generationId ?: JSONObject.NULL)
+        return json(request("POST", "/api/v1/generation/abort", body), { it.getBoolean("aborted") }, onResult)
+    }
+
+    fun slash(character: String, chat: String, command: String, onResult: (Result<JSONObject>>) -> Unit): Call {
+        val body = JSONObject().put("character", character).put("chat", chat)
+            .put("command", command).put("source", "chat_input")
+        return json(request("POST", "/api/v1/slash/execute", body), { it }, onResult)
+    }
+
+    fun settings(onResult: (Result<JSONObject>>) -> Unit): Call = json(request("GET", "/api/v1/settings"), { it }, onResult)
+
+    fun patchSettings(patch: JSONObject, onResult: (Result<JSONObject>>) -> Unit): Call =
+        json(request("PATCH", "/api/v1/settings", JSONObject().put("patch", patch)), { it }, onResult)
+
+    fun presets(onResult: (Result<List<String>>) -> Unit): Call =
+        call(request("GET", "/api/v1/presets/chat_completion")) { result ->
+            onResult(result.mapCatching { body ->
+                JSONArray(body).let { a -> (0 until a.length()).map(a::getString) }
+            })
+        }
+
+    /**
+     * Reads `GET /api/v1/stream/{id}` on OkHttp's dispatcher until the
+     * `done` or `error` frame; cancel the returned call to stop early.
+     */
+    fun stream(generationId: String, onFrame: (StreamFrame) -> Unit, onClosed: (Result<Unit>) -> Unit): Call {
+        val call = streamClient.newCall(request("GET", "/api/v1/stream/${path(generationId)}", stream = true))
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) onClosed(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        onClosed(Result.failure(errorOf(it.code, it.body?.string() ?: "")))
+                        return
+                    }
+                    val parser = SseParser()
+                    val source = it.body?.source() ?: return onClosed(Result.failure(IOException("empty body")))
+                    try {
+                        while (true) {
+                            val line = source.readUtf8Line() ?: break
+                            val message = parser.pushLine(line) ?: continue
+                            val frame = parseFrame(message.data) ?: continue
+                            onFrame(frame)
+                            if (frame is StreamFrame.Done || frame is StreamFrame.Error) return onClosed(Result.success(Unit))
+                        }
+                        parser.finish()?.data?.let(parseFrame())?.let(onFrame)
+                        onClosed(Result.success(Unit))
+                    } catch (e: IOException) {
+                        if (!call.isCanceled()) onClosed(Result.failure(e))
+                    }
+                }
+            }
+        })
+        return call
+    }
+
+    companion object {
+        fun readChat(o: JSONObject): Chat {
+            val messages = o.getJSONArray("messages")
+            return Chat(
+                fileName = o.getString("file_name"),
+                characterName = o.getString("character_name"),
+                userName = o.optString("user_name"),
+                messages = (0 until messages.length()).map { i ->
+                    val m = messages.getJSONObject(i)
+                    val extra = m.optJSONObject("extra")
+                    Message(
+                        name = m.getString("name"),
+                        isUser = m.optBoolean("is_user"),
+                        isSystem = m.optBoolean("is_system"),
+                        mes = m.getString("mes"),
+                        model = extra?.optString("model")?.takeIf { it.isNotEmpty() && it != "null" },
+                        reasoning = extra?.optString("reasoning")?.takeIf { it.isNotEmpty() && it != "null" },
+                    )
+                },
+            )
+        }
+    }
+}
+

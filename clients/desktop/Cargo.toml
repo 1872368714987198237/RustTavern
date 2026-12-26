@@ -1,0 +1,24 @@
+[package]
+name = "rusttavern-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "RustTavern pure-Rust native desktop client (egui, zero WebView)"
+license = "AGPL-3.0"
+publish = false
+
+# Standalone project: not a member of the root workspace, so headless CI and
+# Termux builds never need GUI system libraries.
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.31"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
