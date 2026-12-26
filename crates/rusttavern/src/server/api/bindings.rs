@@ -27,6 +27,13 @@ fn export_bindings_v1() {
     // Errors.
     export::<super::error::ErrorBody<'static>>(&cfg);
 
+    // Quick assistant / topic mode.
+    export::<super::assistant::AssistantEnsureRequest>(&cfg);
+    export::<super::assistant::AssistantEnsureResponse>(&cfg);
+    export::<super::assistant::AssistantTopicPatchRequest>(&cfg);
+    export::<super::assistant::AssistantTopicPatchResponse>(&cfg);
+    export::<super::assistant::CharacterSummaryDto>(&cfg);
+
     // Characters, chats, groups, personas and presets.
     export::<super::characters::ListCharactersQuery>(&cfg);
     export::<super::characters::DeleteCharacterQuery>(&cfg);
@@ -88,6 +95,8 @@ fn export_bindings_v1() {
     export::<super::prompt::BodyMessage>(&cfg);
     export::<super::prompt::AssembleResponse>(&cfg);
     export::<tt_application::services::prompt_assembly::AssembledPrompt>(&cfg);
+    export::<tt_application::services::prompt_assembly::AttachmentKind>(&cfg);
+    export::<tt_application::services::prompt_assembly::ChatAttachment>(&cfg);
 
     // Generation and SSE frames.
     export::<super::generation::GenerationStartRequest>(&cfg);

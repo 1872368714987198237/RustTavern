@@ -52,12 +52,13 @@ impl GenerationControl for HostGenerationControl {
                 preset: request.scope.preset,
             },
             operation: request.kind.as_str().to_string(),
-            text: if request.text.is_empty() {
-                None
-            } else {
-                Some(request.text)
-            },
-            quiet_prompt: request.quiet_prompt,
+             text: if request.text.is_empty() {
+                 None
+             } else {
+                 Some(request.text)
+             },
+             attachments: Vec::new(),
+             quiet_prompt: request.quiet_prompt,
             max_context: None,
             max_reply: None,
             stream_id: None,
@@ -270,7 +271,7 @@ pub async fn commands(State(server): State<Arc<ServerState>>) -> Result<Json<Val
 
 /// Lets the compiler prove the wire shapes and the host control.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
 
     use async_trait::async_trait;
@@ -391,7 +392,7 @@ mod tests {
         })
     }
 
-    async fn test_state(label: &str) -> (Arc<ServerState>, Arc<AppState>, PathBuf) {
+    pub(crate) async fn test_state(label: &str) -> (Arc<ServerState>, Arc<AppState>, PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "rusttavern-slash-api-test-{label}-{}",
             uuid::Uuid::new_v4()

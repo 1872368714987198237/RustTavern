@@ -52,6 +52,9 @@ fn apply_metadata_extension_update(
     let extensions_value = meta_map
         .entry("extensions".to_string())
         .or_insert_with(|| Value::Object(Map::new()));
+    if extensions_value.is_null() {
+        *extensions_value = Value::Object(Map::new());
+    }
 
     let extensions_map = extensions_value.as_object_mut().ok_or_else(|| {
         DomainError::InvalidData("chat_metadata.extensions is not a JSON object".to_string())

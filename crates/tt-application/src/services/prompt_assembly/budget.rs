@@ -11,6 +11,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::attachment::ChatAttachment;
+
 /// What a message's tokens are booked as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +114,10 @@ pub struct OutgoingMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<String>,
+    /// Image attachments carried with this message to multimodal providers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional = nullable)]
+    pub attachments: Vec<ChatAttachment>,
     /// Which prompt it came from; for the UI and the report, not the API.
     #[serde(skip)]
     pub source: String,
@@ -123,6 +129,7 @@ pub struct Message {
     pub role: String,
     pub content: String,
     pub name: Option<String>,
+    pub attachments: Vec<ChatAttachment>,
     pub tokens: usize,
     pub identifier: String,
     pub kind: CountKind,
@@ -135,6 +142,7 @@ impl Message {
             role: if role.is_empty() { "system".to_string() } else { role.to_string() },
             content: content.into(),
             name: None,
+            attachments: Vec::new(),
             tokens: 0,
             kind: CountKind::of(&identifier),
             identifier,
@@ -143,7 +151,7 @@ impl Message {
 
     /// Nothing to send: the legacy `getChat` skipped these.
     pub fn is_empty(&self) -> bool {
-        self.content.is_empty()
+        self.content.is_empty() && self.attachments.is_empty()
     }
 
     pub fn to_outgoing(&self) -> OutgoingMessage {
@@ -151,6 +159,7 @@ impl Message {
             role: self.role.clone(),
             content: self.content.clone(),
             name: self.name.clone(),
+            attachments: self.attachments.clone(),
             source: self.identifier.clone(),
         }
     }
@@ -361,6 +370,7 @@ impl ChatCompletion {
             if squashable(&message) && squashed.last().is_some_and(squashable) {
                 let last = squashed.last_mut().expect("is_some_and above");
                 last.content = format!("{}\n{}", last.content, message.content);
+                last.attachments.extend(message.attachments);
                 last.tokens = counter.count(&last.to_outgoing()).await;
             } else {
                 squashed.push(message);

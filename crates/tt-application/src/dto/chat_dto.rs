@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
 use tt_domain::models::chat::{Chat, ChatMessage, MessageExtra};
+
+use crate::services::prompt_assembly::ChatAttachment;
 use tt_ports::repositories::chat_repository::{
     ChatSearchResult, PinnedCharacterChat, PinnedGroupChat,
 };
@@ -126,6 +128,8 @@ pub struct AddMessageDto {
     pub is_user: bool,
     pub content: String,
     pub extra: Option<MessageExtraDto>,
+    #[serde(default)]
+    pub attachments: Vec<ChatAttachment>,
 }
 
 /// DTO for renaming a chat

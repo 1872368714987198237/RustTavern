@@ -14,6 +14,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::attachment::{ChatAttachment, image_token_estimate};
 use super::budget::{BudgetExceeded, ChatCompletion, Insert, Message, MessageCollection, OutgoingMessage, TokenCounts, TokenCounter};
 use super::collection::{InjectAt, Prompt, PromptCollection};
 use super::settings::{ChatCompletionSettings, GenerationType, NamesBehavior, PromptDefinition, DEFAULT_ORDER};
@@ -78,6 +79,9 @@ pub struct SourceMessage {
     pub role: SourceRole,
     pub content: String,
     pub name: Option<String>,
+    /// Image attachments preserved into the outgoing message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ChatAttachment>,
     /// Not sent at all (the legacy `IGNORE_SYMBOL`).
     #[serde(default)]
     pub ignored: bool,
@@ -192,6 +196,7 @@ struct Slot {
     role: String,
     content: String,
     name: Option<String>,
+    attachments: Vec<ChatAttachment>,
     injected: bool,
 }
 
@@ -214,6 +219,7 @@ impl Slot {
             role: message.role.api_role().to_string(),
             content,
             name: message.name.clone(),
+            attachments: message.attachments.clone(),
             injected: false,
         }
     }
@@ -249,7 +255,16 @@ impl PromptAssembler {
         if message.is_empty() {
             return 0;
         }
-        self.counter.count(&message.to_outgoing()).await
+        // Count only the text part through the tokenizer; image bytes never
+        // go through it and book a fixed per-image estimate instead.
+        let text_only = OutgoingMessage {
+            role: message.role.clone(),
+            content: message.content.clone(),
+            name: message.name.clone(),
+            attachments: Vec::new(),
+            source: message.identifier.clone(),
+        };
+        self.counter.count(&text_only).await + image_token_estimate(&message.attachments)
     }
 
     /// `preparePromptsForChatCompletion`: the collection, then the markers
@@ -444,6 +459,7 @@ impl PromptAssembler {
                             role: role.to_string(),
                             content: joint,
                             name: None,
+                            attachments: Vec::new(),
                             injected: true,
                         });
                     }
@@ -559,6 +575,7 @@ impl PromptAssembler {
                 let continued = messages.remove(at);
                 let mut message = Message::new(&continued.role, self.expand(&continued.content), "continueNudge");
                 message.name = continued.name.as_deref().map(sanitize_name);
+                message.attachments = continued.attachments;
                 message.tokens = self.count(&message).await;
                 collection.push(message);
             }
@@ -580,11 +597,12 @@ impl PromptAssembler {
             }
         }
 
-        for slot in messages.iter().rev() {
+        for slot in messages.into_iter().rev() {
             let mut message = Message::new(&slot.role, self.expand(&slot.content), format!("chatHistory-{}", stats.total - stats.sent));
             if settings.names_behavior == NamesBehavior::Completion && let Some(name) = &slot.name {
                 message.name = Some(sanitize_name(name));
             }
+            message.attachments = slot.attachments;
             message.tokens = self.count(&message).await;
             if completion.can_afford(message.tokens) {
                 completion.insert_at_start(message, "chatHistory")?;
@@ -644,6 +662,7 @@ impl PromptAssembler {
             if settings.names_behavior == NamesBehavior::Completion && let Some(name) = &continued.name {
                 message.name = Some(sanitize_name(name));
             }
+            message.attachments = continued.attachments;
             message.tokens = self.count(&message).await;
             controls.push(message);
         }
@@ -1003,6 +1022,27 @@ mod tests {
         let contents: Vec<&str> = prompt.messages.iter().map(|message| message.content.as_str()).collect();
         assert_eq!(contents, ["CUSTOM\nsword\nBob the user\nA doctor\nshield", "[Start a new Chat]", "m0", "m1", "POST"], "{contents:?}");
         assert_eq!(prompt.messages[0].source, "main", "the merged message keeps the first one's identifier");
+    }
+
+    #[tokio::test]
+    async fn image_attachments_survive_assembly_and_book_their_budget_estimate() {
+        let mut messages = history(1);
+        messages[0].role = SourceRole::User;
+        messages[0].content.clear();
+        messages[0].attachments = vec![ChatAttachment {
+            id: "img-1".to_string(),
+            kind: crate::services::prompt_assembly::AttachmentKind::Image,
+            name: "screen.png".to_string(),
+            mime_type: "image/png".to_string(),
+            data_url: Some("data:image/png;base64,AAAA".to_string()),
+            text_content: None,
+        }];
+        let prompt = assembler().assemble(&request(settings(json!({})), messages)).await.unwrap();
+        let sent = prompt.messages.iter().find(|message| message.source.starts_with("chatHistory-")).expect("history message");
+        assert!(sent.content.is_empty());
+        assert_eq!(sent.attachments.len(), 1);
+        assert_eq!(prompt.token_counts.conversation, 512, "the empty text costs nothing; the image books 512");
+        assert_eq!(prompt.history_sent, 1);
     }
 
     #[tokio::test]

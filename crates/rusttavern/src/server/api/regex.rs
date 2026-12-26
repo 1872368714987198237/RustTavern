@@ -19,6 +19,7 @@ use serde_json::json;
 use ts_rs::TS;
 use tt_application::dto::character_dto::CharacterDto;
 use tt_application::dto::chat_dto::ChatDto;
+use tt_application::errors::ApplicationError;
 use tt_application::services::macro_service::{MacroService, SettingsFacts, SharedMacros, SystemExtras};
 use tt_application::services::regex_service::{
     CharacterRegex, MacroExpander, PresetRegex, RegexRequest, RegexSettings, RunState, ScriptRun, ScriptSet,
@@ -182,16 +183,26 @@ pub(crate) async fn resolve(state: &AppState, scope: &ChatScope) -> Result<Resol
 
     let mut chat = None;
     if let (Some(character), Some(file)) = (storage_stem.as_deref(), scope.chat.as_deref()) {
-        chat = Some(
-            state
+        let requested = scope.character.as_deref().unwrap_or(character);
+        let loaded = match state.services.chat_service.get_chat(character, file).await {
+            Ok(chat) => chat,
+            // Clients address chats by the character name they created them
+            // with, which can differ from the card's storage stem.
+            Err(ApplicationError::NotFound(_)) if requested != character => state
                 .services
                 .chat_service
-                .get_chat(character, file)
+                .get_chat(requested, file)
                 .await
                 .map_err(|error| {
-                    ApiError::from(error).with_context(&format!("Failed to load chat {character}/{file}"))
+                    ApiError::from(error)
+                        .with_context(&format!("Failed to load chat {requested}/{file}"))
                 })?,
-        );
+            Err(error) => {
+                return Err(ApiError::from(error)
+                    .with_context(&format!("Failed to load chat {character}/{file}")));
+            }
+        };
+        chat = Some(loaded);
     }
 
     let mut preset = None;

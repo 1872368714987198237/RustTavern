@@ -13,6 +13,7 @@ use crate::services::chat_file_validation::{
     validate_character_path_component, validate_chat_file_name,
 };
 use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
+use crate::services::prompt_assembly::validate_attachments;
 use tt_domain::errors::DomainError;
 use tt_domain::models::chat::{Chat, ChatMessage, MessageExtra};
 use tt_ports::repositories::character_repository::CharacterRepository;
@@ -127,9 +128,10 @@ impl ChatService {
             dto.character_name,
             dto.file_name
         );
+        validate_attachments(&dto.attachments)?;
 
         // Create the message
-        let message = if dto.is_user {
+        let mut message = if dto.is_user {
             // Get the chat to get the user name
             let chat = self
                 .chat_repository
@@ -141,14 +143,20 @@ impl ChatService {
         };
 
         // Add extra data if provided
-        let message = if let Some(extra) = dto.extra {
-            ChatMessage {
-                extra: MessageExtra::from(extra),
-                ..message
-            }
-        } else {
+        if let Some(extra) = dto.extra {
+            message.extra = MessageExtra::from(extra);
+        }
+        if !dto.attachments.is_empty() {
+            let attachments = serde_json::to_value(&dto.attachments).map_err(|error| {
+                ApplicationError::InternalError(format!(
+                    "Failed to serialize message attachments: {error}"
+                ))
+            })?;
             message
-        };
+                .extra
+                .additional
+                .insert("attachments".to_string(), attachments);
+        }
 
         // Add the message to the chat
         let chat = self
