@@ -3,4 +3,4 @@
 /**
  * One committed resource change, broadcast to every connected client.
  */
-export type ResourceChangeEvent = { resource: string, action: string, target: string | null, origin_client_id: string | null, timestamp: string, revision: number, };
+export type ResourceChangeEvent = { resource: string, action: string, target: string | null, origin_client_id: string | null, generation_id?: string | null, timestamp: string, revision: number, };

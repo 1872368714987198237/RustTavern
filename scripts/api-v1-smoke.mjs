@@ -17,6 +17,8 @@
 // The model-listing check points at a closed local port, so no external LLM
 // API key or network access is needed.
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 
 const args = parseArgs(process.argv.slice(2));
@@ -41,11 +43,12 @@ function parseArgs(argv) {
     return out;
 }
 
-async function request(path, { method = 'GET', csrf = true, body = null, signal } = {}) {
+async function request(path, { method = 'GET', csrf = true, body = null, signal, headers: extraHeaders = null } = {}) {
     const headers = { accept: 'application/json' };
     if (csrf) headers[CSRF_HEADER] = '1';
     if (AUTH) headers.authorization = AUTH;
     if (body !== null) headers['content-type'] = 'application/json';
+    if (extraHeaders) Object.assign(headers, extraHeaders);
     let response;
     try {
         response = await fetch(`${BASE}${path}`, { method, headers, body, signal });
@@ -79,6 +82,27 @@ function expectError(response, status, code) {
     return null;
 }
 
+/** Raw HTTP GET without automatic decompression, for header checks (gzip). */
+function rawGet(path, headers = {}) {
+    return new Promise((resolve, reject) => {
+        const url = new URL(`${BASE}${path}`);
+        const client = url.protocol === 'https:' ? https : http;
+        const req = client.request(url, { method: 'GET', headers }, (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () =>
+                resolve({
+                    status: res.statusCode ?? 0,
+                    headers: res.headers,
+                    body: Buffer.concat(chunks),
+                }),
+            );
+        });
+        req.on('error', reject);
+        req.end();
+    });
+}
+
 const encode = (value) => encodeURIComponent(value);
 
 async function main() {
@@ -90,6 +114,21 @@ async function main() {
         console.log('server unreachable: start a test instance first (see the header of this script)');
         process.exit(2);
     }
+
+    const gzipSettings = await rawGet('/api/v1/settings', {
+        accept: 'application/json',
+        'accept-encoding': 'gzip',
+        ...(AUTH ? { authorization: AUTH } : {}),
+    });
+    const gzipMagic = gzipSettings.body.length >= 2 && gzipSettings.body[0] === 0x1f && gzipSettings.body[1] === 0x8b;
+    report(
+        'GET /settings with Accept-Encoding: gzip returns gzip-encoded JSON',
+        gzipSettings.status === 200 &&
+            String(gzipSettings.headers['content-encoding'] ?? '').toLowerCase() === 'gzip' &&
+            String(gzipSettings.headers['vary'] ?? '').toLowerCase().includes('accept-encoding') &&
+            gzipMagic,
+        `HTTP ${gzipSettings.status}, ${gzipSettings.body.length} compressed bytes`,
+    );
 
     const missingCharacter = await request('/api/v1/characters/__no_such_character__');
     report(
@@ -152,6 +191,21 @@ async function main() {
     });
     const deleteMissingChatProblem = expectError(deleteMissingChat, 404, 'not_found');
     report('DELETE /chats/{character}/{file} for an unknown chat → 404 not_found', !deleteMissingChatProblem, deleteMissingChatProblem ?? '');
+
+    const checkpointMissingChat = await request('/api/v1/chats/checkpoint', {
+        method: 'POST',
+        body: JSON.stringify({
+            character: '__no_such_character__',
+            chat_file: '__no_such_chat__.jsonl',
+            keep_until_index: 0,
+        }),
+    });
+    const checkpointMissingChatProblem = expectError(checkpointMissingChat, 404, 'not_found');
+    report(
+        'POST /chats/checkpoint for an unknown chat → 404 not_found',
+        !checkpointMissingChatProblem,
+        checkpointMissingChatProblem ?? '',
+    );
 
     const badSettingsPatch = await request('/api/v1/settings', {
         method: 'PATCH',
@@ -235,6 +289,70 @@ async function main() {
             chat.status === 200 && Array.isArray(chat.json?.messages) && chat.json.messages.every((m) => typeof m.mes === 'string'),
             `${chat.json?.messages?.length ?? 0} messages`,
         );
+        const chatEtag = chat.headers.get('etag');
+        report(
+            'GET /chats/{character}/{file} returns chat_hash, ETag and message_id',
+            chat.status === 200 &&
+                typeof chat.json?.chat_hash === 'string' &&
+                chat.json.chat_hash.length > 0 &&
+                chatEtag === `"${chat.json.chat_hash}"` &&
+                Array.isArray(chat.json?.messages) &&
+                chat.json.messages.every((message) => typeof message.message_id === 'string' && message.message_id.length > 0),
+            `hash ${String(chat.json?.chat_hash ?? '?').slice(0, 12)}, ETag ${String(chatEtag ?? 'missing')}`,
+        );
+        const fullTotal = chat.json?.total_messages;
+        if (typeof fullTotal === 'number' && fullTotal > 0) {
+            const tailed = await request(`${path}?tail=1`);
+            const tailedMessages = Array.isArray(tailed.json?.messages) ? tailed.json.messages : [];
+            report(
+                'GET /chats/{character}/{file}?tail=1 returns the last window with the full-chat hash',
+                tailed.status === 200 &&
+                    tailedMessages.length === 1 &&
+                    tailed.json?.total_messages === fullTotal &&
+                    tailed.json?.offset === fullTotal - 1 &&
+                    tailed.json?.has_more === (fullTotal > 1) &&
+                    tailed.json?.chat_hash === chat.json?.chat_hash,
+                `${tailedMessages.length} of ${String(tailed.json?.total_messages ?? '?')} messages, offset ${String(tailed.json?.offset ?? '?')}`,
+            );
+        } else {
+            report(
+                'GET /chats/{character}/{file}?tail=1 returns the last window with the full-chat hash',
+                false,
+                'chat has no messages',
+            );
+        }
+        if (chat.status === 200 && typeof chat.json?.chat_hash === 'string') {
+            const staleSave = await request(path, {
+                method: 'PUT',
+                body: JSON.stringify({
+                    base_hash: '00000000000000000000000000000000',
+                    messages: [{ name: 'Smoke', is_user: true, mes: 'stale base hash probe' }],
+                }),
+            });
+            const staleDetails = staleSave.json?.error?.details;
+            report(
+                'PUT /chats/{character}/{file} with a stale base_hash → 409 conflict',
+                staleSave.status === 409 &&
+                    staleSave.json?.error?.code === 'conflict' &&
+                    staleDetails?.current_hash === chat.json.chat_hash &&
+                    Array.isArray(staleDetails?.latest_messages) &&
+                    staleDetails.latest_messages.every((message) => typeof message.message_id === 'string') &&
+                    staleDetails?.latest_metadata !== undefined,
+                staleSave.status === 409
+                    ? `current_hash ${String(staleDetails?.current_hash ?? '?').slice(0, 12)}`
+                    : `HTTP ${staleSave.status}`,
+            );
+            const staleIfMatch = await request(path, {
+                method: 'PUT',
+                headers: { 'if-match': '"stale-hash"' },
+                body: JSON.stringify({ messages: [{ name: 'Smoke', is_user: true, mes: 'stale if-match probe' }] }),
+            });
+            report(
+                'PUT /chats/{character}/{file} with a stale If-Match → 409 conflict',
+                staleIfMatch.status === 409 && staleIfMatch.json?.error?.code === 'conflict',
+                staleIfMatch.status === 409 ? 'conflict' : `HTTP ${staleIfMatch.status}`,
+            );
+        }
         greeting = chat.json?.messages?.find((message) => !message.is_system && !message.is_user)?.mes ?? chat.json?.messages?.[0]?.mes ?? null;
     }
 
@@ -978,6 +1096,28 @@ async function main() {
                 `v${String(patchedState.json?.version ?? '?')}`,
             );
 
+            const widgetCards = await request(`/api/v1/interactive/cards?${stateQuery}`);
+            const cards = Array.isArray(widgetCards.json?.cards) ? widgetCards.json.cards : [];
+            report(
+                'GET /interactive/cards maps the live state into native cards',
+                widgetCards.status === 200 &&
+                    typeof widgetCards.json?.version === 'number' &&
+                    typeof widgetCards.json?.pending_event_count === 'number' &&
+                    cards.length >= 1 &&
+                    cards.every(
+                        (card) =>
+                            typeof card?.id === 'string' &&
+                            typeof card?.kind === 'string' &&
+                            typeof card?.title === 'string' &&
+                            typeof card?.version === 'number' &&
+                            Array.isArray(card?.badges) &&
+                            Array.isArray(card?.rows) &&
+                            Array.isArray(card?.actions),
+                    ) &&
+                    cards.some((card) => card.kind === 'stats'),
+                `${cards.length} cards, v${String(widgetCards.json?.version ?? '?')}`,
+            );
+
             const diceEvent = await request('/api/v1/dice/roll', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -1083,6 +1223,7 @@ async function main() {
             report('PATCH /assistant/topic updates the topic title and keeps the prompt', false, 'ensure did not return a chat');
             report('GET /interactive/state returns the initial interactive state', false, 'ensure did not return a chat');
             report('PATCH /interactive/state applies a merge patch and bumps the version', false, 'ensure did not return a chat');
+            report('GET /interactive/cards maps the live state into native cards', false, 'ensure did not return a chat');
             report('POST /dice/roll with record_event appends a widget event', false, 'ensure did not return a chat');
             report('POST /interactive/events records a widget event and applies its patch', false, 'ensure did not return a chat');
             report('GET /interactive/events lists pending widget events', false, 'ensure did not return a chat');
@@ -1264,6 +1405,81 @@ async function main() {
                                 typeof hit.score === 'number',
                         ),
                     `${searched.json?.hits?.length ?? '?'} hits across ${searched.json?.scanned_chats ?? '?'} chats`,
+                );
+
+                const chatPath = `/api/v1/chats/${encode(smoke.cardName)}/${encode(smoke.cardChat)}`;
+                const savedForCheckpoint = await request(chatPath, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        messages: [
+                            { name: smoke.cardName, is_user: false, mes: 'Hello from a searchable smoke greeting.' },
+                            { name: 'Smoke User', is_user: true, mes: 'Checkpoint probe message one.' },
+                            { name: smoke.cardName, is_user: false, mes: 'Checkpoint probe message two.' },
+                        ],
+                    }),
+                });
+                report(
+                    'PUT /chats/{character}/{file} saves three messages and returns chat_hash',
+                    savedForCheckpoint.status === 200 &&
+                        savedForCheckpoint.json?.saved === true &&
+                        typeof savedForCheckpoint.json?.chat_hash === 'string' &&
+                        savedForCheckpoint.json.chat_hash.length > 0,
+                    `hash ${String(savedForCheckpoint.json?.chat_hash ?? '?').slice(0, 12)}`,
+                );
+                const checkpointed = await request('/api/v1/chats/checkpoint', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        character: smoke.cardName,
+                        chat_file: smoke.cardChat,
+                        keep_until_index: 1,
+                        save_branch: true,
+                        branch_label: 'smoke branch',
+                    }),
+                });
+                const branchFile = typeof checkpointed.json?.branch_file === 'string' ? checkpointed.json.branch_file : null;
+                report(
+                    'POST /chats/checkpoint rolls back to keep_until_index and saves a branch copy',
+                    checkpointed.status === 200 &&
+                        checkpointed.json?.restored === true &&
+                        checkpointed.json?.character === smoke.cardName &&
+                        checkpointed.json?.chat_file === smoke.cardChat &&
+                        checkpointed.json?.remaining_messages === 2 &&
+                        typeof checkpointed.json?.chat_hash === 'string' &&
+                        checkpointed.json.chat_hash.length > 0 &&
+                        branchFile !== null &&
+                        branchFile.includes('#branch-') &&
+                        branchFile.endsWith('.jsonl'),
+                    checkpointed.status === 200
+                        ? `remaining ${String(checkpointed.json?.remaining_messages ?? '?')}, branch ${String(branchFile ?? '?')}`
+                        : `HTTP ${checkpointed.status} ${checkpointed.text.slice(0, 120)}`,
+                );
+                if (branchFile) {
+                    const branchChat = await request(
+                        `/api/v1/chats/${encode(smoke.cardName)}/${encode(branchFile)}`,
+                    );
+                    report(
+                        'POST /chats/checkpoint branch keeps the full pre-rollback chat',
+                        branchChat.status === 200 &&
+                            Array.isArray(branchChat.json?.messages) &&
+                            branchChat.json.messages.length === 3 &&
+                            branchChat.json.messages[2]?.mes === 'Checkpoint probe message two.',
+                        `${branchChat.json?.messages?.length ?? '?'} messages`,
+                    );
+                    await request(`/api/v1/chats/${encode(smoke.cardName)}/${encode(branchFile)}`, {
+                        method: 'DELETE',
+                    });
+                } else {
+                    report('POST /chats/checkpoint branch keeps the full pre-rollback chat', false, 'checkpoint did not return a branch_file');
+                }
+                const afterCheckpoint = await request(chatPath);
+                report(
+                    'GET /chats/{character}/{file} after checkpoint returns the truncated chat',
+                    afterCheckpoint.status === 200 &&
+                        Array.isArray(afterCheckpoint.json?.messages) &&
+                        afterCheckpoint.json.messages.length === 2 &&
+                        afterCheckpoint.json.messages[1]?.mes === 'Checkpoint probe message one.' &&
+                        afterCheckpoint.json?.chat_hash === checkpointed.json?.chat_hash,
+                    `${afterCheckpoint.json?.messages?.length ?? '?'} messages`,
                 );
 
                 const compareProfiles = [];
@@ -1498,6 +1714,24 @@ async function main() {
                         : `HTTP ${cherryReal.status} ${cherryReal.text.slice(0, 120)}`,
                 );
                 if (cherryChatFile) {
+                    const cherryRepeat = await request('/api/v1/import/cherry-studio', {
+                        method: 'POST',
+                        body: JSON.stringify({ data: cherryExport, dry_run: false, target_character: smoke.cardName }),
+                    });
+                    const repeatItem = cherryRepeat.json?.items?.[0];
+                    report(
+                        'POST /import/cherry-studio re-import skips existing topics by default',
+                        cherryRepeat.status === 200 &&
+                            cherryRepeat.json?.chats_imported === 0 &&
+                            cherryRepeat.json?.skipped_chats === 1 &&
+                            cherryRepeat.json?.updated_chats === 0 &&
+                            cherryRepeat.json?.messages_imported === 0 &&
+                            repeatItem?.action === 'skipped' &&
+                            repeatItem?.chat_file === cherryChatFile,
+                        cherryRepeat.status === 200
+                            ? `skipped ${String(cherryRepeat.json?.skipped_chats ?? '?')}, imported ${String(cherryRepeat.json?.chats_imported ?? '?')}`
+                            : `HTTP ${cherryRepeat.status} ${cherryRepeat.text.slice(0, 120)}`,
+                    );
                     const importedChat = await request(
                         `/api/v1/chats/${encode(smoke.cardName)}/${encode(cherryChatFile)}`,
                     );
@@ -1514,6 +1748,7 @@ async function main() {
                         method: 'DELETE',
                     });
                 } else {
+                    report('POST /import/cherry-studio re-import skips existing topics by default', false, 'import did not return a chat_file');
                     report('Cherry Studio import persisted the imported messages', false, 'import did not return a chat_file');
                 }
             } else {

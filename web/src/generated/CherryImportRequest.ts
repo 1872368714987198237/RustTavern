@@ -17,4 +17,9 @@ target_character?: string | null,
 /**
  * Optional filter: import only these Cherry Studio topic ids/titles.
  */
-topic_ids?: Array<string> | null, };
+topic_ids?: Array<string> | null, 
+/**
+ * What to do when a topic id already exists under the character:
+ * `skip` (default), `overwrite`, or `duplicate`.
+ */
+duplicate_policy?: string | null, };

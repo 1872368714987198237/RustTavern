@@ -94,6 +94,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::post(chats::create),
         )
         .route(
+            "/api/v1/chats/checkpoint",
+            axum::routing::post(chats::checkpoint),
+        )
+        .route(
             "/api/v1/chats/{character}/{*file_name}",
             axum::routing::get(chats::get),
         )
@@ -286,6 +290,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(interactive::list_tools),
         )
         .route(
+            "/api/v1/interactive/cards",
+            axum::routing::get(interactive::list_cards),
+        )
+        .route(
             "/api/v1/interactive/state",
             axum::routing::get(interactive::get_state),
         )
@@ -410,7 +418,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 82] = [
+    const DATA_ROUTES: [(&Method, &str); 84] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -424,6 +432,7 @@ mod tests {
         (&Method::GET, "/api/v1/chats"),
         (&Method::GET, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
         (&Method::POST, "/api/v1/chats/Alice"),
+        (&Method::POST, "/api/v1/chats/checkpoint"),
         (&Method::PUT, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
         (&Method::DELETE, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
         (&Method::GET, "/api/v1/personas"),
@@ -478,6 +487,7 @@ mod tests {
         (&Method::PATCH, "/api/v1/extensions/blackjack-dealer-bridge/toggle"),
         (&Method::POST, "/api/v1/dice/roll"),
         (&Method::GET, "/api/v1/tools"),
+        (&Method::GET, "/api/v1/interactive/cards?character=Alice&chat=chat.jsonl"),
         (&Method::GET, "/api/v1/interactive/state?character=Alice&chat=chat.jsonl"),
         (&Method::PATCH, "/api/v1/interactive/state"),
         (&Method::POST, "/api/v1/interactive/state/rollback"),
@@ -508,6 +518,11 @@ mod tests {
                 Method::GET | Method::DELETE => Body::empty(),
                 _ if path == "/api/v1/generation/branch" => {
                     Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
+                }
+                _ if path == "/api/v1/chats/checkpoint" => {
+                    Body::from(
+                        r#"{"character":"Alice","chat_file":"chat.jsonl","keep_until_index":0}"#,
+                    )
                 }
                 _ if path == "/api/v1/generation/compare" => Body::from(
                     r#"{"character":"Alice","chat":"chat.jsonl","profile_ids":["p1","p2"]}"#,
