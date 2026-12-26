@@ -4,6 +4,7 @@ import type { Operation } from "./Operation";
 import type { Phase } from "./Phase";
 import type { TokenUsage } from "./TokenUsage";
 import type { ToolCall } from "./ToolCall";
+import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
  * A frame of `GET /api/v1/stream/{id}` for a generation, in wire shape.
@@ -12,7 +13,7 @@ export type GenerationEvent = { "type": "started", generation_id: string, operat
 /**
  * The JSON arguments, concatenated as they streamed.
  */
-arguments: string, } | { "type": "usage", prompt_tokens: number, completion_tokens: number, 
+arguments: string, } | { "type": "tool_call_request", call_id: string, name: string, arguments: string, delegated: boolean, } | { "type": "tool_result", call_id: string, name: string, ok: boolean, content: string, data: JsonValue, card_kind?: string, } | { "type": "usage", prompt_tokens: number, completion_tokens: number, 
 /**
  * Part of the prompt that was served from the provider's cache.
  */

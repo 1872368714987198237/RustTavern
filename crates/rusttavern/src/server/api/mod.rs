@@ -20,6 +20,7 @@ pub mod error;
 pub mod extensions;
 pub mod generation;
 pub mod groups;
+pub mod interactive;
 pub mod macros;
 pub mod personas;
 pub mod presets;
@@ -187,6 +188,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(generation::status),
         )
         .route(
+            "/api/v1/generation/{id}/tool-result",
+            axum::routing::post(generation::tool_result),
+        )
+        .route(
             "/api/v1/slash/execute",
             axum::routing::post(slash::execute),
         )
@@ -213,17 +218,63 @@ pub fn routes() -> Router<Arc<ServerState>> {
         )
         .route(
             "/api/v1/extensions",
-            axum::routing::get(extensions::list).post(extensions::create),
+            axum::routing::get(extensions::list),
+        )
+        .route(
+            "/api/v1/extensions",
+            axum::routing::post(extensions::create),
         )
         .route(
             "/api/v1/extensions/{id}",
-            axum::routing::get(extensions::get)
-                .put(extensions::update)
-                .delete(extensions::delete),
+            axum::routing::get(extensions::get),
+        )
+        .route(
+            "/api/v1/extensions/{id}",
+            axum::routing::put(extensions::update),
+        )
+        .route(
+            "/api/v1/extensions/{id}",
+            axum::routing::delete(extensions::delete),
         )
         .route(
             "/api/v1/extensions/{id}/toggle",
             axum::routing::patch(extensions::toggle),
+        )
+        .route(
+            "/api/v1/dice/roll",
+            axum::routing::post(interactive::dice_roll),
+        )
+        .route(
+            "/api/v1/tools",
+            axum::routing::get(interactive::list_tools),
+        )
+        .route(
+            "/api/v1/interactive/state",
+            axum::routing::get(interactive::get_state),
+        )
+        .route(
+            "/api/v1/interactive/state",
+            axum::routing::patch(interactive::patch_state),
+        )
+        .route(
+            "/api/v1/interactive/state/rollback",
+            axum::routing::post(interactive::rollback_state),
+        )
+        .route(
+            "/api/v1/interactive/events",
+            axum::routing::get(interactive::list_events),
+        )
+        .route(
+            "/api/v1/interactive/events",
+            axum::routing::post(interactive::record_event),
+        )
+        .route(
+            "/api/v1/interactive/events/consume",
+            axum::routing::post(interactive::consume_events),
+        )
+        .route(
+            "/api/v1/interactive/recall",
+            axum::routing::post(interactive::recall),
         )
         .route("/api/v1/health", axum::routing::get(health))
 }
@@ -301,7 +352,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 56] = [
+    const DATA_ROUTES: [(&Method, &str); 66] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -357,6 +408,16 @@ mod tests {
         (&Method::PUT, "/api/v1/extensions/blackjack-dealer-bridge"),
         (&Method::DELETE, "/api/v1/extensions/blackjack-dealer-bridge"),
         (&Method::PATCH, "/api/v1/extensions/blackjack-dealer-bridge/toggle"),
+        (&Method::POST, "/api/v1/dice/roll"),
+        (&Method::GET, "/api/v1/tools"),
+        (&Method::GET, "/api/v1/interactive/state?character=Alice&chat=chat.jsonl"),
+        (&Method::PATCH, "/api/v1/interactive/state"),
+        (&Method::POST, "/api/v1/interactive/state/rollback"),
+        (&Method::GET, "/api/v1/interactive/events?character=Alice&chat=chat.jsonl"),
+        (&Method::POST, "/api/v1/interactive/events"),
+        (&Method::POST, "/api/v1/interactive/events/consume"),
+        (&Method::POST, "/api/v1/interactive/recall"),
+        (&Method::POST, "/api/v1/generation/gen-1/tool-result"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -389,6 +450,34 @@ mod tests {
                             r#"{"name":"Test Extension","code":"export default function (pi) {}"}"#,
                         )
                     }
+                }
+                _ if path == "/api/v1/dice/roll" => Body::from(r#"{"formula":"1d20"}"#),
+                _ if path == "/api/v1/generation/gen-1/tool-result" => {
+                    Body::from(r#"{"call_id":"call_1","ok":true,"content":"ok"}"#)
+                }
+                _ if path.starts_with("/api/v1/interactive/state") => {
+                    if *method == Method::PATCH {
+                        Body::from(
+                            r#"{"character":"Alice","chat":"chat.jsonl","patch":{"hp":1}}"#,
+                        )
+                    } else {
+                        Body::from(
+                            r#"{"character":"Alice","chat":"chat.jsonl","target_version":0}"#,
+                        )
+                    }
+                }
+                _ if path == "/api/v1/interactive/events/consume" => {
+                    Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
+                }
+                _ if path == "/api/v1/interactive/events" && *method == Method::POST => {
+                    Body::from(
+                        r#"{"character":"Alice","chat":"chat.jsonl","source":"widget","event":"click","summary":"clicked"}"#,
+                    )
+                }
+                _ if path == "/api/v1/interactive/recall" => {
+                    Body::from(
+                        r#"{"character":"Alice","chat":"chat.jsonl","query":"dragon"}"#,
+                    )
                 }
                 _ if path == "/api/v1/connections/profiles"
                     || (*method == Method::PUT

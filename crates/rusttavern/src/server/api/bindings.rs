@@ -105,6 +105,8 @@ fn export_bindings_v1() {
     export::<super::generation::GenerationAbortResponse>(&cfg);
     export::<super::generation::GenerationBranchRequest>(&cfg);
     export::<super::generation::GenerationBranchResponse>(&cfg);
+    export::<super::generation::ToolResultSubmitRequest>(&cfg);
+    export::<super::generation::ToolResultSubmitResponse>(&cfg);
     export::<tt_application::services::generation::GenerationStatus>(&cfg);
     export::<tt_application::services::generation::GenerationEvent>(&cfg);
 
@@ -120,6 +122,29 @@ fn export_bindings_v1() {
     export::<super::extensions::PiExtensionUpsertRequest>(&cfg);
     export::<super::extensions::PiExtensionToggleRequest>(&cfg);
     export::<super::extensions::PiExtensionDeleteResponse>(&cfg);
+
+    // Interactive state, dice, recall and built-in Pi tools.
+    export::<super::interactive::DiceRollRequest>(&cfg);
+    export::<super::interactive::DiceRollResponse>(&cfg);
+    export::<tt_domain::dice::DiceRollResult>(&cfg);
+    export::<super::interactive::ToolsListResponse>(&cfg);
+    export::<tt_application::services::pi_tools::PiToolDefinition>(&cfg);
+    export::<super::interactive::InteractiveStateQuery>(&cfg);
+    export::<super::interactive::WidgetEventsQuery>(&cfg);
+    export::<super::interactive::InteractiveStatePatchRequest>(&cfg);
+    export::<super::interactive::InteractiveStateRollbackRequest>(&cfg);
+    export::<super::interactive::WidgetEventsResponse>(&cfg);
+    export::<super::interactive::WidgetEventRecordRequest>(&cfg);
+    export::<super::interactive::WidgetEventRecordResponse>(&cfg);
+    export::<super::interactive::WidgetEventsConsumeRequest>(&cfg);
+    export::<super::interactive::WidgetEventsConsumeResponse>(&cfg);
+    export::<super::interactive::ChatRecallRequest>(&cfg);
+    export::<super::interactive::ChatRecallResponse>(&cfg);
+    export::<tt_application::services::chat_state_service::ChatInteractiveState>(&cfg);
+    export::<tt_application::services::chat_state_service::WidgetEvent>(&cfg);
+    export::<tt_application::services::chat_state_service::ReactionMode>(&cfg);
+    export::<tt_application::services::chat_state_service::StateSnapshot>(&cfg);
+    export::<tt_application::services::chat_recall_service::RecallHit>(&cfg);
 
     // Connections and secrets.
     export::<super::connections::ConnectionsOverviewResponse>(&cfg);

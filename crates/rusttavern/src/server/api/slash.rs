@@ -62,6 +62,11 @@ impl GenerationControl for HostGenerationControl {
             max_context: None,
             max_reply: None,
             stream_id: None,
+            enable_tools: None,
+            enabled_tools: None,
+            delegated_tools: Vec::new(),
+            max_tool_rounds: None,
+            consume_widget_events: None,
         };
         super::generation::start_for(&self.server, &self.state, start)
             .await

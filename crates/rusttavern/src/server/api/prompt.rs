@@ -357,6 +357,20 @@ pub(crate) async fn assemble_for_generation(
             role: Some(role_code(&entry.role)),
         });
     }
+    let interactive_state = chat
+        .map(|chat| super::interactive::interactive_state_from_metadata(&chat.chat_metadata))
+        .unwrap_or_default();
+    if let Some(live_state) =
+        tt_application::services::chat_state_service::format_live_state_for_prompt(&interactive_state)
+    {
+        extension_prompts.push(ExtensionPrompt {
+            identifier: "rusttavern_live_state".to_string(),
+            value: live_state,
+            position: ExtensionPrompt::IN_CHAT,
+            depth: Some(0),
+            role: Some(0),
+        });
+    }
     let note_value = match (persona_position, note.as_ref()) {
         (2, Some(note)) => Some(format!("{persona}\n{}", note.value)),
         (3, Some(note)) => Some(format!("{}\n{persona}", note.value)),

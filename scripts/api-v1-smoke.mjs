@@ -508,6 +508,7 @@ async function main() {
         assistantName: '助手',
         assistantChat: null,
         assistantCharacterCreated: false,
+        extensionId: null,
     };
 
     try {
@@ -723,6 +724,135 @@ async function main() {
             report('DELETE /secrets/{key}/{id} removes the smoke secret', false, 'secret was not created');
         }
 
+        const extensionsBefore = await request('/api/v1/extensions');
+        report(
+            'GET /extensions lists Pi extensions',
+            extensionsBefore.status === 200 &&
+                Array.isArray(extensionsBefore.json?.extensions) &&
+                extensionsBefore.json.extensions.some((extension) => typeof extension.id === 'string' && typeof extension.builtin === 'boolean'),
+            `${extensionsBefore.json?.extensions?.length ?? '?'} extensions`,
+        );
+
+        const createdExtension = await request('/api/v1/extensions', {
+            method: 'POST',
+            body: JSON.stringify({
+                name: 'Smoke Extension',
+                description: 'temporary smoke test extension',
+                code: 'export default function (pi) {}\n',
+            }),
+        });
+        if (typeof createdExtension.json?.id === 'string') smoke.extensionId = createdExtension.json.id;
+        report(
+            'POST /extensions creates a temporary extension',
+            createdExtension.status === 201 &&
+                typeof createdExtension.json?.id === 'string' &&
+                createdExtension.json?.name === 'Smoke Extension' &&
+                createdExtension.json?.builtin === false &&
+                createdExtension.json?.enabled === true &&
+                typeof createdExtension.json?.code === 'string',
+            `id ${String(createdExtension.json?.id ?? '?')}`,
+        );
+
+        if (smoke.extensionId) {
+            const fetchedExtension = await request(`/api/v1/extensions/${encode(smoke.extensionId)}`);
+            report(
+                'GET /extensions/{id} returns the extension with its code',
+                fetchedExtension.status === 200 &&
+                    fetchedExtension.json?.id === smoke.extensionId &&
+                    fetchedExtension.json?.code === 'export default function (pi) {}\n',
+                fetchedExtension.status === 200 ? `id ${smoke.extensionId}` : `HTTP ${fetchedExtension.status}`,
+            );
+
+            const toggledExtension = await request(`/api/v1/extensions/${encode(smoke.extensionId)}/toggle`, {
+                method: 'PATCH',
+                body: JSON.stringify({ enabled: false }),
+            });
+            report(
+                'PATCH /extensions/{id}/toggle disables the extension',
+                toggledExtension.status === 200 &&
+                    toggledExtension.json?.id === smoke.extensionId &&
+                    toggledExtension.json?.enabled === false,
+                toggledExtension.status === 200
+                    ? `enabled=${String(toggledExtension.json?.enabled)}`
+                    : `HTTP ${toggledExtension.status} ${toggledExtension.text.slice(0, 120)}`,
+            );
+
+            const updatedExtension = await request(`/api/v1/extensions/${encode(smoke.extensionId)}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                    name: 'Smoke Extension Updated',
+                    description: 'temporary smoke test extension',
+                    code: 'export default function (pi) {}\n',
+                }),
+            });
+            report(
+                'PUT /extensions/{id} updates the extension',
+                updatedExtension.status === 200 &&
+                    updatedExtension.json?.id === smoke.extensionId &&
+                    updatedExtension.json?.name === 'Smoke Extension Updated' &&
+                    updatedExtension.json?.enabled === false,
+                `name ${String(updatedExtension.json?.name ?? '?')}`,
+            );
+
+            const deletedExtension = await request(`/api/v1/extensions/${encode(smoke.extensionId)}`, {
+                method: 'DELETE',
+            });
+            if (deletedExtension.status === 200 && deletedExtension.json?.deleted === true) smoke.extensionId = null;
+            report(
+                'DELETE /extensions/{id} removes the temporary extension',
+                deletedExtension.status === 200 && deletedExtension.json?.deleted === true,
+                `deleted=${String(deletedExtension.json?.deleted)}`,
+            );
+        } else {
+            report('GET /extensions/{id} returns the extension with its code', false, 'extension was not created');
+            report('PATCH /extensions/{id}/toggle disables the extension', false, 'extension was not created');
+            report('PUT /extensions/{id} updates the extension', false, 'extension was not created');
+            report('DELETE /extensions/{id} removes the temporary extension', false, 'extension was not created');
+        }
+
+        const diceRoll = await request('/api/v1/dice/roll', {
+            method: 'POST',
+            body: JSON.stringify({ formula: '2d20kh1+5', label: 'Smoke Check', dc: 15 }),
+        });
+        report(
+            'POST /dice/roll rolls 2d20kh1+5 against DC 15',
+            diceRoll.status === 200 &&
+                diceRoll.json?.result?.formula === '2d20kh1+5' &&
+                typeof diceRoll.json?.result?.total === 'number' &&
+                typeof diceRoll.json?.result?.summary === 'string' &&
+                Array.isArray(diceRoll.json?.result?.terms) &&
+                diceRoll.json?.result?.dc === 15,
+            diceRoll.status === 200
+                ? `total ${String(diceRoll.json?.result?.total)}`
+                : `HTTP ${diceRoll.status} ${diceRoll.text.slice(0, 120)}`,
+        );
+
+        const toolsList = await request('/api/v1/tools');
+        const toolNames = Array.isArray(toolsList.json?.tools) ? toolsList.json.tools.map((tool) => tool.name) : [];
+        report(
+            'GET /tools lists the built-in Pi micro-tools',
+            toolsList.status === 200 &&
+                toolNames.includes('roll_dice') &&
+                toolNames.includes('update_state') &&
+                toolNames.includes('recall_chat') &&
+                toolNames.includes('calc'),
+            `${toolNames.length} tools`,
+        );
+
+        const toolResultUnknown = await request(
+            `/api/v1/generation/${encode('__no_such_generation__')}/tool-result`,
+            {
+                method: 'POST',
+                body: JSON.stringify({ call_id: 'call_1', ok: true, content: 'ok' }),
+            },
+        );
+        const toolResultUnknownProblem = expectError(toolResultUnknown, 404, 'not_found');
+        report(
+            'POST /generation/{id}/tool-result for an unknown id → 404 not_found',
+            !toolResultUnknownProblem,
+            toolResultUnknownProblem ?? '',
+        );
+
         const assistantCardBefore = await request(`/api/v1/characters/${encode('__assistant__.png')}`);
         const assistantExisted = assistantCardBefore.status === 200;
         const ensuredAssistant = await request('/api/v1/assistant/ensure', {
@@ -772,8 +902,149 @@ async function main() {
                     ? `title=${String(patchedTopic.json?.title)}`
                     : `HTTP ${patchedTopic.status} ${patchedTopic.text.slice(0, 120)}`,
             );
+
+            const stateQuery = `character=${encode(smoke.assistantName)}&chat=${encode(smoke.assistantChat)}`;
+            const initialState = await request(`/api/v1/interactive/state?${stateQuery}`);
+            report(
+                'GET /interactive/state returns the initial interactive state',
+                initialState.status === 200 &&
+                    typeof initialState.json?.version === 'number' &&
+                    typeof initialState.json?.state === 'object' &&
+                    initialState.json?.reaction_mode === 'queue',
+                `v${String(initialState.json?.version ?? '?')}`,
+            );
+
+            const patchedState = await request('/api/v1/interactive/state', {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    patch: { hp: 12, location: '黑森林' },
+                    reason: 'smoke init',
+                    source: 'smoke',
+                }),
+            });
+            report(
+                'PATCH /interactive/state applies a merge patch and bumps the version',
+                patchedState.status === 200 &&
+                    typeof patchedState.json?.version === 'number' &&
+                    patchedState.json.version >= 1 &&
+                    patchedState.json?.state?.hp === 12 &&
+                    patchedState.json?.state?.location === '黑森林',
+                `v${String(patchedState.json?.version ?? '?')}`,
+            );
+
+            const diceEvent = await request('/api/v1/dice/roll', {
+                method: 'POST',
+                body: JSON.stringify({
+                    formula: '2d20kh1+5',
+                    label: 'Smoke Event Check',
+                    dc: 15,
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    record_event: true,
+                }),
+            });
+            report(
+                'POST /dice/roll with record_event appends a widget event',
+                diceEvent.status === 200 &&
+                    typeof diceEvent.json?.widget_event?.id === 'string' &&
+                    diceEvent.json.widget_event.source === 'dice' &&
+                    diceEvent.json.widget_event.event === 'dice_rolled' &&
+                    diceEvent.json.widget_event.consumed === false,
+                `event ${String(diceEvent.json?.widget_event?.id ?? '?')}`,
+            );
+
+            const recordedEvent = await request('/api/v1/interactive/events', {
+                method: 'POST',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    source: 'smoke',
+                    event: 'clicked',
+                    summary: 'Smoke widget click',
+                    state_patch: { clicks: 1 },
+                }),
+            });
+            const recordedEventId = recordedEvent.json?.event?.id ?? null;
+            report(
+                'POST /interactive/events records a widget event and applies its patch',
+                recordedEvent.status === 200 &&
+                    typeof recordedEventId === 'string' &&
+                    recordedEvent.json?.effective_reaction === 'queue' &&
+                    recordedEvent.json?.state?.state?.clicks === 1,
+                `event ${String(recordedEventId ?? '?')}`,
+            );
+
+            const pendingEvents = await request(`/api/v1/interactive/events?${stateQuery}&pending_only=true`);
+            report(
+                'GET /interactive/events lists pending widget events',
+                pendingEvents.status === 200 &&
+                    pendingEvents.json?.reaction_mode === 'queue' &&
+                    Array.isArray(pendingEvents.json?.events) &&
+                    pendingEvents.json.events.some((event) => event.id === recordedEventId) &&
+                    pendingEvents.json.events.every((event) => event.consumed === false),
+                `${pendingEvents.json?.events?.length ?? '?'} pending`,
+            );
+
+            const consumedEvents = await request('/api/v1/interactive/events/consume', {
+                method: 'POST',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    event_ids: recordedEventId ? [recordedEventId] : [],
+                }),
+            });
+            report(
+                'POST /interactive/events/consume marks matching events consumed',
+                consumedEvents.status === 200 &&
+                    Array.isArray(consumedEvents.json?.consumed) &&
+                    consumedEvents.json.consumed.some((event) => event.id === recordedEventId) &&
+                    typeof consumedEvents.json?.remaining_pending === 'number',
+                `remaining ${String(consumedEvents.json?.remaining_pending ?? '?')}`,
+            );
+
+            const rolledBackState = await request('/api/v1/interactive/state/rollback', {
+                method: 'POST',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    target_version: 1,
+                }),
+            });
+            report(
+                'POST /interactive/state/rollback restores a prior snapshot',
+                rolledBackState.status === 200 &&
+                    rolledBackState.json?.version === 1 &&
+                    rolledBackState.json?.state?.hp === 12 &&
+                    rolledBackState.json?.state?.clicks === undefined,
+                `v${String(rolledBackState.json?.version ?? '?')}`,
+            );
+
+            const recallSearch = await request('/api/v1/interactive/recall', {
+                method: 'POST',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    query: 'smoke topic',
+                    limit: 3,
+                }),
+            });
+            report(
+                'POST /interactive/recall searches chat history',
+                recallSearch.status === 200 && Array.isArray(recallSearch.json?.hits),
+                `${recallSearch.json?.hits?.length ?? '?'} hits`,
+            );
         } else {
             report('PATCH /assistant/topic updates the topic title and keeps the prompt', false, 'ensure did not return a chat');
+            report('GET /interactive/state returns the initial interactive state', false, 'ensure did not return a chat');
+            report('PATCH /interactive/state applies a merge patch and bumps the version', false, 'ensure did not return a chat');
+            report('POST /dice/roll with record_event appends a widget event', false, 'ensure did not return a chat');
+            report('POST /interactive/events records a widget event and applies its patch', false, 'ensure did not return a chat');
+            report('GET /interactive/events lists pending widget events', false, 'ensure did not return a chat');
+            report('POST /interactive/events/consume marks matching events consumed', false, 'ensure did not return a chat');
+            report('POST /interactive/state/rollback restores a prior snapshot', false, 'ensure did not return a chat');
+            report('POST /interactive/recall searches chat history', false, 'ensure did not return a chat');
         }
     } finally {
         const cleanupProblems = [];
@@ -788,6 +1059,13 @@ async function main() {
             });
             if (deleted.status !== 200) cleanupProblems.push(`secret delete HTTP ${deleted.status}`);
             smoke.secretId = null;
+        }
+        if (smoke.extensionId) {
+            const deleted = await request(`/api/v1/extensions/${encode(smoke.extensionId)}`, {
+                method: 'DELETE',
+            });
+            if (deleted.status !== 200) cleanupProblems.push(`extension delete HTTP ${deleted.status}`);
+            smoke.extensionId = null;
         }
         if (previousActiveProfileId) {
             const reactivated = await request(`/api/v1/connections/profiles/${encode(previousActiveProfileId)}/activate`, {
@@ -834,8 +1112,18 @@ async function main() {
             });
             if (deletedCard.status !== 200) cleanupProblems.push(`assistant card delete HTTP ${deletedCard.status}`);
         }
+        const extensionsAfterCleanup = await request('/api/v1/extensions');
+        if (extensionsAfterCleanup.status !== 200) {
+            cleanupProblems.push(`extensions after cleanup HTTP ${extensionsAfterCleanup.status}`);
+        } else if (
+            extensionsAfterCleanup.json?.extensions?.some(
+                (extension) => typeof extension.name === 'string' && extension.name.startsWith('Smoke Extension'),
+            )
+        ) {
+            cleanupProblems.push('smoke extension remains');
+        }
         report(
-            'Wave A smoke cleanup leaves no test profile, secret, or topic chat behind',
+            'Wave A/B smoke cleanup leaves no test profile, secret, extension, or topic chat behind',
             cleanupProblems.length === 0,
             cleanupProblems.join('; '),
         );

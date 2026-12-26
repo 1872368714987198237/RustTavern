@@ -8,8 +8,11 @@
 //! subscribers) and the global feed gets `generation_started`,
 //! `message_updated` and `generation_done`.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::Json;
 use axum::extract::{Path, State, rejection::JsonRejection};
 use serde::{Deserialize, Serialize};
@@ -17,14 +20,18 @@ use serde_json::Value;
 use ts_rs::TS;
 use tt_application::dto::chat_dto::AddMessageDto;
 use tt_application::errors::ApplicationError;
+use tt_application::services::chat_state_service::{self, ChatInteractiveState};
 use tt_application::services::generation::calibration::Calibration;
 use tt_application::services::generation::request;
 use tt_application::services::generation::{
     GenerationEvent, GenerationRequest, GenerationSink, GenerationStatus, Operation,
-    RenderContext,
+    RenderContext, ToolCall, ToolCallOutcome, ToolExecutor,
 };
+use tt_application::services::pi_tools::{self, PiToolContext};
 use tt_application::services::prompt_assembly::{ChatAttachment, validate_attachments};
+use tt_domain::models::chat::ChatMessage;
 
+use super::interactive;
 use super::prompt::{self, AssembleBody};
 use super::regex::{ChatScope, body_error};
 use crate::app::AppState;
@@ -48,6 +55,110 @@ impl GenerationSink for HostGenerationSink {
     fn publish(&self, event: &str, payload: &Value) {
         self.events.publish(event, payload.clone());
     }
+}
+
+/// Executes the built-in Pi tools against the chat's interactive state and
+/// persists whatever they changed when the generation ends.
+struct HostPiToolExecutor {
+    interactive: Mutex<ChatInteractiveState>,
+    messages: Vec<ChatMessage>,
+    state: Arc<AppState>,
+    events: Arc<EventBus>,
+    character: String,
+    chat: String,
+    enabled: Vec<String>,
+    state_changed: AtomicBool,
+}
+
+impl HostPiToolExecutor {
+    fn lock_interactive(&self) -> std::sync::MutexGuard<'_, ChatInteractiveState> {
+        self.interactive.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[async_trait]
+impl ToolExecutor for HostPiToolExecutor {
+    fn tool_schemas(&self) -> Vec<Value> {
+        pi_tools::openai_tool_schemas(&self.enabled)
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.enabled.iter().any(|enabled| enabled == name)
+    }
+
+    async fn execute_local(&self, call: &ToolCall) -> ToolCallOutcome {
+        let name = call.name.as_deref().unwrap_or_default();
+        let arguments: Value = if call.arguments.trim().is_empty() {
+            Value::Object(Default::default())
+        } else {
+            match serde_json::from_str(&call.arguments) {
+                Ok(value) => value,
+                Err(error) => {
+                    return ToolCallOutcome {
+                        ok: false,
+                        content: format!("invalid tool arguments JSON: {error}"),
+                        data: Value::Null,
+                        card_kind: None,
+                    };
+                }
+            }
+        };
+        let mut interactive = self.lock_interactive();
+        let mut context = PiToolContext::new(&mut interactive, &self.messages);
+        let output = pi_tools::execute_builtin(name, &arguments, &mut context);
+        if context.state_changed {
+            self.state_changed.store(true, Ordering::Release);
+        }
+        ToolCallOutcome {
+            ok: output.ok,
+            content: output.content,
+            data: output.data,
+            card_kind: output.card_kind,
+        }
+    }
+
+    async fn finish(&self) -> Result<(), ApplicationError> {
+        if !self.state_changed.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let interactive = self.lock_interactive().clone();
+        interactive::persist_interactive_state(&self.state, &self.character, &self.chat, &interactive)
+            .await?;
+        interactive::publish_state_updated(
+            &self.events,
+            &self.character,
+            &self.chat,
+            &interactive,
+        );
+        Ok(())
+    }
+}
+
+/// The built-in tools a start request turns on.
+fn resolve_enabled_tools(request: &GenerationStartRequest) -> Vec<String> {
+    if request.enable_tools == Some(false) {
+        return Vec::new();
+    }
+    let requested: Vec<String> = request
+        .enabled_tools
+        .iter()
+        .flatten()
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if requested.is_empty() {
+        if request.enable_tools == Some(true) {
+            return pi_tools::BUILTIN_TOOL_NAMES
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect();
+        }
+        return Vec::new();
+    }
+    requested
+        .into_iter()
+        .filter(|name| pi_tools::BUILTIN_TOOL_NAMES.contains(&name.as_str()))
+        .collect()
 }
 
 fn normal_operation() -> String {
@@ -80,6 +191,23 @@ pub struct GenerationStartRequest {
     /// The id of both the generation and its stream; a UUID when omitted.
     #[serde(default)]
     pub stream_id: Option<String>,
+    /// Turn on the built-in Pi tools (for example `roll_dice`, `update_state`).
+    #[serde(default)]
+    pub enable_tools: Option<bool>,
+    /// The built-in tools to offer; empty with `enable_tools: true` means all.
+    #[serde(default)]
+    pub enabled_tools: Option<Vec<String>>,
+    /// OpenAI-format tool schemas executed by the host extension; calls that
+    /// are not local are delegated back to the client.
+    #[serde(default)]
+    pub delegated_tools: Vec<Value>,
+    /// Tool rounds allowed before the final answer (default 4, clamped 1..=8).
+    #[serde(default)]
+    pub max_tool_rounds: Option<usize>,
+    /// Mark pending widget events consumed after they enter the prompt
+    /// (default true, normal generation only).
+    #[serde(default)]
+    pub consume_widget_events: Option<bool>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -121,6 +249,24 @@ pub struct GenerationBranchRequest {
 #[derive(Debug, Serialize, TS)]
 pub struct GenerationBranchResponse {
     pub chat: String,
+}
+
+/// `POST /api/v1/generation/{id}/tool-result` — settles a delegated tool call.
+#[derive(Debug, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
+pub struct ToolResultSubmitRequest {
+    pub call_id: String,
+    pub ok: bool,
+    pub content: String,
+    #[serde(default)]
+    pub data: Value,
+    #[serde(default)]
+    pub card_kind: Option<String>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct ToolResultSubmitResponse {
+    pub accepted: bool,
 }
 
 /// The checked fields of a start request.
@@ -201,7 +347,7 @@ fn user_message_content(text: Option<&str>, attachments: &[ChatAttachment]) -> O
 /// command path so it does not assemble or validate a second time.
 pub(crate) async fn start_for(
     server: &ServerState,
-    state: &AppState,
+    state: &Arc<AppState>,
     mut body: GenerationStartRequest,
 ) -> Result<GenerationStartResponse, ApiError> {
     let ValidatedStart {
@@ -273,6 +419,35 @@ pub(crate) async fn start_for(
         max_reply: body.max_reply,
     };
     let prepared = prompt::assemble_for_generation(state, &assemble_body, body.quiet_prompt.clone()).await?;
+
+    // The prompt included the pending widget events; consume them now so they
+    // do not repeat on every following turn.
+    if operation == Operation::Normal
+        && body.consume_widget_events.unwrap_or(true)
+        && let (Some(chat_file), Some(chat_dto)) =
+            (chat.as_deref(), prepared.resolved.chat.as_ref())
+    {
+        let mut interactive = interactive::interactive_state_from_metadata(&chat_dto.chat_metadata);
+        if interactive.widget_events.iter().any(|event| !event.consumed) {
+            let consumed = chat_state_service::consume_widget_events(&mut interactive, None);
+            if !consumed.is_empty() {
+                interactive::persist_interactive_state(state, &character, chat_file, &interactive)
+                    .await
+                    .map_err(|error| {
+                        ApiError::from(error).with_context(&format!(
+                            "Failed to consume widget events for {character}/{chat_file}"
+                        ))
+                    })?;
+                interactive::publish_state_updated(
+                    &server.events,
+                    &character,
+                    chat_file,
+                    &interactive,
+                );
+            }
+        }
+    }
+
     let macros = Arc::clone(&prepared.resolved.macros);
     let environment = macros.environment();
     let user_name = environment.names.user.clone();
@@ -318,6 +493,53 @@ pub(crate) async fn start_for(
     let raw_prompt_tokens = prepared.raw_prompt_tokens;
     let calibration = prepared.calibration;
 
+    let enabled_tools = resolve_enabled_tools(&body);
+    let delegated_tools = std::mem::take(&mut body.delegated_tools);
+    let wants_tools = !enabled_tools.is_empty() || !delegated_tools.is_empty();
+    let tool_executor: Option<Arc<dyn ToolExecutor>> = if wants_tools {
+        match chat.as_deref() {
+            Some(chat_file) => {
+                let metadata = state
+                    .services
+                    .chat_service
+                    .get_character_chat_metadata(&character, chat_file)
+                    .await
+                    .map_err(|error| {
+                        ApiError::from(error).with_context(&format!(
+                            "Failed to load chat metadata {character}/{chat_file}"
+                        ))
+                    })?;
+                let interactive = interactive::interactive_state_from_metadata(&metadata);
+                let messages = prepared
+                    .resolved
+                    .chat
+                    .as_ref()
+                    .map(|chat| {
+                        chat.messages
+                            .iter()
+                            .cloned()
+                            .map(ChatMessage::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(Arc::new(HostPiToolExecutor {
+                    interactive: Mutex::new(interactive),
+                    messages,
+                    state: Arc::clone(state),
+                    events: Arc::clone(&server.events),
+                    character: character.clone(),
+                    chat: chat_file.to_string(),
+                    enabled: enabled_tools,
+                    state_changed: AtomicBool::new(false),
+                }) as Arc<dyn ToolExecutor>)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let max_tool_rounds = body.max_tool_rounds.unwrap_or(4).clamp(1, 8);
+
     let generation_request = GenerationRequest {
         id: generation_id.clone(),
         operation,
@@ -332,6 +554,10 @@ pub(crate) async fn start_for(
         count_tokens,
         macros: Some(macros),
         render: Some(render),
+        tool_executor,
+        delegated_tools,
+        max_tool_rounds,
+        tool_timeout: Duration::from_secs(30),
     };
 
     // Open the stream before registering the generation: a subscriber
@@ -428,6 +654,38 @@ pub async fn branch(
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to branch chat"))?;
     Ok(Json(GenerationBranchResponse { chat }))
+}
+
+/// `POST /api/v1/generation/{id}/tool-result`
+pub async fn tool_result(
+    State(server): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+    payload: Result<Json<ToolResultSubmitRequest>, JsonRejection>,
+) -> Result<Json<ToolResultSubmitResponse>, ApiError> {
+    log_api("generation_tool_result");
+    let Json(body) = payload.map_err(body_error)?;
+    let state = app_state(&server).await?;
+    if body.call_id.trim().is_empty() {
+        return Err(ApiError::bad_request("call_id is required"));
+    }
+    let accepted = state
+        .services
+        .generation_service
+        .submit_tool_result(
+            &id,
+            &body.call_id,
+            ToolCallOutcome {
+                ok: body.ok,
+                content: body.content,
+                data: body.data,
+                card_kind: body.card_kind,
+            },
+        )
+        .map_err(|error| {
+            ApiError::from(error)
+                .with_context(&format!("Failed to submit tool result for {id}"))
+        })?;
+    Ok(Json(ToolResultSubmitResponse { accepted }))
 }
 
 #[cfg(test)]
@@ -580,6 +838,108 @@ mod tests {
         let minimal: GenerationStartRequest = serde_json::from_value(json!({})).expect("minimal");
         assert_eq!(minimal.operation, "normal");
         assert!(minimal.text.is_none() && minimal.scope.character.is_none());
+        assert!(minimal.delegated_tools.is_empty());
+        assert!(minimal.enable_tools.is_none());
+        assert!(minimal.enabled_tools.is_none());
+        assert!(minimal.max_tool_rounds.is_none());
+        assert!(minimal.consume_widget_events.is_none());
+    }
+
+    #[tokio::test]
+    async fn host_pi_tool_executor_round_trips_state_through_the_chat_metadata() {
+        use crate::server::api::assistant::{self, AssistantEnsureRequest};
+
+        let (server, state, root) =
+            crate::server::api::slash::tests::test_state("host-pi-tools").await;
+        let Json(ensured) = assistant::ensure(
+            State(Arc::clone(&server)),
+            Ok(Json(AssistantEnsureRequest {
+                create_chat: true,
+                title: Some("Tools".to_string()),
+                system_prompt: Some("You are a smoke assistant.".to_string()),
+            })),
+        )
+        .await
+        .expect("assistant chat");
+        let character = ensured.character.name.clone();
+        let chat = ensured.chat.expect("chat file");
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let executor = HostPiToolExecutor {
+            interactive: Mutex::new(interactive::interactive_state_from_metadata(&metadata)),
+            messages: Vec::new(),
+            state: Arc::clone(&state),
+            events: Arc::clone(&server.events),
+            character: character.clone(),
+            chat: chat.clone(),
+            enabled: vec!["update_state".to_string()],
+            state_changed: AtomicBool::new(false),
+        };
+        assert!(executor.is_local("update_state"));
+        assert!(!executor.is_local("roll_dice"));
+        assert_eq!(executor.tool_schemas().len(), 1);
+
+        let call = ToolCall {
+            index: 0,
+            id: Some("call_1".to_string()),
+            name: Some("update_state".to_string()),
+            arguments: json!({ "patch": { "hp": 7 }, "reason": "tool" }).to_string(),
+        };
+        let outcome = executor.execute_local(&call).await;
+        assert!(outcome.ok, "{}", outcome.content);
+        assert_eq!(outcome.card_kind.as_deref(), Some("state"));
+
+        let mut events = server.events.subscribe();
+        executor.finish().await.expect("finish persists the state");
+        let published = events.try_recv().expect("chat_state_updated event");
+        assert_eq!(published.event, "chat_state_updated");
+
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata after finish");
+        let persisted = interactive::interactive_state_from_metadata(&metadata);
+        assert_eq!(persisted.state["hp"], json!(7));
+        assert_eq!(persisted.version, json!(1));
+        assert_eq!(
+            metadata.pointer("/extensions/rusttavern/assistant_system_prompt"),
+            Some(&json!("You are a smoke assistant.")),
+            "sibling keys in the rusttavern namespace survive"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn resolve_enabled_tools_handles_switches_and_requested_names() {
+        let request = |enable_tools: Option<bool>, enabled_tools: Option<Vec<&str>>| {
+            let mut request: GenerationStartRequest =
+                serde_json::from_value(json!({})).expect("minimal");
+            request.enable_tools = enable_tools;
+            request.enabled_tools =
+                enabled_tools.map(|names| names.into_iter().map(str::to_string).collect());
+            resolve_enabled_tools(&request)
+        };
+
+        assert_eq!(
+            request(Some(true), None),
+            pi_tools::BUILTIN_TOOL_NAMES
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            request(None, Some(vec!["roll_dice", "not_a_tool", "calc"])),
+            vec!["roll_dice".to_string(), "calc".to_string()]
+        );
+        assert!(request(Some(false), Some(vec!["roll_dice"])).is_empty());
+        assert!(request(None, None).is_empty());
     }
 
     #[test]
@@ -661,6 +1021,32 @@ mod tests {
         let validated = validate_request(&request).expect("valid");
         assert_eq!(validated.operation, Operation::Impersonate);
         assert_eq!(validated.chat, None);
+    }
+
+    #[test]
+    fn tool_result_request_reads_its_fields_and_defaults() {
+        let request: ToolResultSubmitRequest = serde_json::from_value(json!({
+            "call_id": "call_bet",
+            "ok": true,
+            "content": "Bet placed.",
+            "data": { "chips": 90 },
+            "card_kind": "table"
+        }))
+        .expect("tool result");
+        assert_eq!(request.call_id, "call_bet");
+        assert!(request.ok);
+        assert_eq!(request.content, "Bet placed.");
+        assert_eq!(request.data["chips"], json!(90));
+        assert_eq!(request.card_kind.as_deref(), Some("table"));
+
+        let minimal: ToolResultSubmitRequest = serde_json::from_value(json!({
+            "call_id": "call_1",
+            "ok": false,
+            "content": "err"
+        }))
+        .expect("minimal tool result");
+        assert_eq!(minimal.data, Value::Null);
+        assert_eq!(minimal.card_kind, None);
     }
 
     #[test]
