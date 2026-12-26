@@ -40,8 +40,8 @@ delegated_tools: Array<JsonValue>,
  */
 max_tool_rounds?: number | null, 
 /**
- * Mark pending widget events consumed after they enter the prompt
- * (default true, normal generation only).
+ * Mark the pending widget events that entered the prompt consumed after a
+ * successful reply (default true, normal generation only).
  */
 consume_widget_events?: boolean | null, 
 /**
