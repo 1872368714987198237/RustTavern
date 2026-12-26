@@ -57,6 +57,11 @@ pub struct CherryImportRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub topic_ids: Option<Vec<String>>,
+    /// What to do when a topic id already exists under the character:
+    /// `skip` (default), `overwrite`, or `duplicate`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub duplicate_policy: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -65,6 +70,9 @@ pub struct CherryImportItem {
     pub character_name: String,
     pub chat_file: String,
     pub message_count: usize,
+    /// `imported`, `skipped`, or `updated`.
+    #[serde(default)]
+    pub action: String,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -72,9 +80,36 @@ pub struct CherryImportResponse {
     pub dry_run: bool,
     pub assistants_imported: usize,
     pub chats_imported: usize,
+    #[serde(default)]
+    pub skipped_chats: usize,
+    #[serde(default)]
+    pub updated_chats: usize,
     pub messages_imported: usize,
     pub warnings: Vec<String>,
     pub items: Vec<CherryImportItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DuplicatePolicy {
+    Skip,
+    Overwrite,
+    Duplicate,
+}
+
+impl DuplicatePolicy {
+    fn parse(value: Option<&str>) -> Result<Self, ApiError> {
+        let Some(raw) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(Self::Skip);
+        };
+        match raw.to_ascii_lowercase().as_str() {
+            "skip" => Ok(Self::Skip),
+            "overwrite" => Ok(Self::Overwrite),
+            "duplicate" => Ok(Self::Duplicate),
+            _ => Err(ApiError::bad_request(format!(
+                "invalid duplicate_policy \"{raw}\": expected skip, overwrite, or duplicate"
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +168,7 @@ pub async fn import(
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     let dry_run = request.dry_run.unwrap_or(false);
+    let duplicate_policy = DuplicatePolicy::parse(request.duplicate_policy.as_deref())?;
     let root = decode_request_data(&request.data)?;
     let mut parsed = parse_export(root.as_ref()).map_err(|message| {
         ApiError::bad_request(format!("Invalid Cherry Studio export: {message}"))
@@ -172,6 +208,10 @@ pub async fn import(
     let warnings = parsed.warnings;
     let mut items = Vec::with_capacity(parsed.topics.len());
     let mut ensured_characters: HashMap<String, String> = HashMap::new();
+    let mut existing_topics: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut chats_imported = 0usize;
+    let mut skipped_chats = 0usize;
+    let mut updated_chats = 0usize;
     let mut messages_imported = 0usize;
 
     for topic in &parsed.topics {
@@ -188,11 +228,10 @@ pub async fn import(
             topic.system_prompt.as_deref(),
         ]);
 
-        let (character_name, chat_file) = if dry_run {
-            let planned = planned_chat_file(topic);
-            (desired_character, planned)
+        let character_name = if dry_run {
+            desired_character
         } else {
-            let character_name = match ensured_characters.get(&desired_character) {
+            match ensured_characters.get(&desired_character) {
                 Some(existing) => existing.clone(),
                 None => {
                     let resolved = ensure_character(
@@ -204,29 +243,80 @@ pub async fn import(
                     ensured_characters.insert(desired_character.clone(), resolved.clone());
                     resolved
                 }
-            };
-            let base = topic_base_name(topic);
-            let chat_file = unique_default_file_name(&state, &character_name, &base).await?;
-            let mut chat = build_chat(topic, &user_name, &character_name, &chat_file)?;
-            chat.file_name = Some(chat_file.clone());
-            commit_chat(
-                &state,
-                &character_name,
-                &chat_file,
-                &chat,
-                tt_application::dto::chat_history_dto::CurrentCommitReason::Maintenance,
-            )
-            .await?;
-            (character_name, chat_file)
+            }
         };
 
+        if !existing_topics.contains_key(&character_name) {
+            let existing = existing_topic_files(&state, &character_name).await?;
+            existing_topics.insert(character_name.clone(), existing);
+        }
+        let topic_id = topic.topic_id.trim();
+        let existing_file = existing_topics
+            .get(&character_name)
+            .and_then(|topics| topics.get(topic_id))
+            .cloned();
         let message_count = topic.messages.len();
-        messages_imported += message_count;
+
+        let (action, chat_file) = match (existing_file.as_deref(), duplicate_policy) {
+            (Some(file), DuplicatePolicy::Skip) => {
+                skipped_chats += 1;
+                ("skipped", file.to_string())
+            }
+            (Some(file), DuplicatePolicy::Overwrite) => {
+                if !dry_run {
+                    let mut chat = build_chat(topic, &user_name, &character_name, file)?;
+                    chat.file_name = Some(file.to_string());
+                    commit_chat(
+                        &state,
+                        &character_name,
+                        file,
+                        &chat,
+                        tt_application::dto::chat_history_dto::CurrentCommitReason::Maintenance,
+                    )
+                    .await?;
+                }
+                updated_chats += 1;
+                messages_imported += message_count;
+                existing_topics
+                    .entry(character_name.clone())
+                    .or_default()
+                    .insert(topic_id.to_string(), file.to_string());
+                ("updated", file.to_string())
+            }
+            _ => {
+                let file = if dry_run {
+                    planned_chat_file(topic)
+                } else {
+                    let base = topic_base_name(topic);
+                    let file = unique_default_file_name(&state, &character_name, &base).await?;
+                    let mut chat = build_chat(topic, &user_name, &character_name, &file)?;
+                    chat.file_name = Some(file.clone());
+                    commit_chat(
+                        &state,
+                        &character_name,
+                        &file,
+                        &chat,
+                        tt_application::dto::chat_history_dto::CurrentCommitReason::Maintenance,
+                    )
+                    .await?;
+                    file
+                };
+                chats_imported += 1;
+                messages_imported += message_count;
+                existing_topics
+                    .entry(character_name.clone())
+                    .or_default()
+                    .insert(topic_id.to_string(), file.clone());
+                ("imported", file)
+            }
+        };
+
         items.push(CherryImportItem {
             assistant_name,
             character_name,
             chat_file,
             message_count,
+            action: action.to_string(),
         });
     }
 
@@ -243,6 +333,9 @@ pub async fn import(
     if !dry_run {
         let mut notified_characters: HashSet<&str> = HashSet::new();
         for item in &items {
+            if item.action == "skipped" {
+                continue;
+            }
             if notified_characters.insert(item.character_name.as_str()) {
                 sync_events::publish_resource_changed(
                     &state,
@@ -253,11 +346,12 @@ pub async fn import(
                 );
             }
             let target = format!("{}/{}", item.character_name, item.chat_file);
+            let change = if item.action == "updated" { "updated" } else { "created" };
             sync_events::publish_resource_changed(
                 &state,
                 &headers,
                 "chat",
-                "created",
+                change,
                 Some(&target),
             );
         }
@@ -266,7 +360,9 @@ pub async fn import(
     Ok(Json(CherryImportResponse {
         dry_run,
         assistants_imported,
-        chats_imported: items.len(),
+        chats_imported,
+        skipped_chats,
+        updated_chats,
         messages_imported,
         warnings,
         items,
@@ -362,6 +458,47 @@ fn planned_chat_file(topic: &ParsedTopic) -> String {
         .unwrap_or_else(|_| format!("{DEFAULT_TOPIC_TITLE}.jsonl"))
 }
 
+/// Existing chats of `character_name` keyed by their Cherry Studio topic id.
+async fn existing_topic_files(
+    state: &AppState,
+    character_name: &str,
+) -> Result<HashMap<String, String>, ApiError> {
+    let chats = match state
+        .services
+        .chat_service
+        .get_character_chats(character_name)
+        .await
+    {
+        Ok(chats) => chats,
+        Err(ApplicationError::NotFound(_)) => return Ok(HashMap::new()),
+        Err(error) => {
+            return Err(ApiError::from(error).with_context(&format!(
+                "Failed to list chats for character {character_name}"
+            )));
+        }
+    };
+    Ok(chats
+        .into_iter()
+        .filter_map(|chat| {
+            let topic_id = chat
+                .chat_metadata
+                .pointer("/extensions/rusttavern/topic_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?
+                .to_string();
+            // Repository chat DTOs expose the payload stem; the API uses the
+            // `.jsonl` file name.
+            let file_name = if chat.file_name.ends_with(".jsonl") {
+                chat.file_name
+            } else {
+                format!("{}.jsonl", chat.file_name)
+            };
+            Some((topic_id, file_name))
+        })
+        .collect())
+}
+
 fn build_chat(
     topic: &ParsedTopic,
     user_name: &str,
@@ -381,6 +518,10 @@ fn build_chat(
         topic.system_prompt.as_deref(),
     ]);
     let mut rusttavern = Map::new();
+    let topic_id = topic.topic_id.trim();
+    if !topic_id.is_empty() {
+        rusttavern.insert("topic_id".to_string(), Value::String(topic_id.to_string()));
+    }
     let title = topic.title.trim();
     if !title.is_empty() {
         rusttavern.insert("topic_title".to_string(), Value::String(title.to_string()));
@@ -1745,6 +1886,134 @@ mod tests {
 
         let (status, response) = post_import(&router, r#"{"data":[1,2,3]}"#).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+
+        let (status, response) = post_import(
+            &router,
+            &json!({ "data": v1_export(), "duplicate_policy": "merge" }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn endpoint_reimport_skips_duplicate_topic_and_overwrite_updates_in_place() {
+        let (server, state, root) = test_state("cherry-dedup").await;
+        let router = routes().with_state(server);
+
+        let (status, first) = post_import(&router, &json!({ "data": v1_export() }).to_string()).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["chats_imported"], json!(1));
+        assert_eq!(first["skipped_chats"], json!(0));
+        assert_eq!(first["updated_chats"], json!(0));
+        assert_eq!(first["items"][0]["action"], json!("imported"));
+        let character = first["items"][0]["character_name"]
+            .as_str()
+            .expect("character")
+            .to_string();
+        let original_file = first["items"][0]["chat_file"]
+            .as_str()
+            .expect("chat_file")
+            .to_string();
+
+        let chat = state
+            .services
+            .chat_service
+            .get_chat(&character, &original_file)
+            .await
+            .expect("imported chat");
+        assert_eq!(
+            chat.chat_metadata
+                .pointer("/extensions/rusttavern/topic_id"),
+            Some(&json!("topic-1"))
+        );
+
+        // Re-importing the same backup defaults to skipping.
+        let (status, again) = post_import(&router, &json!({ "data": v1_export() }).to_string()).await;
+        assert_eq!(status, StatusCode::OK, "{again}");
+        assert_eq!(again["chats_imported"], json!(0));
+        assert_eq!(again["skipped_chats"], json!(1));
+        assert_eq!(again["updated_chats"], json!(0));
+        assert_eq!(again["messages_imported"], json!(0));
+        assert_eq!(again["items"][0]["action"], json!("skipped"));
+        assert_eq!(again["items"][0]["chat_file"], json!(original_file));
+
+        // Dry-run reports the same skip decision without writing.
+        let (status, dry_skip) = post_import(
+            &router,
+            &json!({ "data": v1_export(), "dry_run": true }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{dry_skip}");
+        assert_eq!(dry_skip["chats_imported"], json!(0));
+        assert_eq!(dry_skip["skipped_chats"], json!(1));
+        assert_eq!(dry_skip["updated_chats"], json!(0));
+        assert_eq!(dry_skip["items"][0]["action"], json!("skipped"));
+        assert_eq!(dry_skip["items"][0]["chat_file"], json!(original_file));
+
+        // Overwrite replaces the existing chat in place, including in dry-run.
+        let mut changed = v1_export();
+        changed["indexedDB"]["message_blocks"][0]["content"] = json!("更新后的消息");
+        let (status, dry_overwrite) = post_import(
+            &router,
+            &json!({ "data": changed, "dry_run": true, "duplicate_policy": "overwrite" }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{dry_overwrite}");
+        assert_eq!(dry_overwrite["chats_imported"], json!(0));
+        assert_eq!(dry_overwrite["skipped_chats"], json!(0));
+        assert_eq!(dry_overwrite["updated_chats"], json!(1));
+        assert_eq!(dry_overwrite["messages_imported"], json!(2));
+        assert_eq!(dry_overwrite["items"][0]["action"], json!("updated"));
+        assert_eq!(dry_overwrite["items"][0]["chat_file"], json!(original_file));
+
+        let (status, overwritten) = post_import(
+            &router,
+            &json!({ "data": changed, "duplicate_policy": "overwrite" }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{overwritten}");
+        assert_eq!(overwritten["chats_imported"], json!(0));
+        assert_eq!(overwritten["skipped_chats"], json!(0));
+        assert_eq!(overwritten["updated_chats"], json!(1));
+        assert_eq!(overwritten["messages_imported"], json!(2));
+        assert_eq!(overwritten["items"][0]["action"], json!("updated"));
+        assert_eq!(overwritten["items"][0]["chat_file"], json!(original_file));
+        let updated = state
+            .services
+            .chat_service
+            .get_chat(&character, &original_file)
+            .await
+            .expect("updated chat");
+        assert_eq!(updated.messages[0].mes, "更新后的消息");
+        let chats = state
+            .services
+            .chat_service
+            .get_character_chats(&character)
+            .await
+            .expect("chats");
+        assert_eq!(chats.len(), 1, "overwrite must not create a duplicate chat file");
+
+        // Duplicate keeps the legacy unique-file behaviour.
+        let (status, duplicated) = post_import(
+            &router,
+            &json!({ "data": v1_export(), "duplicate_policy": "duplicate" }).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{duplicated}");
+        assert_eq!(duplicated["chats_imported"], json!(1));
+        assert_eq!(duplicated["skipped_chats"], json!(0));
+        assert_eq!(duplicated["updated_chats"], json!(0));
+        assert_eq!(duplicated["items"][0]["action"], json!("imported"));
+        assert_ne!(duplicated["items"][0]["chat_file"], json!(original_file));
+        let chats = state
+            .services
+            .chat_service
+            .get_character_chats(&character)
+            .await
+            .expect("chats");
+        assert_eq!(chats.len(), 2);
 
         let _ = std::fs::remove_dir_all(root);
     }
