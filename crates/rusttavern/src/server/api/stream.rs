@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::response::Response;
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
 use tokio::sync::{broadcast, watch};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
@@ -37,10 +38,32 @@ const BACKEND_PEEK_TIMEOUT: Duration = Duration::from_millis(1);
 
 /// `GET /api/v1/events` — global feed plus committed resource changes.
 pub async fn events(State(state): State<Arc<ServerState>>) -> Response {
-    let Ok(app_state) = crate::server::api::app_state(&state).await else {
-        return crate::server::events::events_sse(State(state)).await;
+    let Some(app_state) = peek_app_state(&state).await else {
+        let mut response = crate::server::api::ApiError::backend_unavailable(
+            "Backend is still starting; retry the event stream",
+        )
+        .into_response();
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        return response;
     };
     resource_events_sse(state, app_state)
+}
+
+fn resync_frame(skipped: u64) -> String {
+    format!("event: resync\ndata: {{\"reason\":\"lagged\",\"skipped\":{skipped}}}\n\n")
+}
+
+fn resource_event_frame(
+    event: &crate::server::api::sync_events::ResourceChangeEvent,
+) -> Option<String> {
+    serde_json::to_string(event).ok().map(|json| {
+        format!(
+            "id: {}\nevent: resource_changed\ndata: {json}\n\n",
+            event.revision
+        )
+    })
 }
 
 fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>) -> Response {
@@ -52,13 +75,15 @@ fn resource_events_sse(server: Arc<ServerState>, app_state: Arc<AppState>) -> Re
                 message.event, payload
             )))
         }
-        Err(BroadcastStreamRecvError::Lagged(_)) => None,
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+            Some(Ok::<String, Infallible>(resync_frame(skipped)))
+        }
     });
     let resources = BroadcastStream::new(app_state.resource_events.subscribe()).filter_map(|result| match result {
-        Ok(event) => serde_json::to_string(&event)
-            .ok()
-            .map(|json| Ok::<String, Infallible>(format!("event: resource_changed\ndata: {json}\n\n"))),
-        Err(BroadcastStreamRecvError::Lagged(_)) => None,
+        Ok(event) => resource_event_frame(&event).map(Ok::<String, Infallible>),
+        Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+            Some(Ok::<String, Infallible>(resync_frame(skipped)))
+        }
     });
     let keepalive = tokio_stream::wrappers::IntervalStream::new(tokio::time::interval(Duration::from_secs(25)))
         .map(|_| Ok::<String, Infallible>(": ping\n\n".to_string()));
@@ -279,6 +304,52 @@ mod tests {
             message_text: Some("Hello".to_string()),
             calibration: None,
         }
+    }
+
+    #[test]
+    fn resource_change_frames_carry_the_revision_and_lag_emits_resync() {
+        let event = crate::server::api::sync_events::ResourceChangeEvent {
+            resource: "chat".to_string(),
+            action: "updated".to_string(),
+            target: Some("Alice/story.jsonl".to_string()),
+            origin_client_id: None,
+            timestamp: "2026-01-01T00:00:00.000Z".to_string(),
+            revision: 42,
+        };
+        let frame = resource_event_frame(&event).expect("frame");
+        assert!(frame.starts_with("id: 42\nevent: resource_changed\ndata: "), "{frame}");
+        assert!(frame.ends_with("\n\n"), "{frame}");
+        assert_eq!(
+            resync_frame(7),
+            "event: resync\ndata: {\"reason\":\"lagged\",\"skipped\":7}\n\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn events_returns_503_with_retry_after_while_the_backend_is_starting() {
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let (server, _state, root) = crate::server::api::slash::tests::test_state("stream-events-starting").await;
+        let mut server = Arc::try_unwrap(server).unwrap_or_else(|_| panic!("unique server state"));
+        server.app_state = crate::server::router::AppStateSlot::new();
+        let router = crate::server::api::routes().with_state(Arc::new(server));
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/events")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.headers().get(header::RETRY_AFTER).and_then(|value| value.to_str().ok()),
+            Some("1")
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

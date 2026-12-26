@@ -14,6 +14,20 @@ use serde_json::Value;
 pub const DUMMY_CHARACTER_ID: i64 = 100_001;
 /// What an injection order is when the prompt does not say.
 pub const DEFAULT_ORDER: u32 = 100;
+/// SillyTavern's default prompt order, used when neither the preset nor the
+/// settings document carries one (fresh installs, Cherry Studio imports).
+const DEFAULT_PROMPT_ORDER: [&str; 10] = [
+    "main",
+    "worldInfoBefore",
+    "personaDescription",
+    "charDescription",
+    "charPersonality",
+    "scenario",
+    "worldInfoAfter",
+    "dialogueExamples",
+    "chatHistory",
+    "jailbreak",
+];
 
 /// The kinds of generation, as the legacy `GENERATION_TYPE_TRIGGERS` name them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -126,6 +140,43 @@ fn default_order() -> u32 {
     DEFAULT_ORDER
 }
 
+fn default_prompt_order() -> Vec<PromptOrderList> {
+    vec![PromptOrderList {
+        character_id: DUMMY_CHARACTER_ID,
+        order: DEFAULT_PROMPT_ORDER
+            .iter()
+            .map(|identifier| PromptOrderEntry {
+                identifier: (*identifier).to_string(),
+                enabled: true,
+            })
+            .collect(),
+    }]
+}
+
+fn default_prompt_definition(identifier: &str) -> PromptDefinition {
+    let (name, marker) = match identifier {
+        "main" => ("Main Prompt", false),
+        "worldInfoBefore" => ("World Info (before)", true),
+        "personaDescription" => ("Persona Description", true),
+        "charDescription" => ("Char Description", true),
+        "charPersonality" => ("Char Personality", true),
+        "scenario" => ("Scenario", true),
+        "worldInfoAfter" => ("World Info (after)", true),
+        "dialogueExamples" => ("Chat Examples", true),
+        "chatHistory" => ("Chat History", true),
+        "jailbreak" => ("Post-History Instructions", false),
+        _ => (identifier, false),
+    };
+    PromptDefinition {
+        identifier: identifier.to_string(),
+        name: name.to_string(),
+        system_prompt: true,
+        role: system_role(),
+        marker,
+        ..Default::default()
+    }
+}
+
 impl PromptDefinition {
     pub fn is_relative(&self) -> bool {
         !matches!(self.injection_position, 1 | 2)
@@ -229,10 +280,18 @@ impl ChatCompletionSettings {
         let parse = |values: Option<Vec<Value>>| -> Option<Vec<PromptDefinition>> {
             values.map(|list| list.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
         };
-        let prompts = parse(lists("prompts")).unwrap_or_default();
-        let prompt_order = lists("prompt_order")
+        let mut prompts = parse(lists("prompts")).unwrap_or_default();
+        let mut prompt_order: Vec<PromptOrderList> = lists("prompt_order")
             .map(|list| list.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
             .unwrap_or_default();
+        if prompt_order.iter().all(|list| list.order.is_empty()) {
+            prompt_order = default_prompt_order();
+            for identifier in DEFAULT_PROMPT_ORDER {
+                if !prompts.iter().any(|prompt| prompt.identifier == identifier) {
+                    prompts.push(default_prompt_definition(identifier));
+                }
+            }
+        }
         let document = Some(settings);
         Self {
             prompts,
@@ -311,7 +370,27 @@ mod tests {
         assert_eq!(settings.names_behavior, NamesBehavior::Content);
         assert_eq!(settings.wi_format, "[{{0}}]", "a key under oai_settings counts too");
         assert_eq!(settings.new_chat_prompt, "[Start a new Chat]");
-        assert!(settings.prompts.is_empty() && settings.order().is_empty());
+        let order: Vec<&str> = settings.order().iter().map(|entry| entry.identifier.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "main",
+                "worldInfoBefore",
+                "personaDescription",
+                "charDescription",
+                "charPersonality",
+                "scenario",
+                "worldInfoAfter",
+                "dialogueExamples",
+                "chatHistory",
+                "jailbreak",
+            ],
+            "a fresh install falls back to SillyTavern's default prompt order"
+        );
+        assert!(settings.order().iter().all(|entry| entry.enabled));
+        assert_eq!(settings.prompt_order[0].character_id, DUMMY_CHARACTER_ID);
+        assert!(settings.find("charDescription").is_some_and(|prompt| prompt.marker));
+        assert!(settings.find("chatHistory").is_some_and(|prompt| prompt.marker));
     }
 
     #[test]
@@ -329,6 +408,17 @@ mod tests {
         assert!(!settings.is_disabled("main"));
         assert!(!settings.is_disabled("unknown"), "a prompt not in the order counts as on");
         assert!(settings.find("main").unwrap().triggers_on(GenerationType::Normal));
+    }
+
+    #[test]
+    fn an_empty_order_keeps_existing_prompts_and_fills_in_the_defaults() {
+        let settings = ChatCompletionSettings::from_documents(
+            None,
+            &json!({ "prompts": [{ "identifier": "main", "content": "Custom" }] }),
+        );
+        assert_eq!(settings.find("main").unwrap().content, "Custom");
+        assert_eq!(settings.order().len(), DEFAULT_PROMPT_ORDER.len());
+        assert!(settings.find("chatHistory").is_some_and(|prompt| prompt.marker));
     }
 
     #[test]

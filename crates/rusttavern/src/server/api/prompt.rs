@@ -338,13 +338,17 @@ pub(crate) async fn assemble_for_generation(
         .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
     let generation_type = GenerationType::parse(&body.generation_type);
 
-    // The preset: named, or the one the settings select.
-    let preset_name = body
+    // The preset: named, or the one the settings select; a fresh install with
+    // no selection uses the bundled `Default` preset when it exists.
+    let mut preset_name = body
         .preset
         .clone()
         .or_else(|| document.get("preset_settings_openai").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| document.pointer("/oai_settings/preset_settings_openai").and_then(Value::as_str).map(str::to_string))
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty())
         .unwrap_or_default();
-    let preset = if preset_name.is_empty() {
+    let mut preset = if preset_name.is_empty() {
         None
     } else {
         state
@@ -355,6 +359,18 @@ pub(crate) async fn assemble_for_generation(
             .ok()
             .flatten()
     };
+    if preset_name.is_empty()
+        && let Some(default_preset) = state
+            .services
+            .preset_service
+            .get_preset("Default", &PresetType::OpenAI)
+            .await
+            .ok()
+            .flatten()
+    {
+        preset_name = "Default".to_string();
+        preset = Some(default_preset);
+    }
     let settings = ChatCompletionSettings::from_documents(preset.as_ref().map(|preset| &preset.data), &document);
 
     // The chat, through the prompt regex rules.
@@ -1287,6 +1303,90 @@ mod tests {
         assert!(!wire_text.contains(secret), "the preview leaks the API key: {wire_text}");
         assert!(!wire_text.contains("sec-1234"), "the preview leaks secret_id: {wire_text}");
         assert!(!wire_text.contains("sk-"), "the preview leaks a credential-looking value: {wire_text}");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn fresh_install_without_preset_keeps_character_description_and_chat_history() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Method, Request, StatusCode};
+        use tower::ServiceExt;
+
+        let (server, _state, root) = crate::server::api::slash::tests::test_state("prompt-default-order").await;
+        let router = crate::server::api::routes().with_state(server);
+        let call = |method: Method, uri: &'static str, body: Value| {
+            let router = router.clone();
+            async move {
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(uri)
+                            .header("content-type", "application/json")
+                            .body(Body::from(body.to_string()))
+                            .expect("request"),
+                    )
+                    .await
+                    .expect("response");
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        let (status, created) = call(
+            Method::POST,
+            "/api/v1/characters",
+            json!({ "name": "Alice", "description": "A dragon doctor" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+
+        let (status, response) = call(
+            Method::POST,
+            "/api/v1/prompt/assemble",
+            json!({
+                "character": "Alice",
+                "user_name": "Bob",
+                "generation_type": "normal",
+                "messages": [
+                    { "role": "user", "content": "hello doctor" },
+                    { "role": "assistant", "content": "how can I help" }
+                ]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+
+        let parts: Vec<&str> = response["parts"]
+            .as_array()
+            .expect("parts")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(parts.contains(&"charDescription"), "character description slot missing: {response}");
+        assert!(parts.contains(&"chatHistory"), "chat history slot missing: {response}");
+        let messages = response["messages"].as_array().expect("messages");
+        assert!(
+            messages.iter().any(|message| {
+                message["role"] == json!("system")
+                    && message["content"].as_str().is_some_and(|content| content.contains("A dragon doctor"))
+            }),
+            "character description missing: {response}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["role"] == json!("user") && message["content"] == json!("hello doctor")),
+            "chat history missing: {response}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|message| message["role"] == json!("assistant") && message["content"] == json!("how can I help")),
+            "chat history missing: {response}"
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }
