@@ -79,6 +79,17 @@ describe('useChatStore', () => {
     store.applyUsage({ prompt_tokens: 10, completion_tokens: 2 });
     expect(useChatStore.getState().streaming?.usage).toEqual({ prompt_tokens: 10, completion_tokens: 2 });
 
+    store.setRetryNotice({ attempt: 1, max_retries: 3, reason: '空输出', delay_ms: 1500 });
+    expect(useChatStore.getState().retryNotice).toEqual({
+      attempt: 1,
+      max_retries: 3,
+      reason: '空输出',
+      delay_ms: 1500,
+    });
+    store.applyDelta('resumed');
+    expect(useChatStore.getState().retryNotice).toBeNull();
+
+    store.setRetryNotice({ attempt: 2, max_retries: 3, reason: '空输出', delay_ms: 1500 });
     store.finishStreaming({
       status: 'finished',
       text: 'Hello!',
@@ -95,12 +106,15 @@ describe('useChatStore', () => {
       swipeId: 0,
       persisted: true,
     });
+    expect(useChatStore.getState().retryNotice).toBeNull();
 
+    store.setRetryNotice({ attempt: 2, max_retries: 3, reason: '空输出', delay_ms: 1500 });
     store.failStreaming({ code: 'upstream_failure', message: 'boom' });
     expect(useChatStore.getState().streaming).toMatchObject({
       status: 'error',
       error: { code: 'upstream_failure', message: 'boom' },
     });
+    expect(useChatStore.getState().retryNotice).toBeNull();
 
     store.clearStreaming();
     expect(useChatStore.getState().streaming).toBeNull();

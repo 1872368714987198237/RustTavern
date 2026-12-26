@@ -14,6 +14,7 @@ import { ChatMessageList, type MessageActionHandlers } from './ChatMessageList';
 import { ChatQuickActions } from './ChatQuickActions';
 import { ChatWorkspaceDrawers } from './ChatWorkspaceDrawers';
 import { ChatWorkspaceTopExtras } from './ChatWorkspaceTopExtras';
+import { RetryNoticeBanner } from './RetryNoticeBanner';
 import type { ChatWorkspaceProps } from './chatWorkspaceProps';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
@@ -51,6 +52,7 @@ export function ChatWorkspace({
 }: ChatWorkspaceProps) {
   const storeFileName = useChatStore((state) => state.activeChatFile);
   const selectChat = useChatStore((state) => state.selectChat);
+  const retryNotice = useChatStore((state) => state.retryNotice);
   const isControlled = fileName !== undefined;
   const activeFileName = isControlled ? (fileName ?? null) : storeFileName;
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -204,11 +206,16 @@ export function ChatWorkspace({
         }
         composer={{
           above: (
-            <ChatComposerAbove
-              eventQueueBar={eventQueueBar}
-              composer={composer}
-              quickReplySets={quickReplySets}
-            />
+            <>
+              {retryNotice ? (
+                <RetryNoticeBanner notice={retryNotice} onCancel={() => void stream.abort()} />
+              ) : null}
+              <ChatComposerAbove
+                eventQueueBar={eventQueueBar}
+                composer={composer}
+                quickReplySets={quickReplySets}
+              />
+            </>
           ),
           value: composer.draft,
           onValueChange: composer.setValue,

@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, buildUrl, del, get, isApiError, patch, pathSegment, post, put } from './client';
+import {
+  ApiError,
+  CLIENT_ID_HEADER,
+  buildUrl,
+  del,
+  get,
+  getClientId,
+  isApiError,
+  patch,
+  pathSegment,
+  post,
+  put,
+} from './client';
 
 const fetchMock = vi.fn<typeof fetch>();
 const jsonResponse = (body: unknown, status = 200) =>
@@ -29,6 +41,7 @@ describe('request', () => {
     const init = fetchMock.mock.calls[0]?.[1];
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/characters');
     expect(new Headers(init?.headers).has('x-tt-invoke')).toBe(false);
+    expect(new Headers(init?.headers).has(CLIENT_ID_HEADER)).toBe(false);
   });
 
   it('writes carry x-tt-invoke and a JSON body', async () => {
@@ -46,6 +59,7 @@ describe('request', () => {
       const headers = new Headers(init?.headers);
       expect(url).toMatch(/^\/api\/v1\//);
       expect(headers.get('x-tt-invoke')).toBe('1');
+      expect(headers.get(CLIENT_ID_HEADER)).toBe(getClientId());
       expect(headers.get('Content-Type')).toBe(init?.body ? 'application/json' : null);
     }
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ text: 'x' });
@@ -60,7 +74,15 @@ describe('request', () => {
 
     const init = fetchMock.mock.calls[0]?.[1];
     expect(new Headers(init?.headers).get('x-tt-invoke')).toBe('1');
+    expect(new Headers(init?.headers).has(CLIENT_ID_HEADER)).toBe(false);
     expect(init?.method).toBe('GET');
+  });
+
+  it('keeps one stable per-tab client id in sessionStorage', () => {
+    const first = getClientId();
+    expect(first.length).toBeGreaterThan(8);
+    expect(getClientId()).toBe(first);
+    expect(sessionStorage.getItem('rusttavern.clientId')).toBe(first);
   });
 
   it('turns the error envelope into an ApiError', async () => {

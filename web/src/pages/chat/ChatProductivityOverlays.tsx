@@ -1,4 +1,4 @@
-import { BranchTreeDrawer, ChatSearchModal } from '@/features/chat';
+import { BackupsDrawer, BranchTreeDrawer, ChatSearchModal } from '@/features/chat';
 import { MultiModelCompareModal } from '@/features/compare';
 import type { ChatProductivity } from './chatProductivityModel';
 
@@ -40,6 +40,12 @@ export function ChatProductivityOverlays({
         chat={fileName}
         profiles={productivity.profiles}
         onAdopt={productivity.onAdopt}
+      />
+      <BackupsDrawer
+        open={productivity.backupsOpen}
+        onClose={productivity.closeBackups}
+        character={character}
+        fileName={fileName}
       />
     </>
   );

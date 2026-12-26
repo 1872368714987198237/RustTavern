@@ -60,6 +60,7 @@ export type { SlashCommandInfo, SlashCommandsResponse } from '@/entities/chat';
 export type {
   GenerationDoneFrame,
   GenerationFrame,
+  GenerationRetryScheduledFrame,
   GenerationToolCall,
   GenerationToolCallRequestFrame,
   GenerationToolResultFrame,
@@ -74,6 +75,7 @@ export { DEFAULT_ENABLED_BUILTIN_TOOLS, useChatHostContext, useChatStore } from 
 export type {
   ChatHostContext,
   FinishStreamingInput,
+  RetryNotice,
   StartStreamingInput,
   StreamMetrics,
   StreamingState,
@@ -161,6 +163,8 @@ export { ToolRunCard } from './ui/ToolRunCard';
 export type { ToolRunCardProps } from './ui/ToolRunCard';
 export { WidgetEventQueueBar } from './ui/WidgetEventQueueBar';
 export type { WidgetEventQueueBarProps } from './ui/WidgetEventQueueBar';
+export { RetryNoticeBanner, retryNoticeMessage } from './ui/RetryNoticeBanner';
+export type { RetryNoticeBannerProps } from './ui/RetryNoticeBanner';
 export { downloadTextFile, formatChatAsJson, formatChatAsMarkdown } from './lib/exportChat';
 export type { ExportChatOptions } from './lib/exportChat';
 export { ContextTokenBar } from './ui/ContextTokenBar';
@@ -169,6 +173,27 @@ export { ChatSearchModal } from './ui/ChatSearchModal';
 export type { ChatSearchHit, ChatSearchModalProps, ChatSearchScope } from './ui/ChatSearchModal';
 export { BranchTreeDrawer } from './ui/BranchTreeDrawer';
 export type { BranchTreeDrawerProps } from './ui/BranchTreeDrawer';
+export { BackupsDrawer } from './ui/BackupsDrawer';
+export type { BackupsDrawerProps } from './ui/BackupsDrawer';
+export {
+  backupKeys,
+  createBackup,
+  deleteBackup,
+  listBackups,
+  previewBackup,
+  restoreBackup,
+} from './backupsApi';
+export type {
+  BackupCreateRequest,
+  BackupDeleteResponse,
+  BackupItem,
+  BackupPreview,
+  BackupPreviewMessage,
+  BackupRestoreRequest,
+  BackupRestoreResponse,
+  BackupsListResponse,
+  BackupScope,
+} from './backupsApi';
 export {
   AuthorNotePopover,
   readAuthorNote,

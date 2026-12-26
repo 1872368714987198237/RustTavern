@@ -87,6 +87,13 @@ const frameSchema = discriminatedUnion('type', [
     message_text: optional(nullable(string())),
   }),
   object({
+    type: literal('retry_scheduled'),
+    attempt: prefault(number(), 1),
+    max_retries: prefault(number(), 0),
+    reason: prefault(string(), ''),
+    delay_ms: prefault(number(), 0),
+  }),
+  object({
     type: literal('error'),
     code: optional(string()),
     message: prefault(string(), '生成失败'),
@@ -99,6 +106,7 @@ export type GenerationToolCall = output<typeof toolCallSchema>;
 export type GenerationDoneFrame = Extract<GenerationFrame, { type: 'done' }>;
 export type GenerationToolCallRequestFrame = Extract<GenerationFrame, { type: 'tool_call_request' }>;
 export type GenerationToolResultFrame = Extract<GenerationFrame, { type: 'tool_result' }>;
+export type GenerationRetryScheduledFrame = Extract<GenerationFrame, { type: 'retry_scheduled' }>;
 
 /** One `data:` frame of a generation stream; `null` for unparseable/unknown frames. */
 export function parseGenerationFrame(data: string): GenerationFrame | null {

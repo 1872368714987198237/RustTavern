@@ -411,6 +411,41 @@ describe('ChatWorkspace', () => {
     expect(calls.filter((call) => call.method === 'GET' && call.url === '/api/v1/chats/Alice/Story.jsonl').length).toBeGreaterThanOrEqual(3);
   });
 
+  it('shows the amber retry countdown banner from retry_scheduled and cancels via abort', async () => {
+    const gate = Promise.withResolvers<void>();
+    setupFetch({
+      chat: baseChat(),
+      streamGate: gate.promise,
+      frames: [
+        {
+          type: 'retry_scheduled',
+          attempt: 1,
+          max_retries: 3,
+          reason: '输出不足 100 tokens',
+          delay_ms: 1500,
+        },
+        { type: 'done', status: 'aborted', text: '', persisted: false },
+      ],
+    });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }));
+    const banner = await screen.findByRole('status');
+    expect(banner).toHaveTextContent('输出不足 100 tokens，1.5s 后自动第 1/3 次重试…');
+
+    fireEvent.click(within(banner).getByRole('button', { name: '取消' }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/api/v1/generation/abort')).toBe(true),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/后自动第 1\/3 次重试/)).not.toBeInTheDocument(),
+    );
+
+    gate.resolve();
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+  });
+
   it('switches existing swipes and persists the selection', async () => {
     const swiped: Chat = {
       ...baseChat(),

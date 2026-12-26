@@ -103,6 +103,9 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
               ...(frame.cached_tokens !== undefined ? { cached_tokens: frame.cached_tokens } : {}),
             };
             store.applyUsage(lastUsage);
+          } else if (frame.type === 'retry_scheduled') {
+            const { attempt, max_retries, reason, delay_ms } = frame;
+            store.setRetryNotice({ attempt, max_retries, reason, delay_ms });
           } else if (frame.type === 'done') {
             const finishedAt = Date.now();
             const usage = frame.usage ?? lastUsage;
@@ -231,6 +234,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
 
   const abort = useCallback(async () => {
     const generationId = useChatStore.getState().streaming?.generationId ?? null;
+    useChatStore.getState().setRetryNotice(null);
     try {
       const result = await abortGeneration(generationId);
       if (!result.aborted) toast.info('没有正在进行的生成');

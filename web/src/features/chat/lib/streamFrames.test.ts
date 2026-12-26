@@ -37,6 +37,17 @@ describe('parseGenerationFrame', () => {
     expect(
       parseGenerationFrame('{"type":"error","code":"upstream_failure","message":"boom"}'),
     ).toEqual({ type: 'error', code: 'upstream_failure', message: 'boom' });
+    expect(
+      parseGenerationFrame(
+        '{"type":"retry_scheduled","attempt":1,"max_retries":3,"reason":"输出不足 100 tokens","delay_ms":1500}',
+      ),
+    ).toEqual({
+      type: 'retry_scheduled',
+      attempt: 1,
+      max_retries: 3,
+      reason: '输出不足 100 tokens',
+      delay_ms: 1500,
+    });
   });
 
   it('fills defaults and ignores unknown or malformed frames', () => {
@@ -48,6 +59,13 @@ describe('parseGenerationFrame', () => {
       persisted: false,
     });
     expect(parseGenerationFrame('{"type":"error"}')).toMatchObject({ message: '生成失败' });
+    expect(parseGenerationFrame('{"type":"retry_scheduled"}')).toEqual({
+      type: 'retry_scheduled',
+      attempt: 1,
+      max_retries: 0,
+      reason: '',
+      delay_ms: 0,
+    });
     expect(parseGenerationFrame('{"type":"mystery"}')).toBeNull();
     expect(parseGenerationFrame('not json')).toBeNull();
     expect(parseGenerationFrame('[]')).toBeNull();

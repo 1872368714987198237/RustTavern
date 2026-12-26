@@ -12,6 +12,8 @@ import {
   patchUserName,
   type ServerSettingsSnapshot,
 } from '../types';
+import { AutoRetrySection } from './AutoRetrySection';
+import { CherryImportSection } from './CherryImportSection';
 import { ServiceStatusSection } from './ServiceStatusSection';
 import { VariablesEditor } from './VariablesEditor';
 
@@ -230,6 +232,10 @@ export function SettingsPanel() {
           </GlassCard>
         ) : null}
       </section>
+
+      <AutoRetrySection />
+
+      <CherryImportSection />
 
       <VariablesEditor />
 
