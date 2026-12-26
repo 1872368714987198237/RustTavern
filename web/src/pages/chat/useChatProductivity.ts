@@ -55,6 +55,7 @@ export function useChatProductivity(options: UseChatProductivityOptions): ChatPr
   const [searchOpen, setSearchOpen] = useState(false);
   const [branchesOpen, setBranchesOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [backupsOpen, setBackupsOpen] = useState(false);
 
   const chat = useChatDetails(character, fileName).data ?? null;
   const promptQuery = usePromptAssemble({
@@ -201,6 +202,7 @@ export function useChatProductivity(options: UseChatProductivityOptions): ChatPr
     searchOpen,
     branchesOpen,
     compareOpen,
+    backupsOpen,
     branchBusy: branchMutation.isPending,
     openSearch: () => setSearchOpen(true),
     closeSearch: () => setSearchOpen(false),
@@ -208,6 +210,8 @@ export function useChatProductivity(options: UseChatProductivityOptions): ChatPr
     closeBranches: () => setBranchesOpen(false),
     openCompare: () => setCompareOpen(true),
     closeCompare: () => setCompareOpen(false),
+    openBackups: () => setBackupsOpen(true),
+    closeBackups: () => setBackupsOpen(false),
     onSearch,
     onSelectHit,
     onSelectBranch,

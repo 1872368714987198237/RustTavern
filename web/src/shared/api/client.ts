@@ -13,6 +13,44 @@ import { object, safeParse, string } from 'zod/mini';
 export const API_BASE = '/api/v1';
 export const INVOKE_HEADER = 'x-tt-invoke';
 export const INVOKE_VALUE = '1';
+export const CLIENT_ID_HEADER = 'X-RT-Client-Id';
+const CLIENT_ID_STORAGE_KEY = 'rusttavern.clientId';
+
+let cachedClientId: string | null = null;
+
+function createClientId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+  return `client-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Stable per-tab identifier echoed in mutating request headers; the backend
+ * stamps it on `resource_changed` SSE frames so this tab can ignore its own
+ * writes while other devices/tabs refresh live.
+ */
+export function getClientId(): string {
+  if (cachedClientId) return cachedClientId;
+  try {
+    const stored = globalThis.sessionStorage?.getItem(CLIENT_ID_STORAGE_KEY);
+    if (stored) {
+      cachedClientId = stored;
+      return stored;
+    }
+  } catch {
+    // sessionStorage can be unavailable (privacy mode / non-browser tests).
+  }
+  const created = createClientId();
+  cachedClientId = created;
+  try {
+    globalThis.sessionStorage?.setItem(CLIENT_ID_STORAGE_KEY, created);
+  } catch {
+    // Keep the in-memory id when storage is unavailable.
+  }
+  return created;
+}
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type QueryValue = string | number | boolean | null | undefined;
@@ -85,6 +123,7 @@ async function request<T>(
   const { signal, headers, query, invoke = false, body } = options;
   const finalHeaders = new Headers(headers);
   if (invoke || method !== 'GET') finalHeaders.set(INVOKE_HEADER, INVOKE_VALUE);
+  if (method !== 'GET') finalHeaders.set(CLIENT_ID_HEADER, getClientId());
   if (body !== undefined) finalHeaders.set('Content-Type', 'application/json');
   const init: RequestInit = {
     method,

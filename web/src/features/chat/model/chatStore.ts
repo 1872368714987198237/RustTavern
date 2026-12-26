@@ -14,6 +14,13 @@ export type { StreamMetrics };
 
 export const DEFAULT_ENABLED_BUILTIN_TOOLS: readonly string[] = [...BUILTIN_TOOL_NAMES];
 
+export interface RetryNotice {
+  attempt: number;
+  max_retries: number;
+  reason: string;
+  delay_ms: number;
+}
+
 export interface StreamingState {
   generationId: string | null;
   streamId: string;
@@ -77,6 +84,8 @@ interface ChatStoreState {
   activeChatFile: string | null;
   activeChat: Chat | null;
   streaming: StreamingState | null;
+  /** Pending automatic retry announced by `retry_scheduled`; cleared on next frame. */
+  retryNotice: RetryNotice | null;
   /** Tool calls observed in the active generation stream (reset per run). */
   streamingToolRuns: ToolRunView[];
   /** Timing/speed of the most recent generation stream. */
@@ -90,6 +99,7 @@ interface ChatStoreState {
   applyDelta: (textDelta: string, reasoningDelta?: string) => void;
   applyHtml: (html: string, text: string, isFinal: boolean) => void;
   applyUsage: (usage: TokenUsage) => void;
+  setRetryNotice: (notice: RetryNotice | null) => void;
   finishStreaming: (input: FinishStreamingInput) => void;
   failStreaming: (error: { code?: string; message: string }) => void;
   clearStreaming: () => void;
@@ -106,6 +116,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   activeChatFile: null,
   activeChat: null,
   streaming: null,
+  retryNotice: null,
   streamingToolRuns: [],
   lastStreamMetrics: null,
   toolsEnabled: true,
@@ -117,6 +128,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   startStreaming: (input) =>
     set({
       streamingToolRuns: [],
+      retryNotice: null,
       lastStreamMetrics: null,
       streaming: {
         generationId: input.generationId,
@@ -142,6 +154,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     set((state) => {
       if (!state.streaming) return state;
       return {
+        retryNotice: null,
         streaming: {
           ...state.streaming,
           status: 'streaming',
@@ -154,6 +167,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     set((state) => {
       if (!state.streaming) return state;
       return {
+        retryNotice: null,
         streaming: {
           ...state.streaming,
           status: 'streaming',
@@ -165,10 +179,12 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     }),
   applyUsage: (usage) =>
     set((state) => (state.streaming ? { streaming: { ...state.streaming, usage } } : state)),
+  setRetryNotice: (notice) => set({ retryNotice: notice }),
   finishStreaming: (input) =>
     set((state) => {
       if (!state.streaming) return state;
       return {
+        retryNotice: null,
         streaming: {
           ...state.streaming,
           status: 'done',
@@ -185,9 +201,11 @@ export const useChatStore = create<ChatStoreState>((set) => ({
     }),
   failStreaming: (error) =>
     set((state) =>
-      state.streaming ? { streaming: { ...state.streaming, status: 'error', error } } : state,
+      state.streaming
+        ? { retryNotice: null, streaming: { ...state.streaming, status: 'error', error } }
+        : state,
     ),
-  clearStreaming: () => set({ streaming: null, streamingToolRuns: [] }),
+  clearStreaming: () => set({ streaming: null, streamingToolRuns: [], retryNotice: null }),
   pushStreamingToolRun: (run) =>
     set((state) => ({
       streamingToolRuns: [

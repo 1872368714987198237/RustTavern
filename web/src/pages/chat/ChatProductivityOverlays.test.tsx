@@ -244,6 +244,22 @@ function installApi(options: ApiOptions = {}) {
       compareRequests.push(body ?? {});
       return json({ items: COMPARE_ITEMS });
     }
+    if (method === 'GET' && url.startsWith('/api/v1/backups')) {
+      return json({
+        backups: [
+          {
+            id: 'chat_Alice_20260102-120000.jsonl',
+            scope: 'chat',
+            target: `${CHARACTER}/${FILE}`,
+            character: CHARACTER,
+            chat_file: FILE,
+            created_at: '2026-01-02T12:00:00Z',
+            size_bytes: 2048,
+            reason: 'manual',
+          },
+        ],
+      });
+    }
     if (method === 'GET' && url.startsWith('/api/v1/stream/')) {
       const streamId = url.slice('/api/v1/stream/'.length);
       if (streamId === 's1') {
@@ -423,5 +439,15 @@ describe('ChatPage Wave C productivity wiring', () => {
     await waitFor(() => {
       expect(useChatStore.getState().activeChat?.messages.at(-1)?.mes).toBe('波浪拍岸');
     });
+  });
+
+  it('opens the cold backups drawer from the compact 冷备份 chip', async () => {
+    installApi();
+    renderPage();
+    await waitFor(() => expect(screen.getByText('你好，旅人')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '冷备份' }));
+    const dialog = await screen.findByRole('dialog', { name: '冷备份' });
+    expect(await within(dialog).findByText('manual')).toBeInTheDocument();
   });
 });

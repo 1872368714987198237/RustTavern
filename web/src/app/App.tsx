@@ -5,6 +5,8 @@ import { AppProviders } from '@/app/providers/AppProviders';
 import { DEFAULT_ROUTE, matchRoute, useRoute, type Section } from '@/app/router';
 import { AppShell, type ShellList } from '@/app/layout/AppShell';
 import { CommandPalette } from '@/app/layout/CommandPalette';
+import { RemoteChangeBanner } from '@/app/providers/RemoteChangeBanner';
+import { useGlobalSyncEvents } from '@/app/providers/useGlobalSyncEvents';
 import { ChatListPanel } from '@/pages/chat/ChatListPanel';
 import { ChatPage } from '@/pages/chat/ChatPage';
 
@@ -40,6 +42,7 @@ function Root() {
   const replaceRoute = useUiStore((state) => state.replaceRoute);
   const route = useRoute();
   const known = matchRoute(path) !== null;
+  useGlobalSyncEvents();
 
   // Unknown or missing hash → land on the default route without adding a history entry.
   useEffect(() => {
@@ -61,6 +64,7 @@ export function App() {
     <AppProviders>
       <Root />
       <CommandPalette />
+      <RemoteChangeBanner />
     </AppProviders>
   );
 }

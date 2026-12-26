@@ -1,8 +1,11 @@
 import { Square, ArrowUp } from 'lucide-react';
 import {
+  useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type ClipboardEvent,
+  type CompositionEvent,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -33,9 +36,22 @@ export interface StageComposerProps {
 
 export type StageComposerExtras = Omit<StageComposerProps, 'status' | 'onSend' | 'onStop'>;
 
-const MAX_HEIGHT_PX = 120;
+const MIN_HEIGHT_PX = 44;
+const MAX_HEIGHT_PX = 180;
 
-/** Frosted capsule: auto-growing textarea, Enter sends, Shift+Enter breaks, circular send/stop. */
+function applyHeight(input: HTMLTextAreaElement | null): void {
+  if (!input) return;
+  input.style.height = 'auto';
+  const measured = Number.isFinite(input.scrollHeight) ? input.scrollHeight : 0;
+  // Never collapse to 0px: an empty textarea keeps the comfortable 44px row.
+  input.style.height = `${Math.max(MIN_HEIGHT_PX, Math.min(MAX_HEIGHT_PX, measured))}px`;
+}
+
+/**
+ * Frosted capsule: auto-growing textarea, Enter sends, Shift+Enter breaks,
+ * circular send/stop. The textarea stays permanently mounted and enabled so
+ * mobile IME sessions (Huawei / Android / iOS) are never torn down.
+ */
 export function StageComposer({
   status,
   onSend,
@@ -49,41 +65,70 @@ export function StageComposer({
   onFiles,
   allowEmptySend = false,
 }: StageComposerProps) {
-  const [internalDraft, setInternalDraft] = useState('');
+  const controlled = value !== undefined;
+  // Local buffer mirrors controlled `value` outside IME composition so mobile
+  // composition text is never clobbered by a stale parent render.
+  const [localValue, setLocalValue] = useState(value ?? '');
   const [dropActive, setDropActive] = useState(false);
+  const isComposingRef = useRef(false);
   const innerRef = useRef<HTMLTextAreaElement>(null);
   const inputRef = textareaRef ?? innerRef;
-  const controlled = value !== undefined;
-  const draft = controlled ? value : internalDraft;
   const streaming = status === 'streaming';
-  const canSend = !streaming && (draft.trim().length > 0 || allowEmptySend);
+  const canSend = !streaming && (localValue.trim().length > 0 || allowEmptySend);
+
+  useEffect(() => {
+    if (!controlled) return;
+    if (isComposingRef.current) return;
+    if (localValue !== value) setLocalValue(value);
+  }, [controlled, localValue, value]);
+
+  useEffect(() => {
+    applyHeight(inputRef.current);
+  }, [inputRef, localValue]);
 
   function updateDraft(next: string, cursor: number) {
-    if (!controlled) setInternalDraft(next);
+    setLocalValue(next);
     onValueChange?.(next, cursor);
   }
 
   function submit() {
-    const text = draft.trim();
-    if (streaming || (!text && !allowEmptySend)) return;
+    if (streaming || isComposingRef.current) return;
+    const text = localValue.trim();
+    if (!text && !allowEmptySend) return;
     onSend?.(text);
-    if (!controlled) setInternalDraft('');
-    if (inputRef.current) inputRef.current.style.height = '';
+    if (!controlled) setLocalValue('');
+    applyHeight(inputRef.current);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    // `isComposing`: Enter that confirms an IME candidate must not send.
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    // Enter that confirms an IME candidate (including keyCode 229) must not send.
+    const composing =
+      event.nativeEvent.isComposing || isComposingRef.current || event.keyCode === 229;
+    if (event.key === 'Enter' && !event.shiftKey && !composing) {
       event.preventDefault();
       submit();
     }
   }
 
-  function autoGrow() {
-    const input = inputRef.current;
-    if (!input) return;
-    input.style.height = 'auto';
-    input.style.height = `${Math.min(input.scrollHeight, MAX_HEIGHT_PX)}px`;
+  function onChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    const next = event.target.value;
+    setLocalValue(next);
+    if (!isComposingRef.current) {
+      onValueChange?.(next, event.target.selectionStart ?? next.length);
+    }
+    applyHeight(event.target);
+  }
+
+  function onCompositionStart() {
+    isComposingRef.current = true;
+  }
+
+  function onCompositionEnd(event: CompositionEvent<HTMLTextAreaElement>) {
+    isComposingRef.current = false;
+    const input = event.currentTarget;
+    const next = input.value;
+    updateDraft(next, input.selectionStart ?? next.length);
+    applyHeight(input);
   }
 
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -134,12 +179,13 @@ export function StageComposer({
           enterKeyHint="send"
           aria-label="输入消息"
           placeholder={placeholder}
-          value={draft}
-          onChange={(event) => {
-            updateDraft(event.target.value, event.target.selectionStart ?? event.target.value.length);
-            autoGrow();
-          }}
+          value={localValue}
+          disabled={false}
+          readOnly={false}
+          onChange={onChange}
           onKeyDown={onKeyDown}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
           onPaste={onPaste}
         />
         {streaming ? (

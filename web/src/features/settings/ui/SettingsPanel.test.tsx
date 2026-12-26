@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
   getVariables: vi.fn(),
   putGlobalVariables: vi.fn(),
   getHealth: vi.fn(),
+  importCherryStudio: vi.fn(),
 }));
 
 const getSettingsMock = vi.mocked(getSettings);

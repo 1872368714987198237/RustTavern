@@ -79,6 +79,9 @@ export function useChatComposer({ onSend }: UseChatComposerOptions): ChatCompose
         toast.warning('斜杠命令不支持附件', { description: '请先移除附件再执行命令。' });
         return;
       }
+      // Clear any pending caret restore from slash insertion; the textarea is
+      // never unmounted, so it keeps its IME session across sends.
+      pendingCursorRef.current = null;
       setDraft('');
       setCursor(0);
       setAttachments([]);

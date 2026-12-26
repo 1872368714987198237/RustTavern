@@ -74,6 +74,7 @@ export function ChatPage() {
       onOpenSearch={productivity.openSearch}
       onOpenBranches={productivity.openBranches}
       onOpenCompare={productivity.openCompare}
+      onOpenBackups={productivity.openBackups}
       onExport={productivity.onExport}
     />
   );

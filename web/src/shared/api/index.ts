@@ -1,9 +1,11 @@
 export {
   API_BASE,
   ApiError,
+  CLIENT_ID_HEADER,
   buildUrl,
   del,
   get,
+  getClientId,
   isApiError,
   patch,
   pathSegment,

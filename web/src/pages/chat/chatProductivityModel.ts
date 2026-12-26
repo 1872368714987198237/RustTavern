@@ -39,6 +39,7 @@ export interface ChatProductivity {
   searchOpen: boolean;
   branchesOpen: boolean;
   compareOpen: boolean;
+  backupsOpen: boolean;
   branchBusy: boolean;
   openSearch: () => void;
   closeSearch: () => void;
@@ -46,6 +47,8 @@ export interface ChatProductivity {
   closeBranches: () => void;
   openCompare: () => void;
   closeCompare: () => void;
+  openBackups: () => void;
+  closeBackups: () => void;
   onSearch: (query: string, scope: ChatSearchScope) => Promise<ChatSearchHit[]>;
   onSelectHit: (hit: ChatSearchHit) => void;
   onSelectBranch: (fileName: string) => void;
