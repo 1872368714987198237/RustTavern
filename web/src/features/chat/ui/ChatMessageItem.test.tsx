@@ -177,6 +177,41 @@ describe('ChatMessageItem', () => {
     expect(onSaveMessage).toHaveBeenCalledWith(0, expect.objectContaining({ mes: 'edited text' }));
   });
 
+  it('renders stored image and text attachments with a lightbox preview', async () => {
+    const message: ChatMessage = {
+      ...assistantMessage,
+      extra: {
+        attachments: [
+          {
+            id: 'img-1',
+            kind: 'image',
+            name: 'shot.png',
+            mime_type: 'image/png',
+            data_url: 'data:image/png;base64,AAAA',
+          },
+          {
+            id: 'txt-1',
+            kind: 'text',
+            name: 'notes.md',
+            mime_type: 'text/markdown',
+            text_content: 'my attached note',
+          },
+        ],
+      },
+    };
+    renderItem({ message });
+
+    expect(await screen.findByText('notes.md')).toBeInTheDocument();
+    expect(screen.getByText('my attached note')).toBeInTheDocument();
+    const thumb = screen.getByRole('button', { name: '查看图片 shot.png' });
+    fireEvent.click(thumb);
+    const dialog = screen.getByRole('dialog', { name: '图片预览' });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByAltText('shot.png')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '图片预览' })).not.toBeInTheDocument();
+  });
+
   it('shows 取消隐藏 for hidden messages', async () => {
     const onToggleHidden = vi.fn();
     renderItem({

@@ -4,6 +4,7 @@ import { useUiStore } from '@/shared/model/uiStore';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { DEFAULT_ROUTE, matchRoute, useRoute, type Section } from '@/app/router';
 import { AppShell, type ShellList } from '@/app/layout/AppShell';
+import { CommandPalette } from '@/app/layout/CommandPalette';
 import { ChatListPanel } from '@/pages/chat/ChatListPanel';
 import { ChatPage } from '@/pages/chat/ChatPage';
 
@@ -59,6 +60,7 @@ export function App() {
   return (
     <AppProviders>
       <Root />
+      <CommandPalette />
     </AppProviders>
   );
 }

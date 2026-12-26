@@ -12,6 +12,7 @@ import {
   type ChatMessage,
   type SlashEffect,
 } from '@/entities/chat';
+import type { ChatAttachment } from '@/generated';
 import { toast, type ToastKind } from '@/shared/model/uiStore';
 import { branchChat, errorMessage, executeSlash } from '../api';
 import { useChatStore } from './chatStore';
@@ -36,7 +37,7 @@ export interface ChatActions {
   selectSwipe: (index: number, swipeId: number) => Promise<void>;
   generateSwipe: () => Promise<void>;
   branchAt: (upto?: number, swipeId?: number) => Promise<void>;
-  sendText: (text: string) => Promise<void>;
+  sendText: (text: string, attachments?: readonly ChatAttachment[]) => Promise<void>;
   newChat: () => Promise<void>;
 }
 
@@ -151,10 +152,14 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
   );
 
   const sendText = useCallback(
-    async (text: string) => {
+    async (text: string, attachments: readonly ChatAttachment[] = []) => {
       const trimmed = text.trim();
-      if (!trimmed || !character) return;
+      if ((!trimmed && attachments.length === 0) || !character) return;
       if (trimmed.startsWith('/')) {
+        if (attachments.length > 0) {
+          toast.warning('斜杠命令不支持附件', { description: '请先移除附件再执行命令。' });
+          return;
+        }
         try {
           const response = await executeSlash({
             character,
@@ -193,7 +198,11 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
         toast.warning('尚未选择对话', { description: '请先新建或选择一个对话。' });
         return;
       }
-      await startGeneration({ operation: 'normal', text: trimmed });
+      await startGeneration({
+        operation: 'normal',
+        ...(trimmed ? { text: trimmed } : {}),
+        ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      });
     },
     [character, fileName, userName, preset, queryClient, startGeneration],
   );

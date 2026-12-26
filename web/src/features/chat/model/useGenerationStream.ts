@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage } from '@/entities/chat';
+import type { ChatAttachment } from '@/generated';
 import { sseMessages } from '@/shared/api';
 import { toast } from '@/shared/model/uiStore';
 import {
@@ -33,6 +34,7 @@ export interface StartGenerationInput {
   operation?: GenerationOperation;
   text?: string;
   quietPrompt?: string;
+  attachments?: ChatAttachment[];
 }
 
 /** Where the streamed text belongs: a new trailing row or the last reply. */
@@ -173,11 +175,13 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
       }
       const operation = input.operation ?? 'normal';
       const text = input.text;
+      const attachments = input.attachments ?? [];
       if (operation !== 'impersonate' && !chat) {
         toast.error('无法生成', { description: '尚未选择聊天。' });
         return null;
       }
-      const target = streamTargetFor(operation, messages, Boolean(text && text.trim().length > 0));
+      const hasUserContent = Boolean(text && text.trim().length > 0) || attachments.length > 0;
+      const target = streamTargetFor(operation, messages, hasUserContent);
       let result: GenerationStartResult;
       try {
         result = await startGeneration({
@@ -187,6 +191,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
           ...(preset ? { preset } : {}),
           operation,
           ...(text ? { text } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
           ...(input.quietPrompt ? { quiet_prompt: input.quietPrompt } : {}),
         });
       } catch (error) {
@@ -195,7 +200,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
       }
       // `start` persists the user message before returning: refetch so the
       // trailing streaming row lines up after that new message.
-      if (operation === 'normal' && chat && text && text.trim().length > 0) {
+      if (operation === 'normal' && chat && hasUserContent) {
         await queryClient
           .refetchQueries({ queryKey: chatKeys.detail(character, chat), exact: true })
           .catch(() => undefined);

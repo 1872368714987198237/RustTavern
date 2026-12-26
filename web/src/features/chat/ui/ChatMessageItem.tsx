@@ -6,6 +6,7 @@ import { Button, IconButton, MessageBubble, Pill } from '@/shared/ui';
 import { splitRenderedHtml, type HtmlSegment } from '../lib/htmlBlocks';
 import { useRenderedMessage } from '../model/useChatQueries';
 import { MessageActionsMenu } from './MessageActionsMenu';
+import { MessageAttachments } from './MessageAttachments';
 import { ReasoningPanel } from './ReasoningPanel';
 import { RenderedHtml } from './RenderedHtml';
 
@@ -145,6 +146,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           tag={message.is_system ? '已隐藏' : undefined}
         >
           {reasoning ? <ReasoningPanel reasoning={reasoning} className="mb-2" /> : null}
+          <MessageAttachments extra={message.extra} />
           {segments ? (
             segments.map((segment, segmentIndex) =>
               segment.kind === 'statusbar' ? (

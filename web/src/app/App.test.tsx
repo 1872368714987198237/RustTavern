@@ -84,6 +84,20 @@ describe('App routing', () => {
     expect(await screen.findByText('还没有角色卡')).toBeInTheDocument();
   });
 
+  it('mounts the command palette globally and opens it from the rail button', async () => {
+    render(<App />);
+    expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const dialog = await screen.findByRole('dialog', { name: '命令面板' });
+    expect(dialog).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: '打开命令面板' })[0]!);
+    expect(await screen.findByRole('dialog', { name: '命令面板' })).toBeInTheDocument();
+  });
+
   it('falls back to the default route for an unknown hash', async () => {
     window.history.replaceState(null, '', '#/nope');
     useUiStore.setState({ route: '/nope' });

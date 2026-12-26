@@ -4,11 +4,13 @@ export {
   branchChat,
   createChat,
   deleteChat,
+  ensureAssistant,
   errorMessage,
   executeSlash,
   getChat,
   listChats,
   listSlashCommands,
+  patchAssistantTopic,
   renderMessage,
   saveChat,
   startGeneration,
@@ -25,6 +27,10 @@ export type {
   GenerationOperation,
   GenerationStartRequest,
   GenerationStartResult,
+  EnsureAssistantRequest,
+  EnsureAssistantResult,
+  PatchAssistantTopicRequest,
+  PatchAssistantTopicResult,
   RenderPlacement,
   RenderRequest,
   RenderResult,
@@ -77,6 +83,36 @@ export type {
 } from './ui/ChatMessageItem';
 export { ChatWorkspace } from './ui/ChatWorkspace';
 export type { ChatWorkspaceProps } from './ui/ChatWorkspace';
+export { AttachmentTray } from './ui/AttachmentTray';
+export type { AttachmentTrayProps } from './ui/AttachmentTray';
+export { ImageLightbox } from './ui/ImageLightbox';
+export type { ImageLightboxProps, LightboxImage } from './ui/ImageLightbox';
+export { MessageAttachments } from './ui/MessageAttachments';
+export type { MessageAttachmentsProps } from './ui/MessageAttachments';
+export { NewAssistantTopicButton } from './ui/NewAssistantTopicButton';
+export type { NewAssistantTopicButtonProps } from './ui/NewAssistantTopicButton';
+export { TopicPromptPopover } from './ui/TopicPromptPopover';
+export type { TopicPromptPopoverProps } from './ui/TopicPromptPopover';
+export {
+  isAssistantCharacter,
+  readAssistantTopic,
+  topicDisplayTitle,
+} from './lib/assistant';
+export type { AssistantTopic } from './lib/assistant';
+export {
+  MAX_ATTACHMENTS,
+  MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
+  extractMessageAttachments,
+  fileToAttachment,
+  filesToAttachments,
+  isImageFile,
+  isSupportedTextFile,
+} from './lib/attachments';
+export type { FilesToAttachmentsResult } from './lib/attachments';
+export { useEnsureAssistantTopic, usePatchAssistantTopic } from './model/useAssistantTopic';
+export { useChatComposer } from './model/useChatComposer';
+export type { UseChatComposerOptions } from './model/useChatComposer';
 export { MessageActionsMenu } from './ui/MessageActionsMenu';
 export type { MessageActionsMenuProps } from './ui/MessageActionsMenu';
 export { PromptInspectDrawer } from './ui/PromptInspectDrawer';

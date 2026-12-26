@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Drawer } from '@/shared/ui/Drawer';
 import { useUiStore } from '@/shared/model/uiStore';
 import { cn } from '@/shared/lib/cn';
+import { OPEN_COMMAND_PALETTE_EVENT } from './CommandPalette';
 import { DesktopNavRail } from './DesktopNavRail';
 import { MobileTabBar } from './MobileTabBar';
 
@@ -35,6 +36,9 @@ function SkipLink() {
 export function AppShell({ list, children }: AppShellProps) {
   const drawerOpen = useUiStore((state) => state.mobileDrawerOpen);
   const closeDrawer = useUiStore((state) => state.closeMobileDrawer);
+  const openPalette = () => {
+    window.dispatchEvent(new CustomEvent(OPEN_COMMAND_PALETTE_EVENT));
+  };
   return (
     <div
       className={cn(
@@ -45,7 +49,7 @@ export function AppShell({ list, children }: AppShellProps) {
       )}
     >
       <SkipLink />
-      <DesktopNavRail />
+      <DesktopNavRail onOpenPalette={openPalette} />
       {list ? (
         <aside aria-label={list.title} className="hidden min-h-0 flex-col border-r border-line bg-panel lg:flex">
           {list.content}
@@ -67,7 +71,7 @@ export function AppShell({ list, children }: AppShellProps) {
           {list.content}
         </Drawer>
       ) : null}
-      <MobileTabBar />
+      <MobileTabBar onOpenPalette={openPalette} />
     </div>
   );
 }

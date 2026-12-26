@@ -5,10 +5,12 @@ import {
   branchChat,
   createChat,
   deleteChat,
+  ensureAssistant,
   executeSlash,
   getChat,
   listChats,
   listSlashCommands,
+  patchAssistantTopic,
   renderMessage,
   saveChat,
   startGeneration,
@@ -95,6 +97,31 @@ describe('chat endpoints', () => {
     expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/generation/branch');
     expect(bodyOf(3)).toEqual({ character: 'Alice', chat: 'Story.jsonl', upto: 2, swipe_id: 1 });
     expect(streamUrl('gen 1/2')).toBe('/api/v1/stream/gen%201%2F2');
+  });
+
+  it('ensures the assistant topic and patches topic settings', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await ensureAssistant({ create_chat: true, title: 'Rust' });
+    await patchAssistantTopic({
+      character: '助手',
+      chat: 'Topic.jsonl',
+      title: '新标题',
+      system_prompt: '你是导师',
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/assistant/ensure');
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+    expect(bodyOf(0)).toEqual({ create_chat: true, title: 'Rust' });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/assistant/topic');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('PATCH');
+    expect(bodyOf(1)).toEqual({
+      character: '助手',
+      chat: 'Topic.jsonl',
+      title: '新标题',
+      system_prompt: '你是导师',
+    });
   });
 
   it('executes slash commands and lists the catalog', async () => {
