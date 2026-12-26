@@ -1,0 +1,47 @@
+/* Components layer so callers can position it with utilities (`absolute inset-0`). */
+@layer components {
+/* Abstract portrait used when a character has no artwork yet. */
+.portrait-art {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  background: linear-gradient(
+    165deg,
+    hsl(var(--hue) 75% 58%) 0%,
+    hsl(calc(var(--hue) + 50) 70% 40%) 55%,
+    hsl(calc(var(--hue) + 90) 55% 20%) 100%
+  );
+}
+
+.portrait-art::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(70% 55% at 30% 18%, rgb(255 255 255 / 32%), transparent 65%);
+}
+
+.portrait-art::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -8%;
+  width: 82%;
+  aspect-ratio: 1 / 1.1;
+  transform: translateX(-50%);
+  border-radius: 48% 48% 0 0 / 70% 70% 0 0;
+  background: linear-gradient(180deg, rgb(14 13 24 / 30%), rgb(14 13 24 / 85%));
+  filter: blur(5px);
+}
+
+.portrait-art > span {
+  position: absolute;
+  left: 50%;
+  top: 16%;
+  width: 34%;
+  aspect-ratio: 1;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgb(20 18 32 / 55%), rgb(14 13 24 / 80%));
+  filter: blur(3px);
+}
+}
