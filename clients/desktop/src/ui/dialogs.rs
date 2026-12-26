@@ -90,7 +90,42 @@ impl AppView {
             Modal::Settings => Some(self.settings_modal(cx)),
             Modal::Backups => Some(self.backups_modal(cx)),
             Modal::CherryImport => Some(self.cherry_modal(cx)),
+            Modal::EditMessage => Some(self.edit_modal(cx)),
         }
+    }
+
+    fn edit_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let body = v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(muted)
+                    .child("编辑这条消息并保存（带 base_hash；其他设备改过会提示冲突）"),
+            )
+            .child(Textarea::new(&self.edit_input))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("cancel-edit-message")
+                            .ghost()
+                            .label("取消")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.editing = None;
+                                view.close_modal(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("save-edit-message")
+                            .primary()
+                            .label("保存")
+                            .on_click(cx.listener(|view, _, _, cx| view.save_edit(cx))),
+                    ),
+            );
+        modal_shell("编辑消息", body, cx)
     }
 
     fn connection_modal(&mut self, cx: &mut Context<Self>) -> AnyElement {

@@ -4,6 +4,7 @@
 pub mod composer;
 pub mod dialogs;
 pub mod interactive;
+pub mod prompt;
 pub mod sidebar;
 pub mod topbar;
 pub mod viewport;
@@ -38,6 +39,9 @@ pub struct AppView {
     pub(super) settings_patch: Entity<TextareaState>,
     pub(super) cherry_path: Entity<InputState>,
     pub(super) cherry_json: Entity<TextareaState>,
+    pub(super) edit_input: Entity<TextareaState>,
+    /// Absolute index of the message being edited.
+    pub(super) editing: Option<usize>,
     pub(super) messages_scroll: VirtualListScrollHandle,
     /// Cached conservative row sizes: stored messages + the live streaming row.
     pub(super) sizes: viewport::SizeCache,
@@ -70,6 +74,7 @@ impl AppView {
         let settings_patch = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12));
         let cherry_path = cx.new(|cx| InputState::new(window, cx).placeholder("备份 JSON 文件路径"));
         let cherry_json = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12));
+        let edit_input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12));
 
         let mut subscriptions = Vec::new();
         // Enter sends, Shift+Enter inserts a newline (native multi-line IME).
@@ -116,6 +121,8 @@ impl AppView {
             settings_patch,
             cherry_path,
             cherry_json,
+            edit_input,
+            editing: None,
             messages_scroll: VirtualListScrollHandle::new(),
             sizes: viewport::SizeCache::default(),
             toggled: HashSet::new(),
@@ -295,6 +302,32 @@ impl AppView {
         }
         cx.notify();
     }
+
+    /// Opens the edit dialog for a stored message (absolute index).
+    pub(super) fn open_edit_modal(
+        &mut self,
+        window: &mut Window,
+        index: usize,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing = Some(index);
+        self.app.modal = Modal::EditMessage;
+        self.edit_input
+            .update(cx, |state, cx| state.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    /// Saves the edit dialog's text through `PUT /api/v1/chats/...` with
+    /// `base_hash`.
+    pub(super) fn save_edit(&mut self, cx: &mut Context<Self>) {
+        let text = self.edit_input.read(cx).value().to_string();
+        if let Some(index) = self.editing.take() {
+            self.app.edit_message(index, text);
+        }
+        self.app.modal = Modal::None;
+        cx.notify();
+    }
 }
 
 impl Render for AppView {
@@ -311,7 +344,9 @@ impl Render for AppView {
             .items_stretch()
             .child(sidebar::render(self, cx))
             .child(viewport::render(self, window, cx));
-        if self.app.panel {
+        if self.app.prompt_panel {
+            body = body.child(prompt::render(self, cx));
+        } else if self.app.panel {
             body = body.child(interactive::render(self, cx));
         }
 
