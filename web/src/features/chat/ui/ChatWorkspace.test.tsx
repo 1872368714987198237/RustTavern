@@ -92,10 +92,10 @@ function setupFetch(options: SetupOptions): void {
     const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : null;
     calls.push({ url, method, body });
 
-    if (method === 'GET' && url === '/api/v1/chats?character=Alice') {
+    if (method === 'GET' && url.startsWith('/api/v1/chats?character=')) {
       return jsonResponse([
         {
-          character_name: 'Alice',
+          character_name: chat.character_name,
           file_name: chat.file_name ?? 'Story.jsonl',
           message_count: chat.messages.length,
           preview: 'Greeting',
@@ -103,21 +103,58 @@ function setupFetch(options: SetupOptions): void {
         },
       ]);
     }
-    if (method === 'GET' && url.startsWith('/api/v1/chats/Alice/')) {
+    if (method === 'GET' && url.startsWith('/api/v1/chats/')) {
       return jsonResponse(chat);
     }
-    if (method === 'PUT' && url.startsWith('/api/v1/chats/Alice/')) {
+    if (method === 'PUT' && url.startsWith('/api/v1/chats/')) {
       const messages = body?.messages;
       if (Array.isArray(messages)) chat = { ...chat, messages: messages as Chat['messages'] };
-      return jsonResponse({ saved: true, file_name: 'Story.jsonl' });
+      return jsonResponse({ saved: true, file_name: chat.file_name ?? 'Story.jsonl' });
     }
-    if (method === 'POST' && url === '/api/v1/chats/Alice') {
+    if (method === 'POST' && /^\/api\/v1\/chats\/[^/]+$/.test(url)) {
       const created: Chat = {
         ...baseChat(),
         file_name: 'New.jsonl',
         messages: [greeting('New greeting')],
       };
       return jsonResponse({ file_name: 'New.jsonl', chat: created });
+    }
+    if (method === 'POST' && url === '/api/v1/assistant/ensure') {
+      return jsonResponse({
+        character: {
+          name: '助手',
+          avatar: '__assistant__.png',
+          description: '通用 AI 对话助手',
+          system_prompt: '默认系统提示词',
+          tags: ['assistant', 'topic'],
+        },
+        chat: 'Topic.jsonl',
+        system_prompt: '默认系统提示词',
+      });
+    }
+    if (method === 'PATCH' && url === '/api/v1/assistant/topic') {
+      return jsonResponse({
+        character: typeof body?.character === 'string' ? body.character : '助手',
+        chat: typeof body?.chat === 'string' ? body.chat : 'Topic.jsonl',
+        title: typeof body?.title === 'string' ? body.title : '',
+        system_prompt: typeof body?.system_prompt === 'string' ? body.system_prompt : '',
+      });
+    }
+    if (method === 'GET' && url === '/api/v1/slash/commands') {
+      return jsonResponse({
+        commands: [
+          {
+            name: 'echo',
+            aliases: [],
+            purpose: 'flow',
+            help: 'Echo text back to the chat.',
+            named: [],
+            unnamed: { name: 'text', help: 'text to print', type: 'string', required: true },
+            embedded: false,
+            own: true,
+          },
+        ],
+      });
     }
     if (method === 'POST' && url === '/api/v1/render') {
       const text = typeof body?.text === 'string' ? body.text : '';
@@ -431,6 +468,129 @@ describe('ChatWorkspace', () => {
       character: 'Alice',
       chat: 'Story.jsonl',
       generation_type: 'normal',
+    });
+  });
+
+  it('pastes an image attachment and sends it with an empty draft', async () => {
+    setupFetch({ chat: baseChat(), frames: [finishFrame] });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    const input = screen.getByRole('textbox', { name: '输入消息' });
+    const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' });
+    fireEvent.paste(input, { clipboardData: { files: [file] } });
+
+    expect(await screen.findByText('shot.png')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '移除附件 shot.png' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/generation/start')).toBe(true));
+    const startCall = calls.find((call) => call.url === '/api/v1/generation/start');
+    expect(startCall?.body).toMatchObject({
+      character: 'Alice',
+      chat: 'Story.jsonl',
+      operation: 'normal',
+      attachments: [
+        expect.objectContaining({
+          kind: 'image',
+          name: 'shot.png',
+          mime_type: 'image/png',
+          data_url: expect.stringMatching(/^data:image\/png;base64,/),
+        }),
+      ],
+    });
+    expect(startCall?.body?.text).toBeUndefined();
+    expect(screen.queryByText('shot.png')).not.toBeInTheDocument();
+    await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
+  });
+
+  it('accepts dropped text files and removes them from the tray', async () => {
+    setupFetch({ chat: baseChat() });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    const dropzone = screen.getByRole('group', { name: '消息输入区' });
+    const file = new File(['hello attachment'], 'note.txt', { type: 'text/plain' });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+    expect(await screen.findByText('note.txt')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 note.txt' }));
+    expect(screen.queryByText('note.txt')).not.toBeInTheDocument();
+  });
+
+  it('shows slash suggestions and inserts the chosen command without sending', async () => {
+    setupFetch({ chat: baseChat(), frames: [finishFrame] });
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    const input = screen.getByRole('textbox', { name: '输入消息' });
+    fireEvent.change(input, { target: { value: '/' } });
+    expect(await screen.findByRole('option', { name: /\/echo/ })).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(input).toHaveValue('/echo ');
+    expect(screen.queryByRole('listbox', { name: '斜杠命令' })).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url === '/api/v1/slash/execute')).toBe(false);
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/slash/execute')).toBe(true));
+  });
+
+  it('creates a pure assistant topic from the empty state', async () => {
+    setupFetch({ chat: baseChat() });
+    renderWorkspace({ character: null, fileName: null });
+
+    fireEvent.click(screen.getByRole('button', { name: '纯助手新话题' }));
+    await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/assistant/ensure')).toBe(true));
+    expect(calls.find((call) => call.url === '/api/v1/assistant/ensure')?.body).toEqual({
+      create_chat: true,
+    });
+    await waitFor(() => expect(useChatStore.getState().activeCharacter).toBe('助手'));
+    expect(useChatStore.getState().activeChatFile).toBe('Topic.jsonl');
+  });
+
+  it('edits the assistant topic title and system prompt', async () => {
+    const topicChat: Chat = {
+      ...baseChat(),
+      character_name: '助手',
+      file_name: 'Topic.jsonl',
+      chat_metadata: {
+        extensions: {
+          rusttavern: {
+            topic_title: 'Rust 学习',
+            assistant_system_prompt: '你是导师',
+          },
+        },
+      },
+      messages: [],
+    };
+    setupFetch({ chat: topicChat });
+    renderWorkspace({ character: '助手', fileName: 'Topic.jsonl' });
+
+    const chip = await screen.findByRole('button', { name: '话题设置' });
+    await waitFor(() => expect(chip).toHaveTextContent('Rust 学习'));
+    fireEvent.click(chip);
+
+    expect(screen.getByRole('textbox', { name: '话题标题' })).toHaveValue('Rust 学习');
+    const promptInput = screen.getByRole('textbox', { name: '专属系统提示词' });
+    expect(promptInput).toHaveValue('你是导师');
+    fireEvent.change(screen.getByRole('textbox', { name: '话题标题' }), {
+      target: { value: '新话题' },
+    });
+    fireEvent.change(promptInput, { target: { value: '你是简洁的助手' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/api/v1/assistant/topic')).toBe(true),
+    );
+    const patchCall = calls.find((call) => call.url === '/api/v1/assistant/topic');
+    expect(patchCall?.method).toBe('PATCH');
+    expect(patchCall?.body).toEqual({
+      character: '助手',
+      chat: 'Topic.jsonl',
+      title: '新话题',
+      system_prompt: '你是简洁的助手',
     });
   });
 

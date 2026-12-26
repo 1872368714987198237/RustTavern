@@ -4,7 +4,7 @@
  * Wire types come from the Rust `ts-rs` exports (`@/generated`).
  */
 
-import { buildUrl, del, get, pathSegment, post, put } from '@/shared/api';
+import { buildUrl, del, get, patch, pathSegment, post, put } from '@/shared/api';
 import type {
   Chat,
   ChatMessage,
@@ -22,6 +22,10 @@ import type {
   SlashExecuteResponse,
 } from '@/entities/chat';
 import type {
+  AssistantEnsureRequest,
+  AssistantEnsureResponse,
+  AssistantTopicPatchRequest,
+  AssistantTopicPatchResponse,
   Calibration,
   CreateChatRequest as GeneratedCreateChatRequest,
   CreateChatResponse,
@@ -128,6 +132,25 @@ export function assemblePrompt(
   signal?: AbortSignal,
 ): Promise<PromptAssembleResult> {
   return post<PromptAssembleResult>('/prompt/assemble', request, { signal });
+}
+
+/* ── Quick Assistant topics ─────────────────────────────────────────────── */
+
+export type EnsureAssistantRequest = AssistantEnsureRequest;
+export type EnsureAssistantResult = AssistantEnsureResponse;
+export type PatchAssistantTopicRequest = AssistantTopicPatchRequest;
+export type PatchAssistantTopicResult = AssistantTopicPatchResponse;
+
+export function ensureAssistant(
+  body: AssistantEnsureRequest = {},
+): Promise<AssistantEnsureResponse> {
+  return post<AssistantEnsureResponse>('/assistant/ensure', body);
+}
+
+export function patchAssistantTopic(
+  body: AssistantTopicPatchRequest,
+): Promise<AssistantTopicPatchResponse> {
+  return patch<AssistantTopicPatchResponse>('/assistant/topic', body);
 }
 
 export function errorMessage(error: unknown): string {

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useRef } from 'react';
 import { PortraitArt } from './PortraitArt';
 import { StageTopBar } from './chat-stage/StageTopBar';
-import { StageComposer } from './chat-stage/StageComposer';
+import { StageComposer, type StageComposerExtras } from './chat-stage/StageComposer';
 import { StageChips, type StageAction } from './chat-stage/StageChips';
 import { useScrollParallax } from './chat-stage/useScrollParallax';
 import './chat-stage.css';
@@ -30,6 +30,8 @@ export interface ChatStageFrameProps {
   /** Optional compact widget in the top bar (e.g. active model/preset pill). */
   topBarExtra?: ReactNode;
   placeholder?: string;
+  /** Extra composer slots: attachments tray, slash popover, controlled draft, file drop/paste. */
+  composer?: StageComposerExtras;
   /** Message list slot. */
   children: ReactNode;
 }
@@ -55,6 +57,7 @@ export function ChatStageFrame({
   chips,
   topBarExtra,
   placeholder,
+  composer,
   children,
 }: ChatStageFrameProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -78,7 +81,13 @@ export function ChatStageFrame({
       <div className="stage-bottom">
         {hint ? <p className="stage-hint">{hint}</p> : null}
         {chips ?? <StageChips onAction={onAction} />}
-        <StageComposer status={status} onSend={onSend} onStop={onStop} placeholder={placeholder} />
+        <StageComposer
+          status={status}
+          onSend={onSend}
+          onStop={onStop}
+          {...composer}
+          placeholder={placeholder ?? composer?.placeholder}
+        />
       </div>
     </section>
   );

@@ -1,6 +1,7 @@
 import {
   ChatSidebarList,
   errorMessage,
+  NewAssistantTopicButton,
   useChatStore,
   useCreateChat,
 } from '@/features/chat';
@@ -32,12 +33,19 @@ export function ChatListPanel() {
   }
 
   return (
-    <ChatSidebarList
-      character={character}
-      activeFileName={activeFileName}
-      onSelect={handleSelect}
-      onNewChat={character ? () => void handleNewChat() : undefined}
-      className="h-full"
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="px-3 pt-3">
+        <NewAssistantTopicButton className="w-full" onCreated={closeDrawer} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <ChatSidebarList
+          character={character}
+          activeFileName={activeFileName}
+          onSelect={handleSelect}
+          onNewChat={character ? () => void handleNewChat() : undefined}
+          className="h-full"
+        />
+      </div>
+    </div>
   );
 }

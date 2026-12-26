@@ -1,17 +1,21 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { MessageSquare } from 'lucide-react';
 import { chatDisplayName, messageSwipeId, type ChatMessage } from '@/entities/chat';
-import { Button, ChatStageFrame, Drawer, EmptyState, Spinner } from '@/shared/ui';
-import { errorMessage } from '../api';
+import { ChatStageFrame, Drawer } from '@/shared/ui';
+import { isAssistantCharacter } from '../lib/assistant';
 import { useChatStore, type ChatHostContext } from '../model/chatStore';
 import { useChatActions } from '../model/useChatActions';
+import { useChatComposer } from '../model/useChatComposer';
 import { useChatDetails, useChatList } from '../model/useChatQueries';
 import { useChatWorkspaceSync } from '../model/useChatWorkspaceSync';
 import { useGenerationStream } from '../model/useGenerationStream';
+import { AttachmentTray } from './AttachmentTray';
+import { ChatEmptyStates } from './ChatEmptyStates';
 import { ChatMessageList, type MessageActionHandlers, type RenderHtmlBlock } from './ChatMessageList';
 import { ChatQuickActions } from './ChatQuickActions';
 import { ChatSidebarList } from './ChatSidebarList';
 import { PromptInspectDrawer } from './PromptInspectDrawer';
+import { SlashAutocomplete } from './SlashAutocomplete';
+import { TopicPromptPopover } from './TopicPromptPopover';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
 
@@ -40,8 +44,7 @@ export interface ChatWorkspaceProps {
 
 /**
  * Full chat workspace: stage frame, virtualized messages, composer send/slash,
- * quick action chips, history drawer and prompt inspector. No cross-feature
- * imports; statusbar HTML blocks arrive through `renderHtmlBlock`.
+ * attachments, quick action chips, history drawer and prompt inspector.
  */
 export function ChatWorkspace({
   character,
@@ -90,6 +93,9 @@ export function ChatWorkspace({
     onChatSelected,
     startGeneration: stream.start,
   });
+  const composer = useChatComposer({
+    onSend: (text, attachments) => actions.sendText(text, attachments),
+  });
 
   useChatWorkspaceSync({
     character,
@@ -124,6 +130,23 @@ export function ChatWorkspace({
     () => messages.some((message) => !message.is_user && !message.is_system),
     [messages],
   );
+  const assistantCharacter = isAssistantCharacter(character);
+  const showTopic = assistantCharacter && Boolean(activeFileName);
+  const topExtras =
+    topBarExtra || showTopic ? (
+      <>
+        {topBarExtra}
+        {showTopic && character && activeFileName ? (
+          <TopicPromptPopover
+            key={`${character}:${activeFileName}`}
+            character={character}
+            chat={activeFileName}
+            metadata={chat?.chat_metadata}
+          />
+        ) : null}
+      </>
+    ) : undefined;
+
   const chips = (
     <ChatQuickActions
       busy={busy}
@@ -139,67 +162,30 @@ export function ChatWorkspace({
     />
   );
 
-  let content: ReactNode;
-  if (!character) {
-    content = (
-      <div className="flex flex-1 items-center justify-center">
-        <EmptyState title="尚未选择角色" description="选择一个角色后即可开始对话。" />
-      </div>
-    );
-  } else if (!activeFileName) {
-    content =
-      !isControlled && autoSelectFirst && listQuery.isPending ? (
-        <div className="flex flex-1 items-center justify-center" aria-label="正在加载聊天列表">
-          <Spinner className="size-5 text-fg-muted" />
-        </div>
-      ) : (
-        <div className="flex flex-1 items-center justify-center">
-          <EmptyState
-            icon={<MessageSquare size={22} aria-hidden="true" />}
-            title="还没有对话"
-            description="新建一段对话，角色卡的开场白会自动写入。"
-            action={
-              <Button pending={actions.isSaving} onClick={() => void actions.newChat()}>
-                新建对话
-              </Button>
-            }
-          />
-        </div>
-      );
-  } else if (chatQuery.isPending) {
-    content = (
-      <div className="flex flex-1 items-center justify-center" aria-label="正在加载聊天">
-        <Spinner className="size-5 text-fg-muted" />
-      </div>
-    );
-  } else if (chatQuery.isError) {
-    content = (
-      <div className="flex flex-1 items-center justify-center">
-        <EmptyState
-          title="聊天加载失败"
-          description={errorMessage(chatQuery.error)}
-          action={
-            <Button size="sm" variant="secondary" onClick={() => void chatQuery.refetch()}>
-              重试
-            </Button>
-          }
-        />
-      </div>
-    );
-  } else {
-    content = (
-      <ChatMessageList
-        character={character}
-        chatFileName={activeFileName}
-        messages={messages}
-        userName={resolvedUserName}
-        preset={preset}
-        renderHtmlBlock={renderHtmlBlock}
-        actions={messageActions}
-        actionsDisabled={stream.isStreaming || actions.isSaving}
-      />
-    );
-  }
+  const showList = Boolean(character && activeFileName && !chatQuery.isPending && !chatQuery.isError);
+  const content = showList ? (
+    <ChatMessageList
+      character={character!}
+      chatFileName={activeFileName!}
+      messages={messages}
+      userName={resolvedUserName}
+      preset={preset}
+      renderHtmlBlock={renderHtmlBlock}
+      actions={messageActions}
+      actionsDisabled={stream.isStreaming || actions.isSaving}
+    />
+  ) : (
+    <ChatEmptyStates
+      character={character}
+      activeFileName={activeFileName}
+      listPending={!isControlled && autoSelectFirst && listQuery.isPending}
+      chatPending={chatQuery.isPending}
+      chatError={chatQuery.error}
+      saving={actions.isSaving}
+      onNewChat={() => void actions.newChat()}
+      onRetry={() => void chatQuery.refetch()}
+    />
+  );
 
   return (
     <>
@@ -209,14 +195,27 @@ export function ChatWorkspace({
         tag={characterTag}
         backgroundUrl={backgroundUrl}
         status={stream.isStreaming ? 'streaming' : 'idle'}
-        onSend={(text) => void actions.sendText(text)}
+        onSend={composer.send}
         onStop={() => void stream.abort()}
         onMenu={onMenu}
         onOpenHistory={character ? () => setHistoryOpen(true) : undefined}
         onNewChat={character ? () => void actions.newChat() : undefined}
         hint={stream.isStreaming ? '正在生成，可随时停止…' : undefined}
         chips={chips}
-        topBarExtra={topBarExtra}
+        topBarExtra={topExtras}
+        composer={{
+          above: (
+            <>
+              <AttachmentTray attachments={composer.attachments} onRemove={composer.removeAttachment} onAddFiles={composer.addFiles} />
+              <SlashAutocomplete value={composer.draft} cursor={composer.cursor} textareaRef={composer.textareaRef} onInsert={composer.insertSlash} />
+            </>
+          ),
+          value: composer.draft,
+          onValueChange: composer.setValue,
+          textareaRef: composer.textareaRef,
+          onFiles: composer.addFiles,
+          allowEmptySend: composer.attachments.length > 0,
+        }}
       >
         {content}
       </ChatStageFrame>

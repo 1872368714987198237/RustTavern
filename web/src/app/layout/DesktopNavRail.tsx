@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { MessageCircle, Plug, Settings, Sparkles, Users, type LucideIcon } from 'lucide-react';
+import { MessageCircle, Plug, Search, Settings, Sparkles, Users, type LucideIcon } from 'lucide-react';
 import { sectionHref, useSection, type Section } from '@/app/router';
 import { cn } from '@/shared/lib/cn';
 
@@ -49,8 +49,12 @@ function NavAnchor({
   );
 }
 
-/** Slim desktop rail: brand mark, sections, settings pinned at the bottom. */
-export function DesktopNavRail() {
+export interface DesktopNavRailProps {
+  onOpenPalette?: () => void;
+}
+
+/** Slim desktop rail: brand mark, sections, palette, settings pinned at the bottom. */
+export function DesktopNavRail({ onOpenPalette }: DesktopNavRailProps) {
   const section = useSection();
   return (
     <nav aria-label="主导航" className="hidden min-h-0 flex-col items-center gap-1 border-r border-line bg-panel py-3 lg:flex">
@@ -67,6 +71,18 @@ export function DesktopNavRail() {
           <Icon size={20} strokeWidth={1.75} />
         </NavAnchor>
       ))}
+      {onOpenPalette ? (
+        <button
+          type="button"
+          aria-label="打开命令面板"
+          title="命令面板 (⌘K)"
+          onClick={onOpenPalette}
+          className="mt-1 flex h-9 w-12 items-center justify-center gap-0.5 rounded-xl border border-line text-[0.6875rem] font-medium text-fg-muted transition-colors hover:bg-white/6 hover:text-fg"
+        >
+          <Search size={13} aria-hidden="true" />
+          ⌘K
+        </button>
+      ) : null}
       <div className="flex-1" />
       <NavAnchor href={sectionHref('settings')} current={section === 'settings'} label="设置">
         <Settings size={20} strokeWidth={1.75} />
