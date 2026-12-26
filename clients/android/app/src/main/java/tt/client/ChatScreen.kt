@@ -1,6 +1,8 @@
 package tt.client
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
+import kotlinx.coroutines.delay
 
 /**
  * The chat: top bar with quick-switch / interactive triggers, a lazy message
@@ -56,6 +61,7 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
     var draft by remember { mutableStateOf("") }
     var showQuickSwitch by remember { mutableStateOf(false) }
     var showInteractive by remember { mutableStateOf(false) }
+    var showBackups by remember { mutableStateOf(false) }
 
     // An impersonated reply comes back as a draft.
     val pending = vm.pendingDraft
@@ -77,6 +83,7 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
             onSettings = onSettings,
             onQuickSwitch = { showQuickSwitch = true },
             onInteractive = { showInteractive = true },
+            onBackups = { showBackups = true },
         )
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
             itemsIndexed(
@@ -115,6 +122,9 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
             }
             item { Spacer(Modifier.height(12.dp)) }
         }
+        vm.retryNotice?.let { notice ->
+            RetryBanner(notice = notice, onStop = vm::abort)
+        }
         WidgetEventQueueBar(
             events = vm.interactiveState?.widgetEvents.orEmpty(),
             mode = vm.interactiveState?.reactionMode ?: ReactionMode.QUEUE,
@@ -139,6 +149,9 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
     if (showInteractive) {
         InteractiveSheet(vm = vm, onDismiss = { showInteractive = false })
     }
+    if (showBackups) {
+        BackupsSheet(vm = vm, onDismiss = { showBackups = false })
+    }
 }
 
 @Composable
@@ -148,6 +161,7 @@ private fun TopBar(
     onSettings: () -> Unit,
     onQuickSwitch: () -> Unit,
     onInteractive: () -> Unit,
+    onBackups: () -> Unit,
 ) {
     Row(
         Modifier
@@ -198,6 +212,9 @@ private fun TopBar(
         )
         Spacer(Modifier.width(4.dp))
         InteractiveButton(onClick = onInteractive)
+        IconButton(onClick = onBackups) {
+            Icon(Icons.Filled.CloudUpload, contentDescription = "冷备份")
+        }
         IconButton(onClick = onSettings) {
             Icon(Icons.Filled.Settings, contentDescription = "设置")
         }
@@ -208,7 +225,7 @@ private fun TopBar(
 private fun Pill(text: String, onClick: () -> Unit) {
     Row(
         Modifier
-            .widthIn(max = 150.dp)
+            .widthIn(max = 120.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AccentSoft)
             .clickable(onClick = onClick)
@@ -245,6 +262,59 @@ private fun InteractiveButton(onClick: () -> Unit) {
         Text("🎲", fontSize = 14.sp)
         Spacer(Modifier.width(3.dp))
         Text("互动", fontSize = 12.sp, color = TextMain)
+    }
+}
+
+@Composable
+private fun RetryBanner(notice: RetryNotice, onStop: () -> Unit) {
+    var nowMs by remember(notice) { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(notice) {
+        while (true) {
+            nowMs = SystemClock.elapsedRealtime()
+            if (retryRemainingMs(notice, nowMs) <= 0L) break
+            delay(100)
+        }
+    }
+    val remaining = retryRemainingMs(notice, nowMs)
+    val countdown = String.format(Locale.US, "%.1f", remaining / 1000.0)
+    val reason = notice.reason.trim().ifEmpty { "等待重试" }
+    val attemptLabel = if (notice.maxRetries > 0) {
+        "第 ${notice.attempt}/${notice.maxRetries} 次重试"
+    } else {
+        "第 ${notice.attempt} 次重试"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(NatGoldSoft)
+            .border(1.dp, NatGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⟳", color = NatGold, fontSize = 14.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "$attemptLabel · $reason · ${countdown}s 后自动重试",
+            color = NatGold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "停止",
+            color = NatGold,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(NatGold.copy(alpha = 0.18f))
+                .clickable(onClick = onStop)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -290,15 +360,24 @@ private fun Composer(
                 .background(Panel)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
+            // Never toggle `enabled` or remount this field: doing so detaches
+            // the HarmonyOS/Android IME session and breaks typing after
+            // select-all + delete on Chinese keyboards.
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
+                enabled = true,
+                modifier = Modifier.fillMaxWidth(),
                 textStyle = TextStyle(color = TextMain, fontSize = 15.sp),
                 cursorBrush = SolidColor(Accent),
                 maxLines = 6,
                 decorationBox = { inner ->
-                    if (value.isEmpty()) Text("说点什么…  （/ 触发斜杠命令）", color = Muted, fontSize = 15.sp)
-                    inner()
+                    Box {
+                        if (value.isEmpty()) {
+                            Text("说点什么…  （/ 触发斜杠命令）", color = Muted, fontSize = 15.sp)
+                        }
+                        inner()
+                    }
                 },
             )
         }

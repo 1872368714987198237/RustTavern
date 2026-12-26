@@ -493,7 +493,7 @@ private fun ToolsTab(vm: ChatViewModel) {
         }
         Switch(
             checked = vm.enableTools,
-            onCheckedChange = vm::setEnableTools,
+            onCheckedChange = vm::updateEnableTools,
             colors = SwitchDefaults.colors(checkedTrackColor = Accent),
         )
     }

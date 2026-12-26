@@ -119,7 +119,8 @@ class InteractiveModelsTest {
         assertEquals("e1", state.pendingEvents[0].id)
         val consumed = state.withConsumed(setOf("e1"))
         assertTrue(consumed.pendingEvents.isEmpty())
-        assertEquals(1, consumed.widgetEvents.count { it.consumed })
+        // e2 was already consumed in the fixture; marking e1 keeps both flags.
+        assertEquals(2, consumed.widgetEvents.count { it.consumed })
     }
 
     @Test

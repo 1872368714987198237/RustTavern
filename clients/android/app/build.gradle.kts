@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "tt.client"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "tt.client"
@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "2.2.0"
     }
 
     buildTypes {

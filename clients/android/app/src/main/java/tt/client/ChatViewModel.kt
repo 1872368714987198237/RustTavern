@@ -2,6 +2,7 @@ package tt.client
 
 import android.app.Application
 import android.os.Handler
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +38,17 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         private set
     var presets by mutableStateOf<List<String>>(emptyList())
         private set
+    var retryNotice by mutableStateOf<RetryNotice?>(null)
+        private set
+
+    var backups by mutableStateOf<List<ColdBackup>>(emptyList())
+        private set
+    var backupsLoading by mutableStateOf(false)
+        private set
+    var backupsBusy by mutableStateOf(false)
+        private set
+    var backupsError by mutableStateOf<String?>(null)
+        private set
 
     var connectionsOverview by mutableStateOf<ConnectionsOverview?>(null)
         private set
@@ -70,13 +82,25 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     private var client = RustTavernApiClient(connection)
     private var stream: Call? = null
+    private var events: Call? = null
+    private var eventsReconnect: Runnable? = null
+    private var eventsToken = 0
+    private var eventsFailures = 0
+    private var hostActive = false
+    private var backupsLoaded = false
     private var autoReaction: Runnable? = null
     private var lanSession: LanDiscovery.Session? = null
 
+    init {
+        connect()
+    }
+
     fun saveConnection(next: Connection) {
         val serverChanged = next.base != connection.base
+        stopEvents()
         stream?.cancel()
         stream = null
+        retryNotice = null
         cancelAutoReaction()
         cancelLanScan()
         connection = next
@@ -90,18 +114,23 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
             interactiveState = null
             connectionsOverview = null
             recentDiceRolls = emptyList()
+            backups = emptyList()
+            backupsLoaded = false
+            backupsError = null
         }
         link = Link.OFFLINE
         connect()
     }
 
     fun connect() {
+        stopEvents()
         link = Link.CHECKING
         client.health { result ->
             handler.post {
                 result.fold(
                     onSuccess = {
                         link = Link.ONLINE
+                        if (hostActive) startEvents()
                         loadCharacters()
                         loadPresets()
                         loadSettings()
@@ -112,6 +141,85 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
                         link = Link.OFFLINE
                         error = it.message
                     },
+                )
+            }
+        }
+    }
+
+    /** Ties the `/api/v1/events` listener to the activity's start/stop. */
+    fun setHostActive(active: Boolean) {
+        hostActive = active
+        if (active) {
+            if (link == Link.ONLINE) startEvents()
+        } else {
+            stopEvents()
+        }
+    }
+
+    /* ── Phase 5: cold backups ─────────────────────────────────────────── */
+
+    fun loadBackups() {
+        if (backupsLoading) return
+        backupsLoading = true
+        client.backups { result ->
+            handler.post {
+                backupsLoading = false
+                result.fold(
+                    onSuccess = {
+                        backups = it
+                        backupsLoaded = true
+                        backupsError = null
+                    },
+                    onFailure = { backupsError = it.message },
+                )
+            }
+        }
+    }
+
+    fun createBackup(request: CreateBackupRequest) {
+        if (backupsBusy) return
+        backupsBusy = true
+        backupsError = null
+        client.createBackup(request) { result ->
+            handler.post {
+                backupsBusy = false
+                result.fold(
+                    onSuccess = { loadBackups() },
+                    onFailure = { backupsError = it.message },
+                )
+            }
+        }
+    }
+
+    fun createBackupForCurrentChat() {
+        val character = selected ?: return showError("先选择角色")
+        val file = chat?.fileName ?: return showError("这个角色还没有聊天")
+        createBackup(
+            CreateBackupRequest(
+                scope = "chat",
+                target = file,
+                character = character.name,
+                chatFile = file,
+                reason = MANUAL_BACKUP_REASON,
+            ),
+        )
+    }
+
+    fun restoreBackup(backupId: String) {
+        if (backupsBusy) return
+        backupsBusy = true
+        backupsError = null
+        client.restoreBackup(backupId) { result ->
+            handler.post {
+                backupsBusy = false
+                result.fold(
+                    onSuccess = {
+                        loadBackups()
+                        loadCharacters()
+                        refreshChatsForSelected()
+                        refreshOpenChat()
+                    },
+                    onFailure = { backupsError = it.message },
                 )
             }
         }
@@ -182,7 +290,7 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         }
     }
 
-    fun setEnableTools(enabled: Boolean) {
+    fun updateEnableTools(enabled: Boolean) {
         enableTools = enabled
         prefs.enableTools = enabled
     }
@@ -412,6 +520,7 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     fun abort() {
         cancelAutoReaction()
+        retryNotice = null
         client.abort(live?.generationId) { result -> onMain(result) { if (!it) error = "没有正在进行的生成" } }
     }
 
@@ -461,6 +570,7 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
 
     override fun onCleared() {
         stream?.cancel()
+        stopEvents()
         cancelAutoReaction()
         cancelLanScan()
         super.onCleared()
@@ -473,14 +583,103 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
         }
     }
 
+    private fun startEvents() {
+        if (!hostActive || events != null || eventsReconnect != null) return
+        val token = ++eventsToken
+        events = client.events(
+            onOpen = {
+                handler.post {
+                    if (token == eventsToken) eventsFailures = 0
+                }
+            },
+            onMessage = { message ->
+                handler.post {
+                    if (token == eventsToken) handleSyncEvent(message)
+                }
+            },
+            onClosed = {
+                handler.post {
+                    if (token == eventsToken) {
+                        events = null
+                        if (hostActive) scheduleEventsReconnect()
+                    }
+                }
+            },
+        )
+    }
+
+    private fun stopEvents() {
+        eventsToken++
+        events?.cancel()
+        events = null
+        eventsReconnect?.let { handler.removeCallbacks(it) }
+        eventsReconnect = null
+        eventsFailures = 0
+    }
+
+    private fun scheduleEventsReconnect() {
+        if (eventsReconnect != null) return
+        eventsFailures += 1
+        val runnable = Runnable {
+            eventsReconnect = null
+            if (hostActive && link == Link.ONLINE) startEvents()
+        }
+        eventsReconnect = runnable
+        handler.postDelayed(runnable, syncReconnectDelayMs(eventsFailures))
+    }
+
+    private fun handleSyncEvent(message: SseMessage) {
+        val changed = parseResourceChanged(message) ?: return
+        if (changed.originClientId == client.clientId) return
+        for (slice in syncSlicesFor(changed.resource)) {
+            when (slice) {
+                SyncSlice.CHARACTERS -> loadCharacters()
+                SyncSlice.CHATS -> {
+                    refreshChatsForSelected()
+                    refreshOpenChat()
+                }
+                SyncSlice.CHAT_MESSAGES -> refreshOpenChat()
+                SyncSlice.SETTINGS -> loadSettings()
+                SyncSlice.CONNECTIONS -> refreshConnections()
+                SyncSlice.PRESETS -> loadPresets()
+                SyncSlice.BACKUPS -> if (backupsLoaded) loadBackups()
+            }
+        }
+    }
+
+    private fun refreshChatsForSelected() {
+        val character = selected ?: return
+        val name = character.name
+        client.chats(name) { result ->
+            onMain(result) { list ->
+                if (selected?.name == name) chats = list
+            }
+        }
+    }
+
+    private fun refreshOpenChat() {
+        val character = selected ?: return
+        val file = chat?.fileName ?: return
+        client.chat(character.name, file) { result ->
+            onMain(result) { loaded ->
+                if (selected?.name == character.name && chat?.fileName == file) {
+                    chat = loaded
+                    refreshInteractive()
+                }
+            }
+        }
+    }
+
     private fun follow(id: String) {
         live = Live(id)
+        retryNotice = null
         stream = client.stream(
             generationId = id,
             onFrame = { frame -> onMain(Result.success(frame)) { applyFrame(it) } },
             onClosed = { result ->
                 handler.post {
                     if (live?.generationId == id) {
+                        retryNotice = null
                         live = null
                         error = if (result.isFailure) {
                             result.exceptionOrNull()?.message ?: "事件流读取失败"
@@ -496,16 +695,33 @@ class ChatViewModel(app: Application) : androidx.lifecycle.AndroidViewModel(app)
     private fun applyFrame(frame: StreamFrame) {
         when (frame) {
             StreamFrame.Started -> Unit
-            is StreamFrame.Delta -> live?.let { current ->
-                live = current.copy(
-                    text = current.text + frame.text,
-                    reasoning = current.reasoning + frame.reasoning,
+            is StreamFrame.Delta -> {
+                retryNotice = null
+                live?.let { current ->
+                    live = current.copy(
+                        text = current.text + frame.text,
+                        reasoning = current.reasoning + frame.reasoning,
+                    )
+                }
+            }
+            is StreamFrame.RetryScheduled -> {
+                live = live?.copy(text = "", reasoning = "", toolRuns = emptyList())
+                retryNotice = RetryNotice(
+                    attempt = frame.attempt,
+                    maxRetries = frame.maxRetries,
+                    delayMs = frame.delayMs,
+                    reason = frame.reason,
+                    scheduledAtMs = SystemClock.elapsedRealtime(),
                 )
             }
             is StreamFrame.ToolCallRequest -> applyToolCallRequest(frame)
             is StreamFrame.ToolResult -> applyToolResult(frame)
-            is StreamFrame.Done -> applyDone(frame)
+            is StreamFrame.Done -> {
+                retryNotice = null
+                applyDone(frame)
+            }
             is StreamFrame.Error -> {
+                retryNotice = null
                 live = null
                 cancelAutoReaction()
                 error = "[${frame.code}] ${frame.message}"
