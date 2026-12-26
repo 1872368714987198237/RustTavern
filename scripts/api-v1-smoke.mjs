@@ -106,6 +106,88 @@ async function main() {
     const withCsrf = await request('/api/v1/characters', { method: 'POST', body: '{}' });
     report('write with the CSRF header reaches the router', withCsrf.status === 405, `HTTP ${withCsrf.status}`);
 
+    // Write routes are exercised only through non-destructive error contracts:
+    // each check fails before any data is written.
+    const badImport = await request('/api/v1/characters/import', {
+        method: 'POST',
+        body: JSON.stringify({ format: 'yaml' }),
+    });
+    const badImportProblem = expectError(badImport, 400, 'bad_request');
+    report('POST /characters/import rejects an unknown format → 400 bad_request', !badImportProblem, badImportProblem ?? '');
+
+    const updateMissingCharacter = await request(`/api/v1/characters/${encode('__no_such_character__')}`, {
+        method: 'PUT',
+        body: JSON.stringify({ description: 'probe' }),
+    });
+    const updateMissingProblem = expectError(updateMissingCharacter, 404, 'not_found');
+    report('PUT /characters/{name} for an unknown card → 404 not_found', !updateMissingProblem, updateMissingProblem ?? '');
+
+    const deleteMissingCharacter = await request(`/api/v1/characters/${encode('__no_such_character__')}?delete_chats=false`, {
+        method: 'DELETE',
+    });
+    const deleteMissingCharacterProblem = expectError(deleteMissingCharacter, 404, 'not_found');
+    report('DELETE /characters/{name} for an unknown card → 404 not_found', !deleteMissingCharacterProblem, deleteMissingCharacterProblem ?? '');
+
+    const createMissingChat = await request(`/api/v1/chats/${encode('__no_such_character__')}`, {
+        method: 'POST',
+        body: '{}',
+    });
+    const createMissingChatProblem = expectError(createMissingChat, 404, 'not_found');
+    report('POST /chats/{character} for an unknown character → 404 not_found', !createMissingChatProblem, createMissingChatProblem ?? '');
+
+    const badSaveChat = await request(`/api/v1/chats/${encode('__no_such_character__')}/${encode('__no_such_chat__.jsonl')}`, {
+        method: 'PUT',
+        body: JSON.stringify({ messages: 'not-an-array' }),
+    });
+    const badSaveChatProblem = expectError(badSaveChat, 400, 'bad_request');
+    report('PUT /chats/{character}/{file} with an invalid body → 400 bad_request', !badSaveChatProblem, badSaveChatProblem ?? '');
+
+    const deleteMissingChat = await request(`/api/v1/chats/${encode('__no_such_character__')}/${encode('__no_such_chat__.jsonl')}`, {
+        method: 'DELETE',
+    });
+    const deleteMissingChatProblem = expectError(deleteMissingChat, 404, 'not_found');
+    report('DELETE /chats/{character}/{file} for an unknown chat → 404 not_found', !deleteMissingChatProblem, deleteMissingChatProblem ?? '');
+
+    const badSettingsPatch = await request('/api/v1/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ patch: [] }),
+    });
+    const badSettingsPatchProblem = expectError(badSettingsPatch, 400, 'bad_request');
+    report('PATCH /settings with a non-object patch → 400 bad_request', !badSettingsPatchProblem, badSettingsPatchProblem ?? '');
+
+    const badVariablesWrite = await request('/api/v1/variables', {
+        method: 'PUT',
+        body: JSON.stringify({ local: { probe: 1 } }),
+    });
+    const badVariablesWriteProblem = expectError(badVariablesWrite, 400, 'bad_request');
+    report('PUT /variables without chat locators → 400 bad_request', !badVariablesWriteProblem, badVariablesWriteProblem ?? '');
+
+    const badWorldInfoWrite = await request(`/api/v1/worldinfo/${encode('__no_such_world__')}`, {
+        method: 'PUT',
+        body: JSON.stringify({}),
+    });
+    const badWorldInfoWriteProblem = expectError(badWorldInfoWrite, 400, 'bad_request');
+    report('PUT /worldinfo/{name} without entries → 400 bad_request', !badWorldInfoWriteProblem, badWorldInfoWriteProblem ?? '');
+
+    const deleteMissingWorldInfo = await request(`/api/v1/worldinfo/${encode('__no_such_world__')}`, {
+        method: 'DELETE',
+    });
+    const deleteMissingWorldInfoProblem = expectError(deleteMissingWorldInfo, 404, 'not_found');
+    report('DELETE /worldinfo/{name} for an unknown book → 404 not_found', !deleteMissingWorldInfoProblem, deleteMissingWorldInfoProblem ?? '');
+
+    const badPresetWrite = await request(`/api/v1/presets/${encode('claude')}/${encode('__no_such_preset__')}`, {
+        method: 'PUT',
+        body: JSON.stringify({ temperature: 0.7 }),
+    });
+    const badPresetWriteProblem = expectError(badPresetWrite, 400, 'bad_request');
+    report('PUT /presets/{type}/{name} with an unknown kind → 400 bad_request', !badPresetWriteProblem, badPresetWriteProblem ?? '');
+
+    const deleteMissingPreset = await request(`/api/v1/presets/${encode('chat_completion')}/${encode('__no_such_preset__')}`, {
+        method: 'DELETE',
+    });
+    const deleteMissingPresetProblem = expectError(deleteMissingPreset, 404, 'not_found');
+    report('DELETE /presets/{type}/{name} for an unknown preset → 404 not_found', !deleteMissingPresetProblem, deleteMissingPresetProblem ?? '');
+
     const characters = await request('/api/v1/characters');
     const characterList = Array.isArray(characters.json) ? characters.json : [];
     report(

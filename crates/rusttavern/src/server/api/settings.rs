@@ -1,4 +1,4 @@
-//! `/api/v1/settings` — both settings documents in one response.
+//! `/api/v1/settings` — both settings documents in one response, plus patching.
 //!
 //! `rusttavern` is this backend's own settings; `sillytavern` is the big
 //! settings document the legacy frontend owns (connections, presets in use,
@@ -8,12 +8,18 @@
 
 use std::sync::Arc;
 
-use axum::extract::State;
 use axum::Json;
-use serde::Serialize;
+use axum::extract::{State, rejection::JsonRejection};
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tt_application::dto::settings_dto::{RustTavernSettingsDto, UserSettingsRevisionDto};
+use tt_application::dto::settings_dto::{
+    RustTavernSettingsDto, UpdateRustTavernSettingsDto, UserSettingsPatchDto,
+    UserSettingsPatchOpDto, UserSettingsRevisionDto,
+};
 
+use super::regex::body_error;
+use crate::app::AppState;
 use crate::server::api::{app_state, log_api, ApiError};
 use crate::server::router::ServerState;
 
@@ -24,29 +30,272 @@ pub struct SettingsResponse {
     pub revision: UserSettingsRevisionDto,
 }
 
+/// `PATCH /api/v1/settings` — patch the SillyTavern document with a JSON merge
+/// patch (`patch`) or explicit ops (`ops`), and/or update RustTavern settings.
+#[derive(Debug, Default, Deserialize)]
+pub struct PatchSettingsRequest {
+    #[serde(default)]
+    pub patch: Option<Value>,
+    #[serde(default)]
+    pub ops: Option<Vec<UserSettingsPatchOpDto>>,
+    #[serde(default)]
+    pub rusttavern: Option<UpdateRustTavernSettingsDto>,
+}
+
 /// `GET /api/v1/settings`
 pub async fn get(State(server): State<Arc<ServerState>>) -> Result<Json<SettingsResponse>, ApiError> {
     log_api("get_settings");
     let state = app_state(&server).await?;
+    read_settings(&state).await.map(Json)
+}
+
+/// `PATCH /api/v1/settings`
+pub async fn patch(
+    State(server): State<Arc<ServerState>>,
+    payload: Result<Json<PatchSettingsRequest>, JsonRejection>,
+) -> Result<Json<SettingsResponse>, ApiError> {
+    log_api("patch_settings");
+    let Json(request) = payload.map_err(body_error)?;
+    let state = app_state(&server).await?;
+    apply_settings_patch(&state, request).await?;
+    read_settings(&state).await.map(Json)
+}
+
+async fn read_settings(state: &AppState) -> Result<SettingsResponse, ApiError> {
     let settings_service = &state.services.settings_service;
     let (rusttavern, legacy) = tokio::join!(
         settings_service.get_rusttavern_settings(),
         settings_service.get_sillytavern_settings()
     );
-    let rusttavern =
-        rusttavern.map_err(|error| ApiError::from(error).with_context("Failed to read RustTavern settings"))?;
+    let rusttavern = rusttavern.map_err(|error| {
+        ApiError::from(error).with_context("Failed to read RustTavern settings")
+    })?;
     let legacy =
         legacy.map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
-    let sillytavern = serde_json::from_str::<Value>(&legacy.settings)
-        .map_err(|error| ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+    let sillytavern = serde_json::from_str::<Value>(&legacy.settings).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             format!("Stored settings are not valid JSON: {error}"),
-        ))?;
+        )
+    })?;
 
-    Ok(Json(SettingsResponse {
+    Ok(SettingsResponse {
         rusttavern,
         sillytavern,
         revision: legacy.rusttavern_settings_revision,
-    }))
+    })
+}
+
+async fn apply_settings_patch(
+    state: &AppState,
+    request: PatchSettingsRequest,
+) -> Result<(), ApiError> {
+    let PatchSettingsRequest {
+        patch,
+        ops,
+        rusttavern,
+    } = request;
+    if patch.is_none() && ops.is_none() && rusttavern.is_none() {
+        return Err(ApiError::bad_request(
+            "PATCH /api/v1/settings requires patch, ops or rusttavern",
+        ));
+    }
+    if patch.is_some() && ops.is_some() {
+        return Err(ApiError::bad_request(
+            "Provide either patch or ops, not both",
+        ));
+    }
+
+    let settings_service = &state.services.settings_service;
+    if patch.is_some() || ops.is_some() {
+        let current = settings_service
+            .get_sillytavern_settings()
+            .await
+            .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))?;
+        let document: Value = serde_json::from_str(&current.settings).map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("Stored settings are not valid JSON: {error}"),
+            )
+        })?;
+        let patch_ops = match patch {
+            Some(patch) => json_merge_patch_ops(&document, &patch)?,
+            None => ops.unwrap_or_default(),
+        };
+        let revision = current.rusttavern_settings_revision;
+        settings_service
+            .save_user_settings_patch(UserSettingsPatchDto {
+                hash_algorithm: revision.hash_algorithm,
+                base_hash: revision.settings_hash,
+                ops: patch_ops,
+            })
+            .await
+            .map_err(|error| ApiError::from(error).with_context("Failed to patch settings"))?;
+    }
+
+    if let Some(rusttavern) = rusttavern {
+        settings_service
+            .update_rusttavern_settings(rusttavern)
+            .await
+            .map_err(|error| {
+                ApiError::from(error).with_context("Failed to update RustTavern settings")
+            })?;
+    }
+    Ok(())
+}
+
+/// Turns an RFC 7396 JSON merge patch into patch operations. Current values
+/// are needed only to skip deleting keys that do not exist (the settings
+/// service rejects deleting a missing path).
+fn json_merge_patch_ops(
+    current: &Value,
+    patch: &Value,
+) -> Result<Vec<UserSettingsPatchOpDto>, ApiError> {
+    if !patch.is_object() {
+        return Err(ApiError::bad_request(
+            "Settings patch must be a JSON object",
+        ));
+    }
+    let mut ops = Vec::new();
+    collect_merge_patch_ops(&mut Vec::new(), Some(current), patch, &mut ops);
+    Ok(ops)
+}
+
+fn collect_merge_patch_ops(
+    path: &mut Vec<String>,
+    current: Option<&Value>,
+    patch: &Value,
+    ops: &mut Vec<UserSettingsPatchOpDto>,
+) {
+    if patch.is_null() {
+        if !path.is_empty() && current.is_some() {
+            ops.push(UserSettingsPatchOpDto::Delete { path: path.clone() });
+        }
+        return;
+    }
+    if let Some(patch_object) = patch.as_object() {
+        if let Some(current_object) = current.and_then(Value::as_object) {
+            for (key, value) in patch_object {
+                path.push(key.clone());
+                collect_merge_patch_ops(path, current_object.get(key), value, ops);
+                path.pop();
+            }
+            return;
+        }
+        let cleaned = merge_patch_value(&Value::Object(serde_json::Map::new()), patch);
+        ops.push(UserSettingsPatchOpDto::Set {
+            path: path.clone(),
+            value: cleaned,
+        });
+        return;
+    }
+    ops.push(UserSettingsPatchOpDto::Set {
+        path: path.clone(),
+        value: patch.clone(),
+    });
+}
+
+fn merge_patch_value(current: &Value, patch: &Value) -> Value {
+    let Value::Object(patch_object) = patch else {
+        return patch.clone();
+    };
+    let mut target = match current {
+        Value::Object(object) => object.clone(),
+        _ => serde_json::Map::new(),
+    };
+    for (key, patch_value) in patch_object {
+        if patch_value.is_null() {
+            target.remove(key);
+        } else {
+            let merged = match target.get(key) {
+                Some(existing) => merge_patch_value(existing, patch_value),
+                None => merge_patch_value(&Value::Null, patch_value),
+            };
+            target.insert(key.clone(), merged);
+        }
+    }
+    Value::Object(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn merge_patch_updates_and_deletes_nested_keys() {
+        let current = json!({
+            "name1": "Bob",
+            "power_user": { "theme": "dark", "keep": true }
+        });
+        let patch = json!({
+            "name1": "Alice",
+            "power_user": { "theme": "light", "keep": null, "missing": null }
+        });
+        let ops = json_merge_patch_ops(&current, &patch).expect("ops");
+        assert_eq!(ops.len(), 3);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            UserSettingsPatchOpDto::Set { path, value }
+                if path == &vec!["name1".to_string()] && value == &json!("Alice")
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            UserSettingsPatchOpDto::Set { path, value }
+                if path == &vec!["power_user".to_string(), "theme".to_string()]
+                    && value == &json!("light")
+        )));
+        // Existing nested key deletion is emitted; missing keys are skipped.
+        // `keep` is present so it gets a Delete; `missing` does not.
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            UserSettingsPatchOpDto::Delete { path }
+                if path == &vec!["power_user".to_string(), "keep".to_string()]
+        )));
+        assert!(!ops.iter().any(|op| matches!(
+            op,
+            UserSettingsPatchOpDto::Delete { path }
+                if path.contains(&"missing".to_string())
+        )));
+    }
+
+    #[test]
+    fn merge_patch_creates_missing_parent_objects() {
+        let current = json!({});
+        let patch = json!({ "extension_settings": { "variables": { "global": { "gold": 3 } } } });
+        let ops = json_merge_patch_ops(&current, &patch).expect("ops");
+        assert_eq!(ops.len(), 1);
+        match &ops[0] {
+            UserSettingsPatchOpDto::Set { path, value } => {
+                assert_eq!(path, &vec!["extension_settings".to_string()]);
+                assert_eq!(value.pointer("/variables/global/gold"), Some(&json!(3)));
+            }
+            other => panic!("unexpected op: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn merge_patch_rejects_non_object_patch() {
+        let error = json_merge_patch_ops(&json!({}), &json!([])).unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn patch_request_parses_patch_ops_and_rusttavern() {
+        let request: PatchSettingsRequest = serde_json::from_value(json!({
+            "patch": { "name1": "Alice" }
+        }))
+        .expect("patch request");
+        assert!(request.patch.is_some());
+        assert!(request.ops.is_none());
+
+        let request: PatchSettingsRequest = serde_json::from_value(json!({
+            "ops": [{ "op": "delete", "path": ["old"] }]
+        }))
+        .expect("ops request");
+        assert_eq!(request.ops.expect("ops").len(), 1);
+    }
 }
