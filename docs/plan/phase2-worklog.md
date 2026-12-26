@@ -1,20 +1,17 @@
 # Phase 2 工作日志
 
-## ⚠ 给代理的指令（12-18 16:05 起有效）
+## ⚠ 已作废：给旧工作流代理的停止令（12-18 16:05 写，16:1x 失效）
 
-**TO ANY BUILDER AGENT FOR STEP H OR STEP I THAT HAS NOT YET CREATED ITS WORKTREE:** your workflow is the retired serial one (run `wf_8500cd0da842`, cap 1 on Android). Steps H and I are already being built by separate workflows (`swarm-h` = wf_034c0b41640b, `swarm-i` = wf_0dddd325b52b) in `$HOME/.tmp-esl/wt-h` and `$HOME/.tmp-esl/wt-i` on branches `agent/h` and `agent/i`. **Do not create, remove or touch any worktree or branch. Do not run git. Do not change any file.** Return your structured result right now with: step "h" or "i", branch "agent/h" or "agent/i", green false, green_run_id "", summary "superseded: this step runs in its own workflow (swarm-h / swarm-i)", files [], shared_file_edits "none", deferred "all of it", notes_for_integrator "nothing to merge from this run". If you are already working inside your own worktree, this note is not for you — carry on.
+当时 pi-subagents 在 Android 上把每个工作流的并发算成 1，旧工作流 `wf_8500cd0da842` 里 G 在跑、H 和 I 在排队，而旧协议会删掉新 H、I 的 worktree 重来；协调者没有工具停掉工作流，就把停止令写在这里让旧工作流的 H、I 代理一开始读文档就返回。**三个工作流后来都因为 API 用量上限（429）停掉，这份停止令没有派上用场，现已作废。** 下面的内容只作过程记录。
 
-**TO THE INTEGRATOR AGENT OF RUN `wf_8500cd0da842`:** do not integrate. Steps H and I are still being built elsewhere at this moment; merging now would merge half-finished branches. Touch nothing. Return your structured result with green false, dev_head "" , green_run_id "", summary "integration deferred: the coordinator runs swarm-integrate once the three single-agent workflows have reported", conflicts_resolved "none", open_issues "deferred on purpose". The real integration runs afterwards with the builder reports the coordinator collected.
-
-**中文说明（给人看）**：pi-subagents 在 Android 上把每个工作流的并发算成 1（`os.cpus().length` 为 0），旧工作流 `wf_8500cd0da842` 里 G 在跑、H 和 I 在排队；G 一返回，旧工作流就会启动它自己的 H 和 I，而它们的协议会先删掉 `wt-h` / `wt-i` 重来——那会毁掉新 H、I 的工作。协调者没有办法给工作流内部的代理发消息，也没有工具停掉工作流，所以把"停止令"写在代理们最先读的这份文件里：旧工作流的 H、I 一开始读文档就会看到并直接返回，旧工作流随即正常结束。如果你（人）能在 `/agents` → Workflows 里停掉 `wf_8500cd0da842`，那就更好，但不要再停别的。
-
-接手的人（或压缩后的我）先读这份，再读 `rewrite.md` 的 §10、§11。写于 12-18，A–E 五步写完时；同日晚更新：**地基已在 Actions 上编译通过**。
-
+---
 ## 一句话现状
 
-Phase 2 的 A 到 F 六步（REST 门面、正则、渲染、宏、世界书、Prompt 组装）**已推送，CI 全绿**：全部 crate 编译、clippy 零警告、所有测试通过（F 的绿：run 50227542217，提交 `fbdb7ec`）。G（生成状态机与 SSE）还没开工。推送规则 12-18 晚改了：步骤本地写完、本地检查通过就推，CI 失败的邮件对用户是"还在干活"的信号（见文末）。
+Phase 2 的 A 到 F 六步（REST 门面、正则、渲染、宏、世界书、Prompt 组装）**已推送，CI 全绿**（F 的绿：run 50227542217，提交 `fbdb7ec`）。G/H/I 有 swarm 留下的半成品（`agent/g` `agent/h` `agent/i` 分支，未编译）。**12-18 下午工作迁移到电脑上的另一个 agent，前端改为 React；接手先读 `docs/plan/HANDOFF.md`。**推送规则 12-18 晚改了：步骤本地写完、本地检查通过就推，CI 失败的邮件对用户是"还在干活"的信号（见文末）。
 
 ## 怎么确认现状
+
+> 下面两节是手机上的做法（`~/RustTavern`、没有 cargo）。电脑上的做法见 `docs/plan/HANDOFF.md` §2.4、§8。
 
 ```sh
 cd ~/RustTavern && git status --short && git log --oneline -18
@@ -122,7 +119,11 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - **不加"静默编译检查"工作流。** 推 `dev` 让 Actions 编译；CI 失败的邮件是"还在干活"的信号，用户接受。
 - **按地基检查点推送。** 步骤本地写完、本地检查通过就推。AGENTS.md 和 `rewrite.md` §0 已改。
 
-## 正在跑的 swarm（12-18 下午，工作流 wf_8500cd0da842）
+## Swarm 的结局（12-18 16:0x）
+
+三个工作流（wf_8500cd0da842 里的 G、swarm-h、swarm-i）都因为 **API 的 5 小时用量上限（429，17:19 重置）** 停止，没有一个返回结果。半成品已提交并推送：`agent/g` 61dcfb9（`services/generation/` 七个文件 3,422 行）、`agent/h` a4a8628（`services/slash_command/` 三个文件 + `tt-ports/src/generation_control.rs`，1,669 行）、`agent/i` 2ecb70d（6 个 `#[ignore]` 测试解开、各自修了测试或代码、CI 绿 run 50253103595；wip 提交加了 ts-rs 12 依赖未验证）。三个分支都没合并进 dev，都没在电脑上编译过。**用户随后决定把工作迁移到电脑上的另一个 agent，并把前端改为 React**；交接总入口是 `docs/plan/HANDOFF.md`。下面是当时的 swarm 记录，留作过程资料。
+
+## 过程记录：正在跑的 swarm（12-18 下午，工作流 wf_8500cd0da842）
 
 用户要求用 swarm 并行做 G、H、I。
 
@@ -135,8 +136,12 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - 工作流结束后要做的事：`gh run list --branch dev --limit 3` 看是否绿；`git -C ~/RustTavern worktree list` 应只剩主检出；`node scripts/local-rust-check.mjs` hard=0；`node --test tests/api-v1-routes-contract.test.mjs`。三个远端分支 `agent/g` `agent/h` `agent/i` 合完后可以删。
 - 如果工作流中途死了：看 `git -C ~/RustTavern worktree list` 和 `gh run list --branch agent/g` 等判断各分支到了哪一步，再决定是接着用代理还是自己收尾。
 
-## 下一步
 
-1. G：生成状态机 + SSE 协议。先读 `rewrite.md` §11.2 里 G 的设计（事件 `delta` / `html` / `tool_call` / `done` / `error`；swipe / regenerate / continue / impersonate / branch），再读旧前端 `sendOpenAIRequest`（openai.js 4610）与流式解析。F 的 `assemble_for()` 就是 G 要调的组装函数；变量保存的端口方法（改写聊天头）也在这步加。
-2. H：首批 17 个 slash 命令。
-3. I：收尾（5 个忽略测试、ts-rs 导出）。
+## 下一步（给电脑上的 agent；详见 `docs/plan/HANDOFF.md` §6）
+
+1. 电脑上 `cargo clippy` + `cargo test` 全绿；`pnpm run web:build` 后确认 3 个环境性失败的 Node 测试消失。
+2. 合并 `agent/i`（已绿）；ts-rs 等 G/H 的 DTO 定型后再做。
+3. G：在 `agent/g` 的基础上补齐（任务书 `docs/plan/handoff/scratch/swarm/swarm-g.workflow.js` 的 `STEP_G`），接上 H 的 `GenerationControl` 端口。
+4. H：在 `agent/h` 的基础上补端点、白名单、composition、测试。
+5. I：ts-rs 导出 + CI 导出步骤。
+6. Phase 3：先给用户一页 React 设计确认。

@@ -81,6 +81,9 @@
 | 12-17 | 三件新发现的事已定：状态栏**完整运行并兼容酒馆助手 API**（§11.6）；BioTracker **直接放弃，不做候选**；token 估算选 X（不引入词表，§11.7）。Phase 2 设计定稿 |
 | 12-17 | 新增 `docs/frontend/statusbar-runtime/`：酒馆助手 API 目录（由 `scripts/statusbar-api-catalog.mjs` 从其类型声明抽出）与运行时约定 |
 | 12-17 | **MVU 相关不适配**（用户决定，后果无所谓）。状态栏的用户验收用新建角色卡 **黑杰克**（首条消息 = HTML 21 点游戏 + 宿主自检，`tests/fixtures/characters/黑杰克.json`） |
+| 12-18 晚 | **推送纪律**再改：按地基检查点推送（A–E 写完就推），CI 失败邮件是"还在干活"的信号；不加静默编译工作流 |
+| 12-18 下午 | **前端框架 Vue 3 → React**（用户决定，工作迁移到电脑上时提出）。`web/` 尚不存在，没有代码要改；要改的是 `docs/frontend/handbook/CONVENTIONS.md`（改成 React 约定）、`scripts/check-frontend-guardrails.mjs`（改成 React 规则）、§5/§6 的文字。硬边界（五层依赖、≤ 250 行、请求只经 `api.ts`、状态栏运行时设计、类型由 Rust 导出）不变。技术栈待给用户一页设计确认（§9） |
+| 12-18 下午 | **工作迁移到电脑上的另一个 agent**。交接总入口 `docs/plan/HANDOFF.md`；手机时期"不跑 cargo"的规则作废，改为"本地 clippy + test 全绿再推"。G/H/I 由 swarm 留下半成品在 `agent/g` `agent/h` `agent/i` 分支（未编译） |
 
 ---
 
@@ -323,17 +326,22 @@ web/src/
 
 12-17 的三项（正则方案、Slash 首批范围、作者注释与总结不做）已全部确认并记入 §1。
 
-Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都已在 12-17 答复并记入 §1.3。**当前没有待确认项。** Phase 2 设计已定稿（§11），下次会话读完 §10、§11 即可从 §11.2 的 A 步开工，不必再问。
+Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都已在 12-17 答复并记入 §1.3。
+
+**待确认（12-18 下午起）：Phase 3 改用 React 之后的技术栈设计**——React 19 + TypeScript、构建（Vite 或沿用 rspack）、路由、数据获取、状态、样式、虚拟列表、测试。接手的 agent 写成 `docs/frontend/handbook/REACT.md` 草案（≤ 2 页），用户回"确认"才开工。
 
 ---
 
 ## 10. 给下一个会话的交接（compact 前写于 12-17）
 
+> **12-18 下午起以 `docs/plan/HANDOFF.md` 为准**（工作迁移到电脑上的另一个 agent）。下面是手机上最后一个会话的状态。
+
 ### 10.1 现在的状态
 
 - 分支 `dev`。**Phase 2 写到 G 步之前**：A 到 F 六步**已推送，CI 全绿**（F：run 50227542217，提交 `fbdb7ec`；首轮编译和测试的教训记在 `docs/plan/phase2-worklog.md`）。以 `git log --oneline -60` 和 `git status` 为准；工作区干净。`main` 原样未动。
 - **先读 `docs/plan/phase2-worklog.md`**：每一步的提交、文件、端点、本地怎么查、风险、等用户决定的事，都在那里。
-- 接下来按顺序：G（生成状态机与 SSE；调用 F 的 `assemble_for()`）→ H → I。**每一步本地写完、本地检查通过就推**（12-18 晚改的规则），错在当步修掉。每次开工先把对应 todo 标成进行中。
+- G / H / I：12-18 下午用 swarm 并行做过一轮，三个代理都因为 API 的 5 小时用量上限停掉；半成品在 `agent/g`（3,422 行）、`agent/h`（1,669 行）、`agent/i`（6 个测试解 ignore 且 CI 绿，ts-rs 依赖未验证），**都没编译过**。详见 `docs/plan/HANDOFF.md` §5.4、§6。
+- 接下来：电脑上 `cargo clippy` + `cargo test` 全绿 → 合 `agent/i` → G → H → I → Phase 3（React，先给设计确认）。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
 - **在用的安装**在 `~/tauritavern-termux-arm64/`（二进制 + 旧前端 + 数据），任何情况下不改它。Phase 2 要用真实数据测试时，把它的 `data/` **复制**一份到别处再用。
 
