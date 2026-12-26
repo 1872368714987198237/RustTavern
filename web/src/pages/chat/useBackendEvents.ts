@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { buildUrl, subscribeEvents } from '@/shared/api';
-import { eventEmitAndWait, tavern_events } from '@/features/statusbar';
+import { eventEmitAndWait } from '@/features/statusbar/lib/eventBus';
+import { tavern_events } from '@/features/statusbar/lib/eventTables';
 
 function parsePayload(data: string): Record<string, unknown> | null {
   try {

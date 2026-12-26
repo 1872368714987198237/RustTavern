@@ -4,7 +4,6 @@ import { useUiStore } from '@/shared/model/uiStore';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { DEFAULT_ROUTE, matchRoute, useRoute, type Section } from '@/app/router';
 import { AppShell, type ShellList } from '@/app/layout/AppShell';
-import { installHostGlobals } from '@/features/statusbar';
 import { ChatListPanel } from '@/pages/chat/ChatListPanel';
 import { ChatPage } from '@/pages/chat/ChatPage';
 
@@ -21,14 +20,6 @@ const PAGES: Record<Section, ComponentType> = {
   connections: ConnectionsPage,
   settings: SettingsPage,
 };
-
-let hostGlobalsInstalled = false;
-
-function ensureHostGlobals(): void {
-  if (hostGlobalsInstalled) return;
-  hostGlobalsInstalled = true;
-  installHostGlobals();
-}
 
 /** The middle column of each section; `undefined` gives the page the full width. */
 function sectionList(section: Section, list: ReactNode): ShellList | undefined {
@@ -65,7 +56,6 @@ function Root() {
 }
 
 export function App() {
-  ensureHostGlobals();
   return (
     <AppProviders>
       <Root />
