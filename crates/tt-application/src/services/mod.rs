@@ -9,6 +9,7 @@ pub mod chat_history_coordinator;
 pub mod chat_payload_commit_service;
 pub mod chat_service;
 pub mod content_service;
+pub mod generation;
 pub mod group_chat_service;
 pub mod group_service;
 mod hashing;
