@@ -652,10 +652,12 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "pre-existing failure, never exercised in CI before the rewrite; triage after the backend slimming: incremental prefix counts diverge from full counts at a fragment boundary"]
     async fn cumulative_prefix_estimates_track_boundary_corpus() {
         let cache_dir = unique_temp_cache_dir();
         let repository = MiktikTokenizerRepository::new(cache_dir.clone());
+        TokenizerRepository::ensure_model_ready(&repository, "claude")
+            .await
+            .expect("tokenizer should prepare");
         let fragments = [
             "",
             "a",
