@@ -385,6 +385,7 @@ pub async fn patch_state(
         if !patch.is_object() {
             return Err(ApiError::bad_request("patch must be a JSON object"));
         }
+        chat_state_service::validate_state_patch(patch).map_err(ApiError::bad_request)?;
         let reason = request
             .reason
             .filter(|value| !value.trim().is_empty())
@@ -464,6 +465,12 @@ pub async fn record_event(
     let chat = non_empty(&request.chat, "chat")?;
     let source = non_empty(&request.source, "source")?;
     let event_name = non_empty(&request.event, "event")?;
+    if let Some(patch) = request.state_patch.as_ref() {
+        if !patch.is_object() {
+            return Err(ApiError::bad_request("state_patch must be a JSON object"));
+        }
+        chat_state_service::validate_state_patch(patch).map_err(ApiError::bad_request)?;
+    }
     let has_patch = request.state_patch.is_some();
 
     let mut interactive = load_state(&state, &character, &chat).await?;
@@ -744,6 +751,49 @@ mod tests {
         assert_eq!(recorded["effective_reaction"], json!("queue"));
         assert_eq!(recorded["state"]["version"], json!(2));
         assert_eq!(recorded["state"]["state"]["clicks"], json!(1));
+
+        let oversized = || json!({ "blob": "x".repeat(chat_state_service::MAX_STATE_PATCH_BYTES) });
+        let (status, rejected) = call(
+            &router,
+            Method::PATCH,
+            "/api/v1/interactive/state",
+            Some(json!({
+                "character": character,
+                "chat": chat,
+                "patch": oversized()
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("maximum"),
+            "{rejected}"
+        );
+
+        let (status, rejected) = call(
+            &router,
+            Method::POST,
+            "/api/v1/interactive/events",
+            Some(json!({
+                "character": character,
+                "chat": chat,
+                "source": "widget",
+                "event": "oversized",
+                "state_patch": oversized()
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("maximum"),
+            "{rejected}"
+        );
 
         // The test profile starts without a preset; give the assembler a
         // minimal prompt order with a chat history so the injection is visible.

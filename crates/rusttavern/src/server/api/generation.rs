@@ -8,7 +8,6 @@
 //! subscribers) and the global feed gets `generation_started`,
 //! `message_updated` and `generation_done`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -61,13 +60,17 @@ impl GenerationSink for HostGenerationSink {
 /// persists whatever they changed when the generation ends.
 struct HostPiToolExecutor {
     interactive: Mutex<ChatInteractiveState>,
+    /// Every `update_state` patch applied during the tool loop, replayed on
+    /// the latest persisted state in `finish()`.
+    patch_log: Mutex<Vec<(Value, String)>>,
+    /// Events that entered the prompt; consumed only after a successful reply.
+    pending_event_ids: Vec<String>,
     messages: Vec<ChatMessage>,
     state: Arc<AppState>,
     events: Arc<EventBus>,
     character: String,
     chat: String,
     enabled: Vec<String>,
-    state_changed: AtomicBool,
 }
 
 impl HostPiToolExecutor {
@@ -106,8 +109,20 @@ impl ToolExecutor for HostPiToolExecutor {
         let mut interactive = self.lock_interactive();
         let mut context = PiToolContext::new(&mut interactive, &self.messages);
         let output = pi_tools::execute_builtin(name, &arguments, &mut context);
-        if context.state_changed {
-            self.state_changed.store(true, Ordering::Release);
+        if output.ok
+            && name == "update_state"
+            && let Some(patch) = arguments.get("patch").filter(|value| value.is_object())
+        {
+            let reason = arguments
+                .get("reason")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("update_state")
+                .to_string();
+            self.patch_log
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((patch.clone(), reason));
         }
         ToolCallOutcome {
             ok: output.ok,
@@ -118,10 +133,41 @@ impl ToolExecutor for HostPiToolExecutor {
     }
 
     async fn finish(&self) -> Result<(), ApplicationError> {
-        if !self.state_changed.swap(false, Ordering::AcqRel) {
+        let patches: Vec<(Value, String)> =
+            std::mem::take(&mut *self.patch_log.lock().unwrap_or_else(PoisonError::into_inner));
+        if patches.is_empty() && self.pending_event_ids.is_empty() {
             return Ok(());
         }
-        let interactive = self.lock_interactive().clone();
+        // Re-read the latest chat and replay only our logged patches and
+        // events onto it, so concurrent state updates are never overwritten.
+        let metadata = self
+            .state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&self.character, &self.chat)
+            .await?;
+        let mut interactive = interactive::interactive_state_from_metadata(&metadata);
+        let mut changed = false;
+        for (patch, reason) in patches {
+            let before_version = interactive.version;
+            chat_state_service::apply_state_patch(
+                &mut interactive,
+                &patch,
+                reason,
+                "pi_tool".to_string(),
+            );
+            changed |= interactive.version != before_version;
+        }
+        if !self.pending_event_ids.is_empty() {
+            let consumed = chat_state_service::consume_widget_events(
+                &mut interactive,
+                Some(&self.pending_event_ids),
+            );
+            changed |= !consumed.is_empty();
+        }
+        if !changed {
+            return Ok(());
+        }
         interactive::persist_interactive_state(&self.state, &self.character, &self.chat, &interactive)
             .await?;
         interactive::publish_state_updated(
@@ -132,6 +178,15 @@ impl ToolExecutor for HostPiToolExecutor {
         );
         Ok(())
     }
+}
+
+fn pending_widget_event_ids(metadata: &Value) -> Vec<String> {
+    interactive::interactive_state_from_metadata(metadata)
+        .widget_events
+        .into_iter()
+        .filter(|event| !event.consumed)
+        .map(|event| event.id)
+        .collect()
 }
 
 /// The built-in tools a start request turns on.
@@ -204,8 +259,8 @@ pub struct GenerationStartRequest {
     /// Tool rounds allowed before the final answer (default 4, clamped 1..=8).
     #[serde(default)]
     pub max_tool_rounds: Option<usize>,
-    /// Mark pending widget events consumed after they enter the prompt
-    /// (default true, normal generation only).
+    /// Mark the pending widget events that entered the prompt consumed after a
+    /// successful reply (default true, normal generation only).
     #[serde(default)]
     pub consume_widget_events: Option<bool>,
 }
@@ -420,33 +475,20 @@ pub(crate) async fn start_for(
     };
     let prepared = prompt::assemble_for_generation(state, &assemble_body, body.quiet_prompt.clone()).await?;
 
-    // The prompt included the pending widget events; consume them now so they
-    // do not repeat on every following turn.
-    if operation == Operation::Normal
+    // Keep the exact pending event ids that entered the prompt. They stay
+    // pending until a successful reply, then `finish()` consumes only these.
+    let pending_event_ids = if operation == Operation::Normal
         && body.consume_widget_events.unwrap_or(true)
-        && let (Some(chat_file), Some(chat_dto)) =
-            (chat.as_deref(), prepared.resolved.chat.as_ref())
     {
-        let mut interactive = interactive::interactive_state_from_metadata(&chat_dto.chat_metadata);
-        if interactive.widget_events.iter().any(|event| !event.consumed) {
-            let consumed = chat_state_service::consume_widget_events(&mut interactive, None);
-            if !consumed.is_empty() {
-                interactive::persist_interactive_state(state, &character, chat_file, &interactive)
-                    .await
-                    .map_err(|error| {
-                        ApiError::from(error).with_context(&format!(
-                            "Failed to consume widget events for {character}/{chat_file}"
-                        ))
-                    })?;
-                interactive::publish_state_updated(
-                    &server.events,
-                    &character,
-                    chat_file,
-                    &interactive,
-                );
-            }
-        }
-    }
+        prepared
+            .resolved
+            .chat
+            .as_ref()
+            .map(|chat_dto| pending_widget_event_ids(&chat_dto.chat_metadata))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     let macros = Arc::clone(&prepared.resolved.macros);
     let environment = macros.environment();
@@ -496,7 +538,10 @@ pub(crate) async fn start_for(
     let enabled_tools = resolve_enabled_tools(&body);
     let delegated_tools = std::mem::take(&mut body.delegated_tools);
     let wants_tools = !enabled_tools.is_empty() || !delegated_tools.is_empty();
-    let tool_executor: Option<Arc<dyn ToolExecutor>> = if wants_tools {
+    // Even without tools, pending prompt events need the executor's `finish()`
+    // hook to be consumed after a successful reply.
+    let needs_executor = wants_tools || !pending_event_ids.is_empty();
+    let tool_executor: Option<Arc<dyn ToolExecutor>> = if needs_executor {
         match chat.as_deref() {
             Some(chat_file) => {
                 let metadata = state
@@ -524,13 +569,14 @@ pub(crate) async fn start_for(
                     .unwrap_or_default();
                 Some(Arc::new(HostPiToolExecutor {
                     interactive: Mutex::new(interactive),
+                    patch_log: Mutex::new(Vec::new()),
+                    pending_event_ids,
                     messages,
                     state: Arc::clone(state),
                     events: Arc::clone(&server.events),
                     character: character.clone(),
                     chat: chat_file.to_string(),
                     enabled: enabled_tools,
-                    state_changed: AtomicBool::new(false),
                 }) as Arc<dyn ToolExecutor>)
             }
             None => None,
@@ -871,13 +917,14 @@ mod tests {
             .expect("chat metadata");
         let executor = HostPiToolExecutor {
             interactive: Mutex::new(interactive::interactive_state_from_metadata(&metadata)),
+            patch_log: Mutex::new(Vec::new()),
+            pending_event_ids: Vec::new(),
             messages: Vec::new(),
             state: Arc::clone(&state),
             events: Arc::clone(&server.events),
             character: character.clone(),
             chat: chat.clone(),
             enabled: vec!["update_state".to_string()],
-            state_changed: AtomicBool::new(false),
         };
         assert!(executor.is_local("update_state"));
         assert!(!executor.is_local("roll_dice"));
@@ -914,6 +961,350 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn host_pi_tool_executor_replays_patch_log_onto_latest_state() {
+        use crate::server::api::assistant::{self, AssistantEnsureRequest};
+
+        let (server, state, root) =
+            crate::server::api::slash::tests::test_state("host-pi-concurrent-patch").await;
+        let Json(ensured) = assistant::ensure(
+            State(Arc::clone(&server)),
+            Ok(Json(AssistantEnsureRequest {
+                create_chat: true,
+                title: Some("Concurrent".to_string()),
+                system_prompt: Some("You are a smoke assistant.".to_string()),
+            })),
+        )
+        .await
+        .expect("assistant chat");
+        let character = ensured.character.name.clone();
+        let chat = ensured.chat.expect("chat file");
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let executor = HostPiToolExecutor {
+            interactive: Mutex::new(interactive::interactive_state_from_metadata(&metadata)),
+            patch_log: Mutex::new(Vec::new()),
+            pending_event_ids: Vec::new(),
+            messages: Vec::new(),
+            state: Arc::clone(&state),
+            events: Arc::clone(&server.events),
+            character: character.clone(),
+            chat: chat.clone(),
+            enabled: vec!["update_state".to_string()],
+        };
+
+        // Another writer updates the state after the executor loaded its snapshot.
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let mut live = interactive::interactive_state_from_metadata(&metadata);
+        chat_state_service::apply_state_patch(
+            &mut live,
+            &json!({ "chips": 90, "dealer": "stand" }),
+            "concurrent".to_string(),
+            "test".to_string(),
+        );
+        interactive::persist_interactive_state(&state, &character, &chat, &live)
+            .await
+            .expect("concurrent write");
+
+        let call = ToolCall {
+            index: 0,
+            id: Some("call_state".to_string()),
+            name: Some("update_state".to_string()),
+            arguments: json!({
+                "patch": { "chips": 80, "hit": true },
+                "reason": "player hit"
+            })
+            .to_string(),
+        };
+        let outcome = executor.execute_local(&call).await;
+        assert!(outcome.ok, "{}", outcome.content);
+
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata before finish");
+        let before_finish = interactive::interactive_state_from_metadata(&metadata);
+        assert_eq!(
+            before_finish.state["chips"],
+            json!(90),
+            "executing the tool does not overwrite persisted state before finish"
+        );
+
+        executor.finish().await.expect("finish replays the patch");
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata after finish");
+        let persisted = interactive::interactive_state_from_metadata(&metadata);
+        assert_eq!(persisted.state["chips"], json!(80));
+        assert_eq!(persisted.state["hit"], json!(true));
+        assert_eq!(persisted.state["dealer"], json!("stand"), "concurrent updates survive");
+        assert_eq!(persisted.version, 2);
+        assert_eq!(
+            metadata.pointer("/extensions/rusttavern/assistant_system_prompt"),
+            Some(&json!("You are a smoke assistant.")),
+            "sibling keys in the rusttavern namespace survive"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn host_pi_tool_executor_consumes_only_the_injected_event_ids() {
+        use crate::server::api::assistant::{self, AssistantEnsureRequest};
+
+        let (server, state, root) =
+            crate::server::api::slash::tests::test_state("host-pi-event-consume").await;
+        let Json(ensured) = assistant::ensure(
+            State(Arc::clone(&server)),
+            Ok(Json(AssistantEnsureRequest {
+                create_chat: true,
+                title: Some("Events".to_string()),
+                system_prompt: None,
+            })),
+        )
+        .await
+        .expect("assistant chat");
+        let character = ensured.character.name.clone();
+        let chat = ensured.chat.expect("chat file");
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let mut interactive = interactive::interactive_state_from_metadata(&metadata);
+        for id in ["evt-1", "evt-2"] {
+            chat_state_service::push_widget_event(
+                &mut interactive,
+                chat_state_service::WidgetEvent {
+                    id: id.to_string(),
+                    source: "widget".to_string(),
+                    event: "click".to_string(),
+                    summary: format!("pending-{id}"),
+                    created_at: "2026-01-01T00:00:00.000Z".to_string(),
+                    ..Default::default()
+                },
+            );
+        }
+        interactive::persist_interactive_state(&state, &character, &chat, &interactive)
+            .await
+            .expect("persist pending events");
+
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let executor = HostPiToolExecutor {
+            interactive: Mutex::new(interactive::interactive_state_from_metadata(&metadata)),
+            patch_log: Mutex::new(Vec::new()),
+            pending_event_ids: vec!["evt-1".to_string()],
+            messages: Vec::new(),
+            state: Arc::clone(&state),
+            events: Arc::clone(&server.events),
+            character: character.clone(),
+            chat: chat.clone(),
+            enabled: Vec::new(),
+        };
+
+        // A new event arrives after prompt assembly; it must stay pending.
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let mut live = interactive::interactive_state_from_metadata(&metadata);
+        chat_state_service::push_widget_event(
+            &mut live,
+            chat_state_service::WidgetEvent {
+                id: "evt-3".to_string(),
+                source: "widget".to_string(),
+                event: "click".to_string(),
+                summary: "late".to_string(),
+                created_at: "2026-01-01T00:00:01.000Z".to_string(),
+                ..Default::default()
+            },
+        );
+        interactive::persist_interactive_state(&state, &character, &chat, &live)
+            .await
+            .expect("persist late event");
+
+        let mut events = server.events.subscribe();
+        executor.finish().await.expect("finish consumes exact events");
+        let published = events.try_recv().expect("chat_state_updated event");
+        assert_eq!(published.event, "chat_state_updated");
+
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata after finish");
+        let persisted = interactive::interactive_state_from_metadata(&metadata);
+        let consumed = |id: &str| {
+            persisted
+                .widget_events
+                .iter()
+                .find(|event| event.id == id)
+                .map(|event| event.consumed)
+        };
+        assert_eq!(consumed("evt-1"), Some(true), "the injected event is consumed");
+        assert_eq!(consumed("evt-2"), Some(false), "other pending events stay pending");
+        assert_eq!(consumed("evt-3"), Some(false), "events added after assembly stay pending");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_failed_generation_leaves_pending_widget_events_unconsumed() {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Method, Request, StatusCode};
+        use tower::ServiceExt;
+
+        let (server, state, root) =
+            crate::server::api::slash::tests::test_state("generation-pending-events").await;
+        let router = crate::server::api::routes().with_state(Arc::clone(&server));
+        let call = |method: Method, uri: &'static str, body: Value| {
+            let router = router.clone();
+            async move {
+                let response = router
+                    .oneshot(
+                        Request::builder()
+                            .method(method)
+                            .uri(uri)
+                            .header("content-type", "application/json")
+                            .body(Body::from(body.to_string()))
+                            .expect("request"),
+                    )
+                    .await
+                    .expect("response");
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.expect("body");
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        let (status, ensured) = call(
+            Method::POST,
+            "/api/v1/assistant/ensure",
+            json!({ "create_chat": true, "title": "Pending" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{ensured}");
+        let character = ensured["character"]["name"].as_str().expect("character name").to_string();
+        let chat = ensured["chat"].as_str().expect("chat file").to_string();
+
+        let (status, recorded) = call(
+            Method::POST,
+            "/api/v1/interactive/events",
+            json!({
+                "character": character,
+                "chat": chat,
+                "source": "widget",
+                "event": "click",
+                "summary": "pending-click"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{recorded}");
+        let event_id = recorded["event"]["id"].as_str().expect("event id").to_string();
+
+        let (status, settings) = call(
+            Method::PATCH,
+            "/api/v1/settings",
+            json!({
+                "patch": {
+                    "custom_model": "gpt",
+                    "custom_url": "http://127.0.0.1:1/v1",
+                    "custom_api_format": "openai_compat",
+                    "openai_max_tokens": 16,
+                    "prompts": [
+                        { "identifier": "main", "name": "Main", "content": "Main" },
+                        { "identifier": "chatHistory", "marker": true }
+                    ],
+                    "prompt_order": [{
+                        "character_id": 100001,
+                        "order": [
+                            { "identifier": "main", "enabled": true },
+                            { "identifier": "chatHistory", "enabled": true }
+                        ]
+                    }]
+                }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{settings}");
+
+        let (status, started) = call(
+            Method::POST,
+            "/api/v1/generation/start",
+            json!({
+                "character": character,
+                "chat": chat,
+                "operation": "normal",
+                "text": "hello"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{started}");
+        let generation_id = started["generation_id"].as_str().expect("generation id").to_string();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            state.services.generation_service.wait(&generation_id),
+        )
+        .await
+        .expect("the generation ends promptly");
+        assert!(result.is_err(), "the unreachable endpoint fails the generation: {result:?}");
+
+        let metadata = state
+            .services
+            .chat_service
+            .get_character_chat_metadata(&character, &chat)
+            .await
+            .expect("chat metadata");
+        let interactive = interactive::interactive_state_from_metadata(&metadata);
+        let event = interactive
+            .widget_events
+            .iter()
+            .find(|event| event.id == event_id)
+            .expect("the event is still stored");
+        assert!(!event.consumed, "a failed generation must not consume pending events");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn pending_widget_event_ids_reads_only_unconsumed_events() {
+        let mut interactive = ChatInteractiveState::default();
+        interactive.widget_events.push(chat_state_service::WidgetEvent {
+            id: "old".to_string(),
+            consumed: true,
+            ..Default::default()
+        });
+        interactive.widget_events.push(chat_state_service::WidgetEvent {
+            id: "fresh".to_string(),
+            ..Default::default()
+        });
+        let metadata = json!({ "extensions": { "rusttavern": { "interactive": interactive } } });
+        assert_eq!(pending_widget_event_ids(&metadata), vec!["fresh".to_string()]);
     }
 
     #[test]

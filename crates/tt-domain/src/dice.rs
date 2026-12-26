@@ -457,7 +457,14 @@ pub fn roll_dice_with_rng(
     options: &DiceRollOptions,
     rng: &mut impl FnMut(u64) -> u64,
 ) -> Result<DiceRollResult, DiceError> {
-    let parsed = parse_formula(formula)?;
+    // A COC roll-under check without a formula rolls the standard d100;
+    // explicit formulas (including bare numbers, which mean `1dN`) stay as typed.
+    let effective_formula = if formula.trim().is_empty() && options.target_under.is_some() {
+        "1d100"
+    } else {
+        formula
+    };
+    let parsed = parse_formula(effective_formula)?;
     let normalized = parsed.normalized();
     let mut term_results = Vec::with_capacity(parsed.terms.len());
     let mut total = 0i64;
@@ -565,16 +572,13 @@ pub fn roll_dice_with_rng(
 
     let mut is_critical_success = primary_d20 == Some(20);
     let mut is_critical_failure = primary_d20 == Some(1);
-    if options.target_under.is_some()
+    if let Some(target_under) = options.target_under
         && let Some(roll) = primary_d100
     {
-        if roll <= 5 {
-            is_critical_success = true;
-            is_critical_failure = false;
-        } else if roll >= 96 {
-            is_critical_failure = true;
-            is_critical_success = false;
-        }
+        // COC 7e: 01 is always a critical success; 100 is always a fumble,
+        // and skills below 50 also fumble on 96-99.
+        is_critical_success = roll == 1;
+        is_critical_failure = roll == 100 || (target_under < 50 && roll >= 96);
     }
 
     let (success, tier) = if let Some(target_under) = options.target_under {
@@ -613,7 +617,7 @@ pub fn roll_dice_with_rng(
     let summary = build_summary(options, &normalized, &term_results, total, tier.as_deref());
 
     Ok(DiceRollResult {
-        formula: formula.to_string(),
+        formula: effective_formula.to_string(),
         normalized,
         label: options.label.clone(),
         secret: options.secret,
@@ -906,19 +910,42 @@ mod tests {
             .expect("roll")
         };
 
-        let critical = check(4, 50); // d100 = 5
+        let critical = check(0, 50); // d100 = 01
         assert!(critical.is_critical_success);
         assert_eq!(critical.success, Some(true));
         assert_eq!(critical.tier.as_deref(), Some("大成功"));
 
-        let fumble = check(95, 50); // d100 = 96
+        let extreme = check(4, 50); // d100 = 5 <= 50/5, not a critical
+        assert!(!extreme.is_critical_success);
+        assert_eq!(extreme.tier.as_deref(), Some("极难成功"));
+        assert_eq!(extreme.success, Some(true));
+
+        let high_skill_96 = check(95, 50); // d100 = 96: not a fumble at skill >= 50
+        assert!(!high_skill_96.is_critical_failure);
+        assert_eq!(high_skill_96.tier.as_deref(), Some("失败"));
+        assert_eq!(high_skill_96.success, Some(false));
+
+        let fumble = check(99, 50); // d100 = 100 is always a fumble
         assert!(fumble.is_critical_failure);
         assert_eq!(fumble.success, Some(false));
         assert_eq!(fumble.tier.as_deref(), Some("大失败"));
 
-        let extreme = check(9, 50); // d100 = 10 <= 50/5
-        assert_eq!(extreme.tier.as_deref(), Some("极难成功"));
-        assert_eq!(extreme.success, Some(true));
+        let low_skill_fumble = check(95, 49); // d100 = 96: fumble when target < 50
+        assert!(low_skill_fumble.is_critical_failure);
+        assert_eq!(low_skill_fumble.tier.as_deref(), Some("大失败"));
+
+        let low_skill_95 = check(94, 49); // d100 = 95: ordinary failure
+        assert!(!low_skill_95.is_critical_failure);
+        assert_eq!(low_skill_95.tier.as_deref(), Some("失败"));
+
+        let tiny_target_low = check(4, 1); // d100 = 5 with target 1 is not a critical
+        assert!(!tiny_target_low.is_critical_success);
+        assert_eq!(tiny_target_low.success, Some(false));
+        assert_eq!(tiny_target_low.tier.as_deref(), Some("失败"));
+
+        let tiny_target_crit = check(0, 1); // d100 = 01 is still a critical success
+        assert!(tiny_target_crit.is_critical_success);
+        assert_eq!(tiny_target_crit.tier.as_deref(), Some("大成功"));
 
         let hard = check(24, 50); // d100 = 25 <= 50/2
         assert_eq!(hard.tier.as_deref(), Some("困难成功"));
@@ -933,6 +960,33 @@ mod tests {
         assert_eq!(failure.success, Some(false));
         assert!(!failure.is_critical_success);
         assert!(!failure.is_critical_failure);
+    }
+
+    #[test]
+    fn coc_empty_formula_defaults_to_d100_and_bare_numbers_keep_their_sides() {
+        let options = DiceRollOptions {
+            target_under: Some(50),
+            ..Default::default()
+        };
+        let defaulted = roll_sequence("", &options, &[69]).expect("empty COC formula rolls d100");
+        assert_eq!(defaulted.formula, "1d100");
+        assert_eq!(defaulted.normalized, "1d100");
+        assert_eq!(defaulted.total, 70);
+        assert_eq!(defaulted.tier.as_deref(), Some("失败"));
+
+        let bare = roll_sequence("50", &default_options(), &[24]).expect("roll");
+        assert_eq!(bare.normalized, "1d50", "a bare number keeps its sides instead of becoming 1d20");
+        assert_eq!(bare.total, 25);
+
+        let hundred = roll_sequence("100", &options, &[99]).expect("roll");
+        assert_eq!(hundred.normalized, "1d100");
+        assert!(hundred.is_critical_failure);
+        assert_eq!(hundred.tier.as_deref(), Some("大失败"));
+
+        assert!(matches!(
+            roll_sequence("", &default_options(), &[]),
+            Err(DiceError::Empty)
+        ));
     }
 
     #[test]
