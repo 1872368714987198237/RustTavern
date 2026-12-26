@@ -6,6 +6,7 @@
 //! - [`cleanup`]: the stored text's rules.
 //! - [`request`]: the gateway payload from the settings.
 //! - [`calibration`]: token usage against the estimate (§11.7).
+//! - [`tools`]: local and delegated tool execution for multi-turn streams.
 //!
 //! [`GenerationService`] is the async shell around them: it registers the
 //! generation, runs the gateway, feeds the machine, buffers every frame for
@@ -19,6 +20,7 @@ pub mod machine;
 pub mod persist;
 pub mod request;
 pub mod stream;
+pub mod tools;
 
 pub use machine::{
     CalibrationReport, GenerationError, GenerationEvent, GenerationMachine, GenerationResult, GenerationSnapshot, HtmlThrottle, MachineOptions,
@@ -27,8 +29,9 @@ pub use machine::{
 pub use persist::{PersistError, PersistSettings};
 pub use request::PreparedRequest;
 pub use stream::{StreamError, WireFormat};
+pub use tools::{ToolCallOutcome, ToolExecutor, ToolRunRecord};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -38,7 +41,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use ts_rs::TS;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, oneshot, watch};
 use tt_domain::models::chat::Chat;
 use tt_domain::models::regex_script::{RegexPlacement, RegexScript};
 use tt_ports::repositories::chat_repository::ChatRepository;
@@ -57,6 +60,8 @@ use crate::services::tokenization_service::TokenizationService;
 
 /// How often the message is re-rendered while it streams.
 pub const RENDER_INTERVAL: Duration = Duration::from_millis(250);
+/// The most tool rounds one generation may run before the model must answer.
+pub const MAX_TOOL_ROUNDS: usize = 8;
 /// How long a finished generation stays visible to `status` and `subscribe`.
 const FINISHED_TTL: Duration = Duration::from_secs(600);
 /// How many live frames a streaming subscriber may lag before it has to
@@ -146,6 +151,16 @@ pub struct GenerationRequest {
     /// The macros of the request: whatever they set is saved at the end.
     pub macros: Option<Arc<SharedMacros>>,
     pub render: Option<RenderContext>,
+    /// Runs local tool calls and persists the chat state they changed.
+    pub tool_executor: Option<Arc<dyn ToolExecutor>>,
+    /// OpenAI-format tools from the client/host extension; calls that are
+    /// not local are delegated back to the host.
+    pub delegated_tools: Vec<Value>,
+    /// How many tool rounds may run before the final answer; capped at
+    /// [`MAX_TOOL_ROUNDS`].
+    pub max_tool_rounds: usize,
+    /// How long a delegated tool call waits for its host result.
+    pub tool_timeout: Duration,
 }
 
 /// What `status` answers: which chat, and the machine's state.
@@ -174,6 +189,10 @@ struct InFlight {
     events: broadcast::Sender<GenerationEvent>,
     /// Flipped once the run (including persistence and the `done` frame) ended.
     done: watch::Sender<bool>,
+    /// Flips when the user aborts, so a delegated tool wait can stop.
+    abort_watch: watch::Sender<bool>,
+    /// Delegated calls waiting for the host's result, by call id.
+    pending_tools: Mutex<HashMap<String, oneshot::Sender<ToolCallOutcome>>>,
     /// The stored text after cleanup, for [`GenerationService::wait`].
     final_text: Mutex<Option<String>>,
 }
@@ -251,6 +270,7 @@ impl GenerationService {
         };
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let (done, _) = watch::channel(false);
+        let (abort_watch, _) = watch::channel(false);
 
         let mut in_flight = self.lock_registry();
         Self::sweep(&mut in_flight);
@@ -277,6 +297,8 @@ impl GenerationService {
             history: Mutex::new(Vec::new()),
             events,
             done,
+            abort_watch,
+            pending_tools: Mutex::new(HashMap::new()),
             final_text: Mutex::new(None),
         });
         in_flight.insert(request.id.clone(), Arc::clone(&entry));
@@ -307,9 +329,20 @@ impl GenerationService {
         };
         let aborted = entry.lock().abort();
         if aborted {
+            entry.abort_watch.send_replace(true);
             self.gateway.cancel(id);
         }
         aborted
+    }
+
+    /// Delivers the host's result for a delegated tool call. Returns
+    /// `Ok(false)` when the call already settled or timed out.
+    pub fn submit_tool_result(&self, generation_id: &str, call_id: &str, outcome: ToolCallOutcome) -> Result<bool, ApplicationError> {
+        let Some(entry) = self.find(generation_id) else {
+            return Err(ApplicationError::NotFound(format!("Generation not found: {generation_id}")));
+        };
+        let sender = entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).remove(call_id);
+        Ok(sender.is_some_and(|sender| sender.send(outcome).is_ok()))
     }
 
     /// Aborts the most recently started active generation (or returns `None`
@@ -454,90 +487,229 @@ impl GenerationService {
         }
         sink.publish("generation_started", &scope);
 
-        let (sender, mut receiver) = unbounded_channel::<String>();
-        let gateway_task = if entry.lock().is_aborted() {
-            drop(sender);
-            None
-        } else {
-            let gateway = Arc::clone(&self.gateway);
-            let gateway_id = id.clone();
-            let payload = ChatCompletionGenerateRequestDto { payload: request.prepared.payload.clone() };
-            Some(tokio::spawn(async move { gateway.stream(payload, &gateway_id, sender).await }))
-        };
+        let mut payload = request.prepared.payload.clone();
+        let local_schemas = request.tool_executor.as_ref().map(|executor| executor.tool_schemas()).unwrap_or_default();
+        let schemas = combine_tool_schemas(local_schemas, request.delegated_tools.clone());
+        request::attach_tools(&mut payload, schemas);
 
+        let max_tool_rounds = request.max_tool_rounds.min(MAX_TOOL_ROUNDS);
         let mut throttle = HtmlThrottle::new(RENDER_INTERVAL);
         let mut cache = RenderCache::default();
-        let mut stream_error: Option<StreamError> = None;
-        let mut stopped_by_marker = false;
-        while let Some(chunk) = receiver.recv().await {
-            let items = match stream::parse_chunk(&chunk, request.prepared.wire) {
-                Ok(items) => items,
-                Err(error) => {
-                    stream_error = Some(error);
-                    self.gateway.cancel(&id);
-                    break;
-                }
-            };
-            let mut dirty = false;
-            let events: Vec<GenerationEvent> = {
-                let mut machine = entry.lock();
-                items
-                    .into_iter()
-                    .flat_map(|item| machine.apply(item))
-                    .inspect(|event| dirty |= matches!(event, GenerationEvent::Delta { .. }))
-                    .collect()
-            };
-            for event in &events {
-                entry.emit(sink, event);
-            }
-            let (stopped, aborted, display_text) = {
-                let machine = entry.lock();
-                (machine.is_stopped(), machine.is_aborted(), machine.display_text().to_string())
-            };
-            if stopped || aborted {
-                self.gateway.cancel(&id);
-                stopped_by_marker = stopped;
+        let mut tool_runs: Vec<ToolRunRecord> = Vec::new();
+        let mut first_prompt_tokens: Option<u32> = None;
+        let mut aborted = false;
+        let mut failed = false;
+        let mut round: usize = 0;
+
+        'rounds: loop {
+            if entry.lock().is_aborted() {
+                aborted = true;
                 break;
             }
-            if dirty
-                && throttle.due(Instant::now())
-                && cache.get(&display_text).is_none()
-                && let Some(render) = &request.render
-            {
-                let html = self.render(render, &display_text, true).await;
-                cache.put(&display_text, html.clone());
-                throttle.rendered(Instant::now());
-                let event = GenerationEvent::Html { html, text: display_text.clone(), is_final: false };
-                entry.emit(sink, &event);
-                sink.publish("message_updated", &json!({ "generation_id": id, "character": request.character, "chat": request.chat, "text": display_text, "is_final": false }));
+
+            let (sender, mut receiver) = unbounded_channel::<String>();
+            let gateway_task = {
+                let gateway = Arc::clone(&self.gateway);
+                let gateway_id = id.clone();
+                let payload = ChatCompletionGenerateRequestDto { payload: payload.clone() };
+                Some(tokio::spawn(async move { gateway.stream(payload, &gateway_id, sender).await }))
+            };
+
+            let mut stream_error: Option<StreamError> = None;
+            let mut stopped_by_marker = false;
+            while let Some(chunk) = receiver.recv().await {
+                let items = match stream::parse_chunk(&chunk, request.prepared.wire) {
+                    Ok(items) => items,
+                    Err(error) => {
+                        stream_error = Some(error);
+                        self.gateway.cancel(&id);
+                        break;
+                    }
+                };
+                let mut dirty = false;
+                let events: Vec<GenerationEvent> = {
+                    let mut machine = entry.lock();
+                    items
+                        .into_iter()
+                        .flat_map(|item| machine.apply(item))
+                        .inspect(|event| dirty |= matches!(event, GenerationEvent::Delta { .. }))
+                        .collect()
+                };
+                for event in &events {
+                    entry.emit(sink, event);
+                }
+                let (stopped, aborted_now, display_text) = {
+                    let machine = entry.lock();
+                    (machine.is_stopped(), machine.is_aborted(), machine.display_text().to_string())
+                };
+                if stopped || aborted_now {
+                    self.gateway.cancel(&id);
+                    stopped_by_marker = stopped;
+                    break;
+                }
+                if dirty
+                    && throttle.due(Instant::now())
+                    && cache.get(&display_text).is_none()
+                    && let Some(render) = &request.render
+                {
+                    let html = self.render(render, &display_text, true).await;
+                    cache.put(&display_text, html.clone());
+                    throttle.rendered(Instant::now());
+                    let event = GenerationEvent::Html { html, text: display_text.clone(), is_final: false };
+                    entry.emit(sink, &event);
+                    sink.publish("message_updated", &json!({ "generation_id": id, "character": request.character, "chat": request.chat, "text": display_text, "is_final": false }));
+                }
             }
+
+            let outcome = match gateway_task {
+                Some(task) => task.await.unwrap_or_else(|error| Err(ApplicationError::InternalError(format!("Stream task join failed: {error}")))),
+                None => Ok(()),
+            };
+            let phase = entry.lock().phase();
+            if phase == Phase::Aborted {
+                aborted = true;
+                break;
+            }
+            if let Some(error) = stream_error {
+                let (code, message) = stream_failure(&error);
+                self.fail(&entry, sink, &scope, code, message);
+                failed = true;
+                break;
+            }
+            if !stopped_by_marker && let Err(error) = outcome {
+                let (code, message) = failure(&error);
+                self.fail(&entry, sink, &scope, code, message);
+                failed = true;
+                break;
+            }
+
+            if round == 0 {
+                first_prompt_tokens = entry.lock().usage().map(|usage| usage.prompt_tokens).filter(|prompt| *prompt > 0);
+            }
+
+            let (round_text, mut calls) = {
+                let machine = entry.lock();
+                (machine.text().to_string(), machine.tool_calls().to_vec())
+            };
+            calls.retain(|call| call.id.is_some() || call.name.is_some() || !call.arguments.is_empty());
+
+            if round < max_tool_rounds && !calls.is_empty() && !stopped_by_marker {
+                let mut round_results: Vec<(String, String, String)> = Vec::with_capacity(calls.len());
+                let mut aborted_mid_round = false;
+                for (index, call) in calls.iter_mut().enumerate() {
+                    if entry.lock().is_aborted() {
+                        aborted_mid_round = true;
+                        break;
+                    }
+                    if call.id.as_deref().is_none_or(|call_id| call_id.trim().is_empty()) {
+                        call.id = Some(format!("call_{round}_{index}"));
+                    }
+                    let call_id = call.id.clone().unwrap_or_else(|| format!("call_{round}_{index}"));
+                    let name = call.name.clone().unwrap_or_default();
+                    let arguments = call.arguments.clone();
+                    let local_executor = request.tool_executor.as_ref().filter(|executor| executor.is_local(&name));
+                    let delegated = local_executor.is_none();
+                    entry.emit(
+                        sink,
+                        &GenerationEvent::ToolCallRequest {
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                            arguments: arguments.clone(),
+                            delegated,
+                        },
+                    );
+
+                    let outcome = match local_executor {
+                        Some(executor) => Some(executor.execute_local(call).await),
+                        None => {
+                            let (sender, receiver) = oneshot::channel();
+                            entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).insert(call_id.clone(), sender);
+                            let abort_watch = entry.abort_watch.subscribe();
+                            let outcome = tokio::select! {
+                                biased;
+                                () = wait_for_abort(abort_watch) => None,
+                                result = receiver => Some(result.unwrap_or_else(|_| ToolCallOutcome {
+                                    ok: false,
+                                    content: "Tool execution was cancelled".to_string(),
+                                    data: Value::Null,
+                                    card_kind: None,
+                                })),
+                                () = tokio::time::sleep(request.tool_timeout) => Some(ToolCallOutcome {
+                                    ok: false,
+                                    content: "Tool execution timed out".to_string(),
+                                    data: Value::Null,
+                                    card_kind: None,
+                                }),
+                            };
+                            entry.pending_tools.lock().unwrap_or_else(PoisonError::into_inner).remove(&call_id);
+                            if outcome.is_none() || entry.lock().is_aborted() {
+                                aborted_mid_round = true;
+                                break;
+                            }
+                            outcome
+                        }
+                    };
+                    let Some(outcome) = outcome else {
+                        aborted_mid_round = true;
+                        break;
+                    };
+
+                    entry.emit(
+                        sink,
+                        &GenerationEvent::ToolResult {
+                            call_id: call_id.clone(),
+                            name: name.clone(),
+                            ok: outcome.ok,
+                            content: outcome.content.clone(),
+                            data: outcome.data.clone(),
+                            card_kind: outcome.card_kind.clone(),
+                        },
+                    );
+                    tool_runs.push(ToolRunRecord {
+                        call_id: call_id.clone(),
+                        name: name.clone(),
+                        arguments,
+                        ok: outcome.ok,
+                        content: outcome.content.clone(),
+                        data: outcome.data,
+                        card_kind: outcome.card_kind,
+                    });
+                    round_results.push((call_id, name, outcome.content));
+                    if entry.lock().is_aborted() {
+                        aborted_mid_round = true;
+                        break;
+                    }
+                }
+                if aborted_mid_round || entry.lock().is_aborted() {
+                    aborted = true;
+                    break 'rounds;
+                }
+                request::append_tool_round_messages(&mut payload, &round_text, &calls, &round_results);
+                entry.lock().start_next_round();
+                round += 1;
+                continue 'rounds;
+            }
+            break 'rounds;
         }
 
-        let outcome = match gateway_task {
-            Some(task) => task.await.unwrap_or_else(|error| Err(ApplicationError::InternalError(format!("Stream task join failed: {error}")))),
-            None => Ok(()),
-        };
-        let phase = entry.lock().phase();
-        if phase == Phase::Aborted {
-            let finished = entry.lock().finish(chrono::Utc::now());
-            for event in &finished {
-                entry.emit(sink, event);
-            }
-            self.complete(&request, &entry, sink, &mut cache, true).await;
-        } else if let Some(error) = stream_error {
-            let (code, message) = stream_failure(&error);
-            self.fail(&entry, sink, &scope, code, message);
-        } else if !stopped_by_marker && let Err(error) = outcome {
-            let (code, message) = failure(&error);
-            self.fail(&entry, sink, &scope, code, message);
-        } else {
-            let finished = entry.lock().finish(chrono::Utc::now());
-            for event in &finished {
-                entry.emit(sink, event);
-            }
-            let aborted = entry.lock().is_aborted();
-            self.complete(&request, &entry, sink, &mut cache, aborted).await;
+        if let Some(executor) = &request.tool_executor
+            && let Err(error) = executor.finish().await
+        {
+            tracing::warn!(generation_id = %id, %error, "the tool executor could not finish");
         }
+        entry.lock().set_tool_runs(tool_runs);
+
+        if failed {
+            *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            entry.done.send_replace(true);
+            return;
+        }
+        let finished = entry.lock().finish(chrono::Utc::now());
+        for event in &finished {
+            entry.emit(sink, event);
+        }
+        let was_aborted = aborted || entry.lock().is_aborted();
+        self.complete(&request, &entry, sink, &mut cache, was_aborted, first_prompt_tokens).await;
         *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         // `send_replace`, not `send`: a `wait` subscriber may subscribe after
         // the run ended, and must still observe the terminal value.
@@ -553,6 +725,7 @@ impl GenerationService {
         sink: &dyn GenerationSink,
         cache: &mut RenderCache,
         aborted: bool,
+        calibration_prompt_tokens: Option<u32>,
     ) {
         let id = &request.id;
         let Some(result) = entry.lock().result() else {
@@ -585,7 +758,7 @@ impl GenerationService {
             tracing::warn!(generation_id = %id, code = %code, "the variables could not be saved: {message}");
             entry.lock().record_error(code, message);
         }
-        if let Some(report) = self.record_calibration(request, &result).await {
+        if let Some(report) = self.record_calibration(request, &result, calibration_prompt_tokens).await {
             entry.lock().record_calibration(report);
         }
 
@@ -664,8 +837,13 @@ impl GenerationService {
     }
 
     /// The usage against the estimate, stored for the next request.
-    async fn record_calibration(&self, request: &GenerationRequest, result: &GenerationResult) -> Option<CalibrationReport> {
-        let reported = result.usage?.prompt_tokens;
+    async fn record_calibration(
+        &self,
+        request: &GenerationRequest,
+        result: &GenerationResult,
+        calibration_prompt_tokens: Option<u32>,
+    ) -> Option<CalibrationReport> {
+        let reported = calibration_prompt_tokens.or_else(|| result.usage.map(|usage| usage.prompt_tokens))?;
         if reported == 0 || request.estimated_prompt_tokens == 0 {
             return None;
         }
@@ -823,6 +1001,36 @@ fn persist_error(error: PersistError) -> ApplicationError {
     ApplicationError::ValidationError(error.to_string())
 }
 
+/// The OpenAI tool name of a function definition, if it has one.
+fn tool_function_name(tool: &Value) -> Option<&str> {
+    tool.get("function")
+        .and_then(|function| function.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+/// Combines local and delegated tool definitions; local definitions win a
+/// collision on the same function name.
+fn combine_tool_schemas(local: Vec<Value>, delegated: Vec<Value>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut tools = Vec::new();
+    for tool in local.into_iter().chain(delegated) {
+        if let Some(name) = tool_function_name(&tool)
+            && !seen.insert(name.to_string())
+        {
+            continue;
+        }
+        tools.push(tool);
+    }
+    tools
+}
+
+/// Resolves as soon as the generation is aborted.
+async fn wait_for_abort(mut receiver: watch::Receiver<bool>) {
+    let _ = receiver.wait_for(|aborted| *aborted).await;
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, HashMap};
@@ -891,6 +1099,86 @@ mod tests {
         fn cancel(&self, _stream_id: &str) -> bool {
             self.cancels.fetch_add(1, Ordering::SeqCst);
             true
+        }
+    }
+
+    /// A gateway that replays one chunk script per stream call, repeating the
+    /// last script once exhausted, and records every payload it received.
+    struct ScriptedRoundGateway {
+        rounds: Vec<Vec<String>>,
+        payloads: Mutex<Vec<Value>>,
+        streams: AtomicUsize,
+        cancels: AtomicUsize,
+    }
+
+    impl ScriptedRoundGateway {
+        fn new(rounds: Vec<Vec<String>>) -> Arc<Self> {
+            Arc::new(Self { rounds, payloads: Mutex::new(Vec::new()), streams: AtomicUsize::new(0), cancels: AtomicUsize::new(0) })
+        }
+
+        fn payloads(&self) -> Vec<Value> {
+            self.payloads.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGateway for ScriptedRoundGateway {
+        async fn stream(&self, payload: ChatCompletionGenerateRequestDto, _stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+            let index = self.streams.fetch_add(1, Ordering::SeqCst);
+            self.payloads.lock().unwrap().push(Value::Object(payload.payload));
+            let chunks = self.rounds.get(index).or_else(|| self.rounds.last()).cloned().unwrap_or_default();
+            for chunk in chunks {
+                if sender.send(chunk).is_err() {
+                    return Err(ApplicationError::Cancelled("gone".to_string()));
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Ok(())
+        }
+
+        fn cancel(&self, _stream_id: &str) -> bool {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    /// Local dice tool for the multi-round tests.
+    struct LocalDice {
+        calls: Mutex<Vec<ToolCall>>,
+        finished: AtomicUsize,
+    }
+
+    impl LocalDice {
+        fn new() -> Arc<Self> {
+            Arc::new(Self { calls: Mutex::new(Vec::new()), finished: AtomicUsize::new(0) })
+        }
+    }
+
+    #[async_trait]
+    impl ToolExecutor for LocalDice {
+        fn tool_schemas(&self) -> Vec<Value> {
+            vec![json!({
+                "type": "function",
+                "function": {
+                    "name": "roll_dice",
+                    "description": "Roll dice",
+                    "parameters": { "type": "object", "properties": { "sides": { "type": "integer" } } }
+                }
+            })]
+        }
+
+        fn is_local(&self, name: &str) -> bool {
+            name == "roll_dice"
+        }
+
+        async fn execute_local(&self, call: &ToolCall) -> ToolCallOutcome {
+            self.calls.lock().unwrap().push(call.clone());
+            ToolCallOutcome { ok: true, content: "15".to_string(), data: json!({ "total": 15 }), card_kind: Some("dice".to_string()) }
+        }
+
+        async fn finish(&self) -> Result<(), ApplicationError> {
+            self.finished.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
     }
 
@@ -1421,6 +1709,10 @@ mod tests {
             count_tokens: false,
             macros: None,
             render: None,
+            tool_executor: None,
+            delegated_tools: Vec::new(),
+            max_tool_rounds: 0,
+            tool_timeout: Duration::from_secs(30),
         }
     }
 
@@ -1443,6 +1735,14 @@ mod tests {
         json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens } }).to_string()
     }
 
+    fn tool_call_chunk(index: usize, id: Option<&str>, name: &str, arguments: &str) -> String {
+        let call = match id {
+            Some(id) => json!({ "index": index, "id": id, "type": "function", "function": { "name": name, "arguments": arguments } }),
+            None => json!({ "index": index, "function": { "name": name, "arguments": arguments } }),
+        };
+        json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }).to_string()
+    }
+
     fn macro_env(global: BTreeMap<String, Value>) -> MacroEnv {
         MacroEnv {
             names: Default::default(),
@@ -1453,6 +1753,26 @@ mod tests {
             now: None,
             variables: Variables { local: BTreeMap::new(), global },
         }
+    }
+
+    /// Waits until `id` emits a frame matching `predicate`, checking the
+    /// replay first and then the live broadcast.
+    async fn await_event(service: &GenerationService, id: &str, predicate: impl Fn(&GenerationEvent) -> bool) {
+        let (history, mut receiver) = service.subscribe(id).expect("generation is registered");
+        if history.iter().any(&predicate) {
+            return;
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match receiver.recv().await {
+                    Ok(event) if predicate(&event) => return,
+                    Ok(_) => {}
+                    Err(error) => panic!("subscription ended before the expected event: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the expected event arrives promptly");
     }
 
     /// Waits until `id` has emitted its first delta, replaying what came before
@@ -1971,5 +2291,326 @@ mod tests {
         assert!(chats.saved("Story").chat_metadata.variables.is_empty());
         let document = settings_repo.document().await;
         assert_eq!(document.pointer("/extension_settings/variables/global"), Some(&json!({})));
+    }
+
+    #[test]
+    fn local_tool_schemas_win_over_delegated_collisions() {
+        let local = vec![json!({ "type": "function", "function": { "name": "roll_dice", "description": "local" } })];
+        let delegated = vec![
+            json!({ "type": "function", "function": { "name": "roll_dice", "description": "delegated" } }),
+            json!({ "type": "function", "function": { "name": "poker_bet", "description": "host" } }),
+        ];
+        let combined = combine_tool_schemas(local, delegated);
+        assert_eq!(combined.len(), 2);
+        assert_eq!(combined[0]["function"]["description"], "local");
+        assert_eq!(combined[1]["function"]["name"], "poker_bet");
+    }
+
+    #[tokio::test]
+    async fn a_local_tool_loop_runs_the_tool_and_continues_to_the_narration() {
+        let first_round = vec![
+            tool_call_chunk(0, Some("call_roll"), "roll_dice", "{\"sides\":20}"),
+            usage_chunk(100, 10),
+            "[DONE]".to_string(),
+        ];
+        let second_round = vec![content_chunk("You rolled a "), content_chunk("15."), usage_chunk(150, 5), "[DONE]".to_string()];
+        let gateway = ScriptedRoundGateway::new(vec![first_round, second_round]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, settings_repo) = settings_with(json!({ "custom_model": "gpt", "custom_url": "http://x" })).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let tools = LocalDice::new();
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-local", Operation::Normal);
+        generation.tool_executor = Some(Arc::clone(&tools) as Arc<dyn ToolExecutor>);
+        generation.max_tool_rounds = 4;
+        generation.tool_timeout = Duration::from_secs(1);
+        generation.estimated_prompt_tokens = 100;
+        generation.prepared.connection_key = "custom|gpt|http://x".to_string();
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-tool-local").await.expect("wait"), "You rolled a 15.");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+        assert_eq!(tools.calls.lock().unwrap().len(), 1);
+        assert_eq!(tools.finished.load(Ordering::SeqCst), 1);
+
+        let payloads = gateway.payloads();
+        assert_eq!(payloads.len(), 2);
+        assert_eq!(payloads[0]["tools"][0]["function"]["name"], "roll_dice");
+        assert_eq!(payloads[1]["tools"][0]["function"]["name"], "roll_dice", "tools stay attached on later rounds");
+        let messages = payloads[1]["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2, "the assistant tool turn and the tool result were appended");
+        assert_eq!(messages[0]["role"], "assistant");
+        assert_eq!(messages[0]["content"], "");
+        assert_eq!(messages[0]["tool_calls"][0]["id"], "call_roll");
+        assert_eq!(messages[0]["tool_calls"][0]["type"], "function");
+        assert_eq!(messages[0]["tool_calls"][0]["function"]["name"], "roll_dice");
+        assert_eq!(messages[0]["tool_calls"][0]["function"]["arguments"], "{\"sides\":20}");
+        assert_eq!(messages[1]["role"], "tool");
+        assert_eq!(messages[1]["tool_call_id"], "call_roll");
+        assert_eq!(messages[1]["name"], "roll_dice");
+        assert_eq!(messages[1]["content"], "15");
+
+        let events = sink.events();
+        let request_index = events
+            .iter()
+            .position(|event| {
+                *event
+                    == GenerationEvent::ToolCallRequest {
+                        call_id: "call_roll".into(),
+                        name: "roll_dice".into(),
+                        arguments: "{\"sides\":20}".into(),
+                        delegated: false,
+                    }
+            })
+            .expect("tool_call_request frame");
+        let result_index = events
+            .iter()
+            .position(|event| {
+                *event
+                    == GenerationEvent::ToolResult {
+                        call_id: "call_roll".into(),
+                        name: "roll_dice".into(),
+                        ok: true,
+                        content: "15".into(),
+                        data: json!({ "total": 15 }),
+                        card_kind: Some("dice".into()),
+                    }
+            })
+            .expect("tool_result frame");
+        let delta_index = events.iter().position(|event| matches!(event, GenerationEvent::Delta { text, .. } if text == "You rolled a ")).expect("round 2 delta");
+        assert!(request_index < result_index && result_index < delta_index, "frames are in loop order: {events:?}");
+        assert!(events.iter().all(|event| !matches!(event, GenerationEvent::ToolCall { .. })), "consumed tool calls are not repeated as final tool_call frames");
+
+        let done = events.iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        assert!(
+            matches!(
+                done,
+                GenerationEvent::Done {
+                    usage: Some(TokenUsage { prompt_tokens: 250, completion_tokens: 15, cached_tokens: None }),
+                    ..
+                }
+            ),
+            "usage accumulates across rounds: {done:?}"
+        );
+
+        let saved = chats.saved("Story");
+        let reply = saved.messages.last().expect("reply");
+        assert_eq!(reply.mes, "You rolled a 15.");
+        assert_eq!(
+            reply.extra.additional.get("tool_runs"),
+            Some(&json!([{
+                "call_id": "call_roll",
+                "name": "roll_dice",
+                "arguments": "{\"sides\":20}",
+                "ok": true,
+                "content": "15",
+                "data": { "total": 15 },
+                "card_kind": "dice"
+            }]))
+        );
+
+        let document = settings_repo.document().await;
+        let table = document.pointer("/xTauritavern/tokenCalibration").and_then(Value::as_object).expect("calibration table");
+        let entry = table.get("custom|gpt|http://x").expect("calibration entry");
+        assert_eq!(entry["ratio"], json!(1.0), "calibration uses round 0's prompt usage, not the accumulated total");
+        assert_eq!(entry["samples"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn a_delegated_tool_waits_for_the_host_result_and_continues() {
+        let delegated = json!({
+            "type": "function",
+            "function": {
+                "name": "poker_bet",
+                "description": "Place a bet",
+                "parameters": { "type": "object", "properties": { "amount": { "type": "integer" } } }
+            }
+        });
+        let gateway = ScriptedRoundGateway::new(vec![
+            vec![tool_call_chunk(0, Some("call_bet"), "poker_bet", "{\"amount\":5}"), "[DONE]".to_string()],
+            vec![content_chunk("Bet placed."), "[DONE]".to_string()],
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-delegated", Operation::Normal);
+        generation.delegated_tools = vec![delegated];
+        generation.max_tool_rounds = 3;
+        generation.tool_timeout = Duration::from_secs(5);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        await_event(&service, "g-tool-delegated", |event| {
+            matches!(
+                event,
+                GenerationEvent::ToolCallRequest { call_id, name, delegated, .. }
+                    if call_id == "call_bet" && name == "poker_bet" && *delegated
+            )
+        })
+        .await;
+
+        let outcome = ToolCallOutcome {
+            ok: true,
+            content: "10 chips".to_string(),
+            data: json!({ "pot": 10 }),
+            card_kind: Some("poker".to_string()),
+        };
+        assert!(service.submit_tool_result("g-tool-delegated", "call_bet", outcome.clone()).expect("submitted"), "the pending call receives the result");
+        assert_eq!(service.wait("g-tool-delegated").await.expect("wait"), "Bet placed.");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 2);
+
+        let payloads = gateway.payloads();
+        assert_eq!(payloads[0]["tools"][0]["function"]["name"], "poker_bet");
+        assert_eq!(payloads[1]["messages"][1]["content"], "10 chips");
+
+        let events = sink.events();
+        assert!(events.contains(&GenerationEvent::ToolResult {
+            call_id: "call_bet".into(),
+            name: "poker_bet".into(),
+            ok: true,
+            content: "10 chips".into(),
+            data: json!({ "pot": 10 }),
+            card_kind: Some("poker".into()),
+        }));
+        assert_eq!(
+            chats.saved("Story").messages.last().expect("reply").extra.additional.get("tool_runs"),
+            Some(&json!([{
+                "call_id": "call_bet",
+                "name": "poker_bet",
+                "arguments": "{\"amount\":5}",
+                "ok": true,
+                "content": "10 chips",
+                "data": { "pot": 10 },
+                "card_kind": "poker"
+            }]))
+        );
+
+        assert!(
+            !service.submit_tool_result("g-tool-delegated", "call_bet", outcome.clone()).expect("registered generation"),
+            "an already resolved call is not delivered twice"
+        );
+        assert!(matches!(service.submit_tool_result("g-missing", "call_bet", outcome), Err(ApplicationError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn abort_while_waiting_for_a_delegated_tool_settles_as_aborted() {
+        let delegated = json!({
+            "type": "function",
+            "function": { "name": "poker_bet", "parameters": { "type": "object" } }
+        });
+        let gateway = ScriptedRoundGateway::new(vec![
+            vec![content_chunk("Thinking"), tool_call_chunk(0, Some("call_bet"), "poker_bet", "{}"), "[DONE]".to_string()],
+            vec![content_chunk("never"), "[DONE]".to_string()],
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-abort", Operation::Normal);
+        generation.delegated_tools = vec![delegated];
+        generation.max_tool_rounds = 3;
+        generation.tool_timeout = Duration::from_secs(30);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+
+        await_event(&service, "g-tool-abort", |event| {
+            matches!(event, GenerationEvent::ToolCallRequest { call_id, delegated, .. } if call_id == "call_bet" && *delegated)
+        })
+        .await;
+        assert!(service.abort("g-tool-abort"), "the waiting generation can be aborted");
+
+        let text = tokio::time::timeout(Duration::from_secs(2), service.wait("g-tool-abort"))
+            .await
+            .expect("abort does not hang")
+            .expect("aborted wait");
+        assert_eq!(text, "Thinking");
+        assert!(service.active_ids().is_empty());
+        let events = sink.events();
+        let done = events.iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        assert!(matches!(done, GenerationEvent::Done { status: Phase::Aborted, text, .. } if text == "Thinking"), "done reports aborted: {done:?}");
+        assert!(!events.iter().any(|event| matches!(event, GenerationEvent::ToolResult { .. })), "no tool result is emitted for the cancelled call");
+        let late = ToolCallOutcome { ok: true, content: "late".to_string(), data: Value::Null, card_kind: None };
+        assert!(!service.submit_tool_result("g-tool-abort", "call_bet", late).expect("registered generation"), "the pending call was cleared");
+    }
+
+    #[tokio::test]
+    async fn max_tool_rounds_clamps_and_stops_the_loop_safely() {
+        let script = vec![content_chunk("x"), tool_call_chunk(0, None, "roll_dice", "{}"), "[DONE]".to_string()];
+        let gateway = ScriptedRoundGateway::new(vec![script]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let tools = LocalDice::new();
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-cap", Operation::Normal);
+        generation.tool_executor = Some(Arc::clone(&tools) as Arc<dyn ToolExecutor>);
+        generation.max_tool_rounds = 99;
+        generation.tool_timeout = Duration::from_secs(1);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-tool-cap").await.expect("wait"), "x");
+
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), MAX_TOOL_ROUNDS + 1, "the loop stops after eight tool rounds");
+        assert_eq!(tools.calls.lock().unwrap().len(), MAX_TOOL_ROUNDS, "only the allowed rounds execute tools");
+        let events = sink.events();
+        let call_ids: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                GenerationEvent::ToolCallRequest { call_id, .. } => Some(call_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(call_ids.len(), MAX_TOOL_ROUNDS);
+        assert_eq!(call_ids.first(), Some(&"call_0_0"), "a missing upstream id is synthesized");
+        assert_eq!(call_ids.last(), Some(&"call_7_0"));
+        assert_eq!(events.iter().filter(|event| matches!(event, GenerationEvent::ToolResult { .. })).count(), MAX_TOOL_ROUNDS);
+        let done = events.iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        match done {
+            GenerationEvent::Done { tool_calls, .. } => assert_eq!(tool_calls.len(), 1, "the unexecuted final tool call is reported"),
+            other => panic!("expected done, got {other:?}"),
+        }
+        let saved = chats.saved("Story");
+        let runs = saved.messages.last().expect("reply").extra.additional.get("tool_runs").and_then(Value::as_array).expect("tool_runs");
+        assert_eq!(runs.len(), MAX_TOOL_ROUNDS);
+        let payloads = gateway.payloads();
+        assert_eq!(payloads.len(), MAX_TOOL_ROUNDS + 1);
+        assert_eq!(
+            payloads[MAX_TOOL_ROUNDS]["messages"].as_array().expect("messages").len(),
+            MAX_TOOL_ROUNDS * 2,
+            "every executed round is replayed to the next request"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delegated_tool_timeout_reports_an_error_result_and_continues() {
+        let delegated = json!({
+            "type": "function",
+            "function": { "name": "poker_bet", "parameters": { "type": "object" } }
+        });
+        let gateway = ScriptedRoundGateway::new(vec![
+            vec![tool_call_chunk(0, Some("call_bet"), "poker_bet", "{}"), "[DONE]".to_string()],
+            vec![content_chunk("Timed out, moving on."), "[DONE]".to_string()],
+        ]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-tool-timeout", Operation::Normal);
+        generation.delegated_tools = vec![delegated];
+        generation.max_tool_rounds = 2;
+        generation.tool_timeout = Duration::from_millis(20);
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-tool-timeout").await.expect("wait"), "Timed out, moving on.");
+        let events = sink.events();
+        assert!(events.contains(&GenerationEvent::ToolResult {
+            call_id: "call_bet".into(),
+            name: "poker_bet".into(),
+            ok: false,
+            content: "Tool execution timed out".into(),
+            data: Value::Null,
+            card_kind: None,
+        }));
+        let saved = chats.saved("Story");
+        let runs = saved.messages.last().expect("reply").extra.additional.get("tool_runs").and_then(Value::as_array).expect("tool_runs");
+        assert_eq!(runs[0]["ok"], false);
+        assert_eq!(runs[0]["content"], "Tool execution timed out");
     }
 }
