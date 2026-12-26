@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/entities/chat';
 import { useChatStore } from '../model/chatStore';
@@ -131,5 +131,42 @@ describe('ChatMessageList', () => {
     expect(await screen.findByText('regenerated text')).toBeInTheDocument();
     expect(screen.queryByText('rendered third message')).not.toBeInTheDocument();
     expect(await screen.findByText('rendered first message')).toBeInTheDocument();
+  });
+
+  it('keeps the same DOM node when earlier messages are prepended (stable message_id key)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first: ChatMessage = { ...messages[0]!, message_id: 'msg-1' };
+    const older: ChatMessage = { ...messages[1]!, mes: 'older message', message_id: 'msg-0' };
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList character="Alice" chatFileName="Story.jsonl" messages={[first]} />
+      </QueryClientProvider>,
+    );
+
+    const initialNode = (await screen.findByText('rendered first message')).closest('article');
+    expect(initialNode).not.toBeNull();
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <ChatMessageList character="Alice" chatFileName="Story.jsonl" messages={[older, first]} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('rendered older message')).toBeInTheDocument();
+    expect(screen.getByText('rendered first message').closest('article')).toBe(initialNode);
+  });
+
+  it('renders a load-earlier button when has_more is true', async () => {
+    const onLoadEarlier = vi.fn();
+    renderList({ hasMore: true, remainingCount: 12, onLoadEarlier });
+
+    const button = await screen.findByRole('button', { name: '加载更早消息（还有 12 条）' });
+    fireEvent.click(button);
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a loading label while fetching earlier messages', async () => {
+    renderList({ hasMore: true, remainingCount: 3, loadingEarlier: true, onLoadEarlier: vi.fn() });
+    expect(await screen.findByRole('button', { name: '正在加载更早消息…' })).toBeDisabled();
   });
 });

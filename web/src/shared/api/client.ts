@@ -68,12 +68,15 @@ export class ApiError extends Error {
   readonly status: number;
   /** Stable machine code (`not_found`, `backend_unavailable`, `network_error`, …). */
   readonly code: string;
+  /** Optional structured payload from `error.details` (e.g. 409 conflict state). */
+  readonly details: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details: unknown = undefined) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -108,9 +111,16 @@ function parseJson(text: string): unknown {
 
 export async function toApiError(response: Response): Promise<ApiError> {
   const text = await response.text().catch(() => '');
-  const envelope = safeParse(errorEnvelopeSchema, parseJson(text));
+  const parsed = parseJson(text);
+  const envelope = safeParse(errorEnvelopeSchema, parsed);
   if (envelope.success) {
-    return new ApiError(response.status, envelope.data.error.code, envelope.data.error.message);
+    const raw = parsed as { error?: { details?: unknown } } | null;
+    return new ApiError(
+      response.status,
+      envelope.data.error.code,
+      envelope.data.error.message,
+      raw?.error?.details,
+    );
   }
   return new ApiError(response.status, 'http_error', text.slice(0, 200) || `请求失败（HTTP ${response.status}）`);
 }

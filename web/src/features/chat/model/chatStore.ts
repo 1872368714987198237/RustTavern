@@ -40,6 +40,7 @@ export interface StreamingState {
   swipeId: number | null;
   persisted: boolean;
   usage: TokenUsage | null;
+  remote: boolean;
 }
 
 export interface StartStreamingInput {
@@ -50,6 +51,7 @@ export interface StartStreamingInput {
   chat: string | null;
   targetIndex: number;
   replaceExisting: boolean;
+  remote?: boolean;
 }
 
 export interface FinishStreamingInput {
@@ -148,6 +150,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
         swipeId: null,
         persisted: false,
         usage: null,
+        remote: input.remote ?? false,
       },
     }),
   applyDelta: (textDelta, reasoningDelta = '') =>

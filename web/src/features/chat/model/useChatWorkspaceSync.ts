@@ -16,6 +16,8 @@ export interface UseChatWorkspaceSyncOptions {
   listPending: boolean;
   onContextChange?: (context: ChatHostContext) => void;
   abortStream: () => Promise<void>;
+  /** Detach a read-only remote follow without aborting the remote generation. */
+  detachStream?: () => void;
 }
 
 export function useChatWorkspaceSync(options: UseChatWorkspaceSyncOptions): void {
@@ -29,6 +31,7 @@ export function useChatWorkspaceSync(options: UseChatWorkspaceSyncOptions): void
     listPending,
     onContextChange,
     abortStream,
+    detachStream,
   } = options;
   const activeCharacter = useChatStore((state) => state.activeCharacter);
   const selectChat = useChatStore((state) => state.selectChat);
@@ -70,8 +73,9 @@ export function useChatWorkspaceSync(options: UseChatWorkspaceSyncOptions): void
   useEffect(() => {
     const current = useChatStore.getState().streaming;
     if (current && (current.character !== character || current.chat !== activeFileName)) {
-      void abortStream();
+      if (current.remote) detachStream?.();
+      else void abortStream();
       useChatStore.getState().clearStreaming();
     }
-  }, [character, activeFileName, abortStream]);
+  }, [character, activeFileName, abortStream, detachStream]);
 }

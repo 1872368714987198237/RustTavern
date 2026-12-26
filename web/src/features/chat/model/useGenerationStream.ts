@@ -1,33 +1,49 @@
 /**
  * Starts a generation and consumes `GET /api/v1/stream/{id}` through
- * `sseMessages`. Deltas/html frames land in the chat store so only the
- * streaming row re-renders; on `done` the chat queries are invalidated first
- * and the streaming row is cleared once the persisted reply is in cache.
+ * `sseMessages`. Also follows another client's `generation_started` event
+ * read-only while this workspace is idle on the same `(character, chat)`.
  */
 import { useCallback, useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage } from '@/entities/chat';
-import { sseMessages } from '@/shared/api';
+import { subscribeRemoteGenerationStarted } from '@/shared/lib/remoteSync';
 import { toast } from '@/shared/model/uiStore';
 import {
   abortGeneration,
   errorMessage,
   startGeneration,
-  streamUrl,
+  type GenerationOperation,
   type GenerationStartResult,
 } from '../api';
 import { buildGenerationStartRequest } from '../lib/generationRequest';
-import { computeStreamMetrics } from '../lib/streamMetrics';
-import { parseGenerationFrame, type TokenUsage } from '../lib/streamFrames';
-import { applyToolResultFrame } from '../lib/toolRunFrames';
 import { streamTargetFor } from '../lib/streamTarget';
 import { useChatStore } from './chatStore';
-import { handleToolCallFrame } from './streamToolHandler';
-import type { ChatStreamControls, DelegatedToolHandler, StartGenerationInput } from './generationStreamTypes';
+import type {
+  ChatStreamControls,
+  DelegatedToolHandler,
+  GenerationStreamControls,
+  StartGenerationInput,
+} from './generationStreamTypes';
 import { chatKeys } from './useChatQueries';
+import { useGenerationConsumer } from './useGenerationConsumer';
 
 export { streamTargetFor };
 export type { ChatStreamControls, DelegatedToolHandler, StartGenerationInput };
+
+const OPERATIONS: readonly GenerationOperation[] = [
+  'normal',
+  'continue',
+  'impersonate',
+  'swipe',
+  'regenerate',
+  'quiet',
+];
+
+function toOperation(value: unknown): GenerationOperation {
+  return typeof value === 'string' && (OPERATIONS as readonly string[]).includes(value)
+    ? (value as GenerationOperation)
+    : 'normal';
+}
 
 export interface UseGenerationStreamOptions {
   character: string | null;
@@ -39,13 +55,16 @@ export interface UseGenerationStreamOptions {
   onDelegatedToolCall?: DelegatedToolHandler;
 }
 
-export function useGenerationStream(options: UseGenerationStreamOptions) {
+export function useGenerationStream(options: UseGenerationStreamOptions): GenerationStreamControls {
   const { character, chat, messages, userName, preset, delegatedTools } = options;
   const queryClient = useQueryClient();
   const controllerRef = useRef<AbortController | null>(null);
   const onDelegatedRef = useRef(options.onDelegatedToolCall);
   onDelegatedRef.current = options.onDelegatedToolCall;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const isStreaming = useChatStore((state) => state.streaming !== null);
+  const consume = useGenerationConsumer();
 
   useEffect(() => () => {
     controllerRef.current?.abort();
@@ -53,116 +72,33 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
     if (useChatStore.getState().streaming) useChatStore.getState().clearStreaming();
   }, []);
 
-  const invalidate = useCallback(
-    async (targetCharacter: string, targetChat: string | null) => {
-      const work = [
-        queryClient.invalidateQueries({ queryKey: chatKeys.lists() }),
-        queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] }),
-      ];
-      if (targetChat) {
-        work.push(queryClient.invalidateQueries({ queryKey: chatKeys.detail(targetCharacter, targetChat) }));
-      }
-      await Promise.all(work);
-    },
-    [queryClient],
-  );
-
-  const consume = useCallback(
-    async (streamId: string, generationId: string, controller: AbortController, targetCharacter: string, targetChat: string | null, startedAt: number) => {
-      let lastUsage: TokenUsage | null = null;
-      let firstTokenAt: number | null = null;
-      const markFirstToken = () => {
-        const now = Date.now();
-        firstTokenAt = now;
-        useChatStore.getState().setLastStreamMetrics({ ttftMs: Math.max(0, now - startedAt), tokensPerSec: null });
-      };
-      try {
-        for await (const message of sseMessages(streamUrl(streamId), {
-          signal: controller.signal,
-        })) {
-          const frame = parseGenerationFrame(message.data);
-          if (!frame) continue;
-          const store = useChatStore.getState();
-          if (frame.type === 'delta') {
-            const textDelta = frame.delta !== undefined ? frame.delta : (frame.text ?? '');
-            store.applyDelta(textDelta, frame.reasoning ?? '');
-            if (firstTokenAt === null && (textDelta || frame.reasoning)) markFirstToken();
-          } else if (frame.type === 'html') {
-            store.applyHtml(frame.html, frame.text, frame.is_final);
-            if (firstTokenAt === null && frame.text) markFirstToken();
-          } else if (frame.type === 'tool_call_request') {
-            handleToolCallFrame(generationId, frame, onDelegatedRef.current);
-          } else if (frame.type === 'tool_result') {
-            store.setStreamingToolRuns(
-              applyToolResultFrame(useChatStore.getState().streamingToolRuns, frame),
-            );
-          } else if (frame.type === 'usage') {
-            lastUsage = {
-              prompt_tokens: frame.prompt_tokens,
-              completion_tokens: frame.completion_tokens,
-              ...(frame.cached_tokens !== undefined ? { cached_tokens: frame.cached_tokens } : {}),
-            };
-            store.applyUsage(lastUsage);
-          } else if (frame.type === 'retry_scheduled') {
-            const { attempt, max_retries, reason, delay_ms } = frame;
-            store.setRetryNotice({ attempt, max_retries, reason, delay_ms });
-          } else if (frame.type === 'done') {
-            const finishedAt = Date.now();
-            const usage = frame.usage ?? lastUsage;
-            const previous = useChatStore.getState().streaming;
-            store.finishStreaming({
-              status: frame.status,
-              text: frame.text,
-              reasoning: frame.reasoning,
-              messageIndex: frame.message_index ?? null,
-              swipeId: frame.swipe_id ?? null,
-              persisted: frame.persisted ?? false,
-              usage,
-            });
-            store.setLastStreamMetrics(
-              computeStreamMetrics({
-                startedAt,
-                firstTokenAt,
-                finishedAt,
-                usage,
-                text: frame.text || previous?.text || '',
-                reasoning: frame.reasoning || previous?.reasoning || '',
-              }),
-            );
-            if (controller.signal.aborted) return;
-            await invalidate(targetCharacter, targetChat);
-            if (frame.status === 'aborted') toast.info('已停止生成');
-            useChatStore.getState().clearStreaming();
-            return;
-          } else if (frame.type === 'error') {
-            store.failStreaming({ code: frame.code, message: frame.message });
-            toast.error('生成失败', { description: frame.message });
-            await invalidate(targetCharacter, targetChat).catch(() => undefined);
-            useChatStore.getState().clearStreaming();
-            return;
-          }
-        }
-        // The server closed the stream without a terminal frame: surface it.
-        if (!controller.signal.aborted && useChatStore.getState().streaming) {
-          const message = '事件流提前结束，生成未完成';
-          useChatStore.getState().failStreaming({ message });
-          toast.error('生成中断', { description: message });
-          await invalidate(targetCharacter, targetChat).catch(() => undefined);
-          useChatStore.getState().clearStreaming();
-        }
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        const message = errorMessage(error);
-        useChatStore.getState().failStreaming({ message });
-        toast.error('生成失败', { description: message });
-        await invalidate(targetCharacter, targetChat).catch(() => undefined);
-        useChatStore.getState().clearStreaming();
-      } finally {
+  // Cross-device follow: attach read-only to a remote generation on this chat.
+  useEffect(() => {
+    if (!character || !chat) return;
+    return subscribeRemoteGenerationStarted((detail) => {
+      if (detail.character !== character || detail.chatFile !== chat) return;
+      if (useChatStore.getState().streaming) return;
+      const controller = new AbortController();
+      controllerRef.current?.abort();
+      controllerRef.current = controller;
+      const startedAt = Date.now();
+      useChatStore.getState().startStreaming({
+        generationId: detail.generationId,
+        streamId: detail.generationId,
+        operation: toOperation(detail.payload.operation),
+        character,
+        chat,
+        targetIndex: messagesRef.current.length,
+        replaceExisting: false,
+        remote: true,
+      });
+      void consume(detail.generationId, detail.generationId, controller, character, chat, startedAt, {
+        readOnly: true,
+      }).finally(() => {
         if (controllerRef.current === controller) controllerRef.current = null;
-      }
-    },
-    [invalidate],
-  );
+      });
+    });
+  }, [character, chat, consume]);
 
   const start = useCallback(
     async (input: StartGenerationInput = {}): Promise<GenerationStartResult | null> => {
@@ -226,7 +162,11 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
         targetIndex: target.targetIndex,
         replaceExisting: target.replaceExisting,
       });
-      void consume(result.stream_id, result.generation_id, controller, character, chat, startedAt);
+      void consume(result.stream_id, result.generation_id, controller, character, chat, startedAt, {
+        onDelegatedToolCall: onDelegatedRef.current,
+      }).finally(() => {
+        if (controllerRef.current === controller) controllerRef.current = null;
+      });
       return result;
     },
     [character, chat, messages, userName, preset, delegatedTools, queryClient, consume],
@@ -243,5 +183,11 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
     }
   }, []);
 
-  return { isStreaming, start, abort };
+  /** Stops following locally without aborting the remote generation. */
+  const detach = useCallback(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+  }, []);
+
+  return { isStreaming, start, abort, detach };
 }

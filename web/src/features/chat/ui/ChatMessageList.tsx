@@ -1,18 +1,15 @@
-import { Fragment, useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ChatMessage } from '@/entities/chat';
 import { cn } from '@/shared/lib/cn';
-import { EmptyState, MessageBubble } from '@/shared/ui';
-import { splitRenderedHtml } from '../lib/htmlBlocks';
+import { EmptyState } from '@/shared/ui';
 import { useChatStore } from '../model/chatStore';
 import {
   ChatMessageItem,
   type MessageActionHandlers,
   type RenderHtmlBlock,
 } from './ChatMessageItem';
-import { ReasoningPanel } from './ReasoningPanel';
-import { RenderedHtml } from './RenderedHtml';
-import { ToolRunList } from './ToolRunList';
+import { StreamingMessageRow } from './StreamingMessageRow';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
 export type { MessageActionHandlers } from './ChatMessageItem';
@@ -28,70 +25,17 @@ export interface ChatMessageListProps {
   actionsDisabled?: boolean;
   emptyState?: ReactNode;
   className?: string;
+  /** True when older messages exist before the loaded window. */
+  hasMore?: boolean;
+  /** How many older messages remain before the loaded window. */
+  remainingCount?: number;
+  loadingEarlier?: boolean;
+  onLoadEarlier?: () => void | Promise<void>;
 }
 
-/** Streaming bubble: subscribes only to the streaming slice of the store. */
-function StreamingMessageRow({
-  character,
-  userName,
-  renderHtmlBlock,
-  messageId,
-}: {
-  character: string;
-  userName?: string | null;
-  renderHtmlBlock?: RenderHtmlBlock;
-  messageId: number;
-}) {
-  const operation = useChatStore((state) => state.streaming?.operation ?? 'normal');
-  const html = useChatStore((state) => state.streaming?.html ?? '');
-  const text = useChatStore((state) => state.streaming?.text ?? '');
-  const reasoning = useChatStore((state) => state.streaming?.reasoning ?? '');
-  const error = useChatStore((state) => state.streaming?.error ?? null);
-  const toolRuns = useChatStore((state) => state.streamingToolRuns);
-  const side = operation === 'impersonate' ? 'right' : 'left';
-  const name = side === 'right' ? (userName ?? '你') : character;
-  const segments = html ? splitRenderedHtml(html) : null;
-
-  return (
-    <div aria-live="polite" aria-busy={error ? undefined : true}>
-      <MessageBubble side={side} name={name} tag={error ? '失败' : '生成中'}>
-        {!error && toolRuns.length > 0 ? <ToolRunList runs={toolRuns} className="mb-2" /> : null}
-        {error ? (
-          <p role="alert" className="text-sm text-danger">
-            {error.message}
-          </p>
-        ) : segments ? (
-          segments.map((segment, index) =>
-            segment.kind === 'statusbar' ? (
-              renderHtmlBlock ? (
-                <Fragment key={`sb-${segment.blockIndex}-${index}`}>
-                  {renderHtmlBlock({
-                    html: segment.html,
-                    messageId,
-                    blockIndex: segment.blockIndex,
-                  })}
-                </Fragment>
-              ) : (
-                <pre
-                  key={`sb-${segment.blockIndex}-${index}`}
-                  className="my-2 overflow-x-auto rounded-xl border border-line p-3 text-xs"
-                >
-                  <code>{segment.html}</code>
-                </pre>
-              )
-            ) : (
-              <RenderedHtml key={`html-${index}`} className="contents" html={segment.content} />
-            ),
-          )
-        ) : text || toolRuns.length === 0 ? (
-          <p className="whitespace-pre-wrap">{text || (reasoning ? '思考中…' : '…')}</p>
-        ) : null}
-        {reasoning && !error ? (
-          <ReasoningPanel reasoning={reasoning} open className="mt-2" />
-        ) : null}
-      </MessageBubble>
-    </div>
-  );
+function messageItemKey(message: ChatMessage | undefined, index: number): string {
+  const rawId = message?.message_id ?? message?.extra?.message_id;
+  return typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId) : `index-${index}`;
 }
 
 /**
@@ -110,6 +54,10 @@ export function ChatMessageList({
   actionsDisabled = false,
   emptyState,
   className,
+  hasMore = false,
+  remainingCount = 0,
+  loadingEarlier = false,
+  onLoadEarlier,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const streamingActive = useChatStore((state) => state.streaming !== null);
@@ -134,6 +82,10 @@ export function ChatMessageList({
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
+    getItemKey: (index) => {
+      const message = messages[index];
+      return message ? messageItemKey(message, index) : `stream-${index}`;
+    },
     estimateSize: () => 112,
     overscan: 6,
     // jsdom/hidden containers report 0 height; a fallback keeps rows mounted.
@@ -182,6 +134,18 @@ export function ChatMessageList({
       aria-label="消息列表"
       className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', className)}
     >
+      {hasMore && onLoadEarlier ? (
+        <div className="flex justify-center py-2">
+          <button
+            type="button"
+            disabled={loadingEarlier}
+            onClick={() => void onLoadEarlier()}
+            className="glass rounded-full border border-line px-3 py-1 text-xs text-fg-muted transition-colors hover:text-fg disabled:opacity-50"
+          >
+            {loadingEarlier ? '正在加载更早消息…' : `加载更早消息（还有 ${remainingCount} 条）`}
+          </button>
+        </div>
+      ) : null}
       <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
         {virtualizer.getVirtualItems().map((item) => {
           const message = messages[item.index];

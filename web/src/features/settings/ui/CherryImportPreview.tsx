@@ -1,26 +1,43 @@
 import { GlassCard } from '@/shared/ui';
-import type { CherryImportResponse } from '../api';
-import { CHERRY_ASSISTANT_NAME, type CherryTargetMode } from '../model/cherryImport';
+import {
+  CHERRY_ASSISTANT_NAME,
+  CHERRY_DUPLICATE_POLICIES,
+  cherryItemActionLabel,
+  cherrySkippedCount,
+  cherryUpdatedCount,
+  type CherryDuplicatePolicy,
+  type CherryImportResponse,
+  type CherryTargetMode,
+} from '../model/cherryImport';
 
 export interface CherryImportPreviewProps {
   preview: CherryImportResponse;
   mode: CherryTargetMode;
   assistantCount: number;
+  duplicatePolicy: CherryDuplicatePolicy;
   onModeChange: (mode: CherryTargetMode) => void;
+  onDuplicatePolicyChange: (policy: CherryDuplicatePolicy) => void;
 }
 
-/** Dry-run summary: counts, target selector, warnings and topic list. */
+/** Dry-run summary: counts, target selector, duplicate policy, warnings and topic list. */
 export function CherryImportPreview({
   preview,
   mode,
   assistantCount,
+  duplicatePolicy,
   onModeChange,
+  onDuplicatePolicyChange,
 }: CherryImportPreviewProps) {
+  const skipped = cherrySkippedCount(preview);
+  const updated = cherryUpdatedCount(preview);
   return (
     <div className="flex flex-col gap-3">
       <GlassCard className="space-y-2 p-3">
         <p role="status" className="text-sm font-medium text-fg">
           检测到 {assistantCount} 个助手、{preview.chats_imported} 个话题、{preview.messages_imported} 条消息
+        </p>
+        <p className="text-xs text-fg-muted">
+          跳过 {skipped} 个已有话题 · 更新 {updated} 个话题
         </p>
         <div role="radiogroup" aria-label="导入目标" className="flex flex-wrap gap-2">
           <button
@@ -42,6 +59,24 @@ export function CherryImportPreview({
             全部导入「{CHERRY_ASSISTANT_NAME}」话题
           </button>
         </div>
+        <div className="space-y-1">
+          <p className="text-xs text-fg-muted">重复话题处理</p>
+          <div role="radiogroup" aria-label="重复话题处理" className="flex flex-wrap gap-2">
+            {CHERRY_DUPLICATE_POLICIES.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={duplicatePolicy === option.value}
+                title={option.hint}
+                className="stage-chip h-8 px-3 text-xs aria-checked:border-accent aria-checked:text-accent-hover"
+                onClick={() => onDuplicatePolicyChange(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {preview.warnings.length > 0 ? (
           <ul className="space-y-0.5 text-xs text-warning">
             {preview.warnings.map((warning, index) => (
@@ -60,6 +95,9 @@ export function CherryImportPreview({
               </span>
             </span>
             <span className="shrink-0 text-fg-muted">{item.message_count} 条</span>
+            <span className="shrink-0 rounded-full bg-white/8 px-1.5 py-0.5 text-[10px] text-fg-muted">
+              {cherryItemActionLabel(item.action)}
+            </span>
           </div>
         ))}
       </div>

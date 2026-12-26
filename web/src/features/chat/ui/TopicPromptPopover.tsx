@@ -5,18 +5,27 @@ import { toast } from '@/shared/model/uiStore';
 import { errorMessage } from '../api';
 import { readAssistantTopic, topicDisplayTitle } from '../lib/assistant';
 import { usePatchAssistantTopic } from '../model/useAssistantTopic';
+import { ChatPromptOverridesSection } from './ChatPromptOverridesSection';
 
 export interface TopicPromptPopoverProps {
   character: string;
   chat: string;
   metadata: ChatMetadata | null | undefined;
+  preset?: string | null;
+  onSaveMetadata?: (metadata: ChatMetadata) => Promise<boolean>;
 }
 
 /**
  * Cherry Studio / RikkaHub–style topic chip for the built-in assistant:
  * edits `chat_metadata.extensions.rusttavern` title and system prompt.
  */
-export function TopicPromptPopover({ character, chat, metadata }: TopicPromptPopoverProps) {
+export function TopicPromptPopover({
+  character,
+  chat,
+  metadata,
+  preset,
+  onSaveMetadata,
+}: TopicPromptPopoverProps) {
   const topic = readAssistantTopic(metadata);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState(topic.title);
@@ -108,6 +117,14 @@ export function TopicPromptPopover({ character, chat, metadata }: TopicPromptPop
               className="resize-y rounded-xl border border-line bg-black/30 px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
             />
           </label>
+          <ChatPromptOverridesSection
+            character={character}
+            chat={chat}
+            metadata={metadata}
+            preset={preset}
+            enabled={open}
+            onSaveMetadata={onSaveMetadata}
+          />
           <div className="flex justify-end gap-2">
             <button
               type="button"

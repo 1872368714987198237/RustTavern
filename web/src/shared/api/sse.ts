@@ -107,7 +107,16 @@ export type EventStreamStatus = 'connecting' | 'open' | 'retrying';
 export interface SubscribeOptions extends SseOptions {
   /** Visible recovery path: the caller can show “重连中…” instead of guessing. */
   onStatus?: (status: EventStreamStatus) => void;
+  /** Called before every reconnect attempt (`attempt > 0`) with the last seen id. */
+  onReconnect?: (lastEventId: string | undefined) => void;
   retry?: { baseDelayMs?: number; maxDelayMs?: number };
+}
+
+/** Adds the revision cursor as a query parameter so reconnects replay missed frames. */
+function reconnectPath(path: string, lastEventId: string | undefined): string {
+  if (!lastEventId || !/^\d+$/.test(lastEventId)) return path;
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}since_revision=${encodeURIComponent(lastEventId)}`;
 }
 
 /**
@@ -140,11 +149,18 @@ export function subscribeEvents(
 
   const run = async () => {
     let attempt = 0;
+    let connectedOnce = false;
     while (!stopped) {
+      const reconnecting = attempt > 0 || connectedOnce;
+      if (reconnecting) options.onReconnect?.(lastEventId);
       options.onStatus?.(attempt === 0 ? 'connecting' : 'retrying');
       try {
-        const body = await openStream(path, { signal: controller.signal, lastEventId });
+        const body = await openStream(reconnectPath(path, lastEventId), {
+          signal: controller.signal,
+          lastEventId,
+        });
         attempt = 0;
+        connectedOnce = true;
         options.onStatus?.('open');
         for await (const message of readSse(body)) {
           if (message.id) lastEventId = message.id;
