@@ -108,7 +108,8 @@ async function main() {
     const noCsrf = await request('/api/v1/characters', { method: 'POST', csrf: false, body: '{}' });
     report('write without the CSRF header is refused', noCsrf.status === 403, `HTTP ${noCsrf.status}`);
     const withCsrf = await request('/api/v1/characters', { method: 'POST', body: '{}' });
-    report('write with the CSRF header reaches the router', withCsrf.status === 405, `HTTP ${withCsrf.status}`);
+    const withCsrfProblem = expectError(withCsrf, 400, 'bad_request');
+    report('write with the CSRF header reaches the router', !withCsrfProblem, withCsrfProblem ?? `HTTP ${withCsrf.status}`);
 
     // Write routes are exercised only through non-destructive error contracts:
     // each check fails before any data is written.
@@ -374,6 +375,21 @@ async function main() {
             ['tokenizer', 'estimate'].includes(assembled.json?.counting),
         `${assembled.json?.messages?.length ?? '?'} messages, ${assembled.json?.total_tokens ?? '?'} tokens, counting by ${assembled.json?.counting ?? '?'}`,
     );
+    const breakdown = assembled.json?.breakdown;
+    const breakdownParts = breakdown
+        ? ['system', 'character', 'world_info', 'history', 'other'].reduce((sum, key) => sum + (breakdown[key] ?? 0), 0)
+        : -1;
+    report(
+        'POST /prompt/assemble includes a token breakdown and max_context',
+        assembled.status === 200 &&
+            breakdown !== null &&
+            typeof breakdown === 'object' &&
+            breakdownParts === breakdown?.total &&
+            breakdown?.total === assembled.json?.total_tokens &&
+            typeof breakdown?.max_context === 'number' &&
+            breakdown.max_context >= 8000,
+        breakdown ? `${breakdownParts} of ${breakdown.total} across buckets, max_context ${breakdown.max_context}` : 'missing breakdown',
+    );
 
     const abortUnknown = await request('/api/v1/generation/abort', {
         method: 'POST',
@@ -509,6 +525,12 @@ async function main() {
         assistantChat: null,
         assistantCharacterCreated: false,
         extensionId: null,
+        groupId: null,
+        quickReplyName: null,
+        cardName: null,
+        cardChat: null,
+        compareProfileIds: [],
+        compareGenerations: [],
     };
 
     try {
@@ -1046,6 +1068,266 @@ async function main() {
             report('POST /interactive/state/rollback restores a prior snapshot', false, 'ensure did not return a chat');
             report('POST /interactive/recall searches chat history', false, 'ensure did not return a chat');
         }
+
+        // Wave C: groups CRUD, quick replies CRUD, chat search, multi-model
+        // compare, character create/export and prompt token breakdown.
+        const createdGroup = await request('/api/v1/groups', {
+            method: 'POST',
+            body: JSON.stringify({
+                name: 'Smoke Group',
+                members: [],
+                description: 'temporary smoke group',
+                activation_strategy: 2,
+                allow_self_responses: true,
+                fav: false,
+            }),
+        });
+        if (typeof createdGroup.json?.id === 'string') smoke.groupId = createdGroup.json.id;
+        report(
+            'POST /groups creates a temporary group',
+            createdGroup.status === 200 &&
+                typeof createdGroup.json?.id === 'string' &&
+                createdGroup.json?.name === 'Smoke Group' &&
+                createdGroup.json?.activation_strategy === 2 &&
+                createdGroup.json?.allow_self_responses === true &&
+                createdGroup.json?.description === 'temporary smoke group',
+            `id ${String(createdGroup.json?.id ?? '?')}`,
+        );
+        if (smoke.groupId) {
+            const updatedGroup = await request(`/api/v1/groups/${encode(smoke.groupId)}`, {
+                method: 'PUT',
+                body: JSON.stringify({ name: 'Smoke Group Updated', fav: true, members: ['a.png'] }),
+            });
+            report(
+                'PUT /groups/{id} updates the temporary group',
+                updatedGroup.status === 200 &&
+                    updatedGroup.json?.id === smoke.groupId &&
+                    updatedGroup.json?.name === 'Smoke Group Updated' &&
+                    updatedGroup.json?.fav === true &&
+                    Array.isArray(updatedGroup.json?.members) &&
+                    updatedGroup.json.members.includes('a.png'),
+                `name ${String(updatedGroup.json?.name ?? '?')}`,
+            );
+            const deletedGroup = await request(`/api/v1/groups/${encode(smoke.groupId)}`, { method: 'DELETE' });
+            const deletedGroupId = smoke.groupId;
+            if (deletedGroup.status === 200 && deletedGroup.json?.deleted === true) smoke.groupId = null;
+            report(
+                'DELETE /groups/{id} removes the temporary group',
+                deletedGroup.status === 200 &&
+                    deletedGroup.json?.deleted === true &&
+                    (await request(`/api/v1/groups/${encode(deletedGroupId)}`)).status === 404,
+                `deleted=${String(deletedGroup.json?.deleted)}`,
+            );
+        } else {
+            report('PUT /groups/{id} updates the temporary group', false, 'group was not created');
+            report('DELETE /groups/{id} removes the temporary group', false, 'group was not created');
+        }
+
+        const quickReplyName = 'Smoke Quick Replies';
+        const savedQuickReply = await request(`/api/v1/quick-replies/${encode(quickReplyName)}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+                qr_list: [{ id: 0, label: 'Hello', title: 'Greet', message: 'Hello from smoke', icon: '👋' }],
+                disableSend: true,
+            }),
+        });
+        if (savedQuickReply.status === 200) smoke.quickReplyName = quickReplyName;
+        report(
+            'PUT /quick-replies/{name} saves a quick reply set',
+            savedQuickReply.status === 200 &&
+                savedQuickReply.json?.name === quickReplyName &&
+                Array.isArray(savedQuickReply.json?.qr_list) &&
+                savedQuickReply.json.qr_list[0]?.label === 'Hello' &&
+                savedQuickReply.json.qr_list[0]?.message === 'Hello from smoke',
+            savedQuickReply.status === 200 ? `items ${savedQuickReply.json?.qr_list?.length ?? '?'}` : `HTTP ${savedQuickReply.status}`,
+        );
+        const listedQuickReplies = await request('/api/v1/quick-replies');
+        report(
+            'GET /quick-replies lists the saved set',
+            listedQuickReplies.status === 200 &&
+                Array.isArray(listedQuickReplies.json?.sets) &&
+                listedQuickReplies.json.sets.some((set) => set.name === quickReplyName && set.qr_list?.[0]?.label === 'Hello'),
+            `${listedQuickReplies.json?.sets?.length ?? '?'} sets`,
+        );
+        if (smoke.quickReplyName) {
+            const deletedQuickReply = await request(`/api/v1/quick-replies/${encode(smoke.quickReplyName)}`, { method: 'DELETE' });
+            if (deletedQuickReply.status === 200 && deletedQuickReply.json?.deleted === true) smoke.quickReplyName = null;
+            report(
+                'DELETE /quick-replies/{name} removes the temporary set',
+                deletedQuickReply.status === 200 && deletedQuickReply.json?.deleted === true,
+                `deleted=${String(deletedQuickReply.json?.deleted)}`,
+            );
+        } else {
+            report('DELETE /quick-replies/{name} removes the temporary set', false, 'quick reply set was not saved');
+        }
+
+        const cardName = `SmokeWaveC-${Date.now()}`;
+        const createdCard = await request('/api/v1/characters', {
+            method: 'POST',
+            body: JSON.stringify({
+                name: cardName,
+                description: 'Temporary Wave C card',
+                first_mes: 'Hello from a searchable smoke greeting.',
+                tags: ['smoke'],
+                alternate_greetings: ['Alternate smoke greeting.'],
+            }),
+        });
+        if (createdCard.status === 200 && createdCard.json?.name === cardName) smoke.cardName = cardName;
+        report(
+            'POST /characters creates a temporary character card',
+            createdCard.status === 200 &&
+                createdCard.json?.name === cardName &&
+                createdCard.json?.description === 'Temporary Wave C card' &&
+                createdCard.json?.first_mes === 'Hello from a searchable smoke greeting.' &&
+                Array.isArray(createdCard.json?.alternate_greetings) &&
+                createdCard.json.alternate_greetings.includes('Alternate smoke greeting.'),
+            createdCard.status === 200 ? `avatar ${String(createdCard.json?.avatar ?? '?')}` : `HTTP ${createdCard.status}`,
+        );
+
+        if (smoke.cardName) {
+            const exportJson = await request(`/api/v1/characters/${encode(smoke.cardName)}/export`);
+            const exportJsonType = exportJson.headers.get('content-type') ?? '';
+            const exportJsonDisposition = exportJson.headers.get('content-disposition') ?? '';
+            report(
+                'GET /characters/{name}/export returns the JSON card as an attachment',
+                exportJson.status === 200 &&
+                    exportJsonType.startsWith('application/json') &&
+                    exportJsonDisposition.includes('attachment') &&
+                    exportJsonDisposition.includes('.json') &&
+                    exportJson.json !== null,
+                `${exportJsonType}, ${exportJsonDisposition.slice(0, 48)}`,
+            );
+            const exportPng = await request(`/api/v1/characters/${encode(smoke.cardName)}/export?format=png`);
+            const exportPngType = exportPng.headers.get('content-type') ?? '';
+            const exportPngDisposition = exportPng.headers.get('content-disposition') ?? '';
+            report(
+                'GET /characters/{name}/export?format=png returns a PNG attachment',
+                exportPng.status === 200 &&
+                    exportPngType.startsWith('image/png') &&
+                    exportPngDisposition.includes('attachment') &&
+                    exportPngDisposition.includes('.png'),
+                `${exportPngType}, ${exportPngDisposition.slice(0, 48)}`,
+            );
+
+            const createdChat = await request(`/api/v1/chats/${encode(smoke.cardName)}`, {
+                method: 'POST',
+                body: JSON.stringify({ file_name: 'smoke-search.jsonl', greeting: 'Hello from a searchable smoke greeting.' }),
+            });
+            if (createdChat.status === 200 && typeof createdChat.json?.file_name === 'string') {
+                smoke.cardChat = createdChat.json.file_name;
+            }
+            report(
+                'POST /chats/{character} creates a chat for the temporary card',
+                createdChat.status === 200 && typeof smoke.cardChat === 'string',
+                `chat ${String(smoke.cardChat ?? '?')}`,
+            );
+
+            if (smoke.cardChat) {
+                const searched = await request('/api/v1/search/chats', {
+                    method: 'POST',
+                    body: JSON.stringify({ query: 'searchable', character: smoke.cardName, chat: smoke.cardChat, limit: 5 }),
+                });
+                report(
+                    'POST /search/chats finds a match inside the newest message',
+                    searched.status === 200 &&
+                        searched.json?.scanned_chats === 1 &&
+                        Array.isArray(searched.json?.hits) &&
+                        searched.json.hits.some(
+                            (hit) =>
+                                hit.character === smoke.cardName &&
+                                hit.chat === smoke.cardChat &&
+                                typeof hit.message_index === 'number' &&
+                                typeof hit.excerpt === 'string' &&
+                                hit.excerpt.includes('searchable') &&
+                                typeof hit.score === 'number',
+                        ),
+                    `${searched.json?.hits?.length ?? '?'} hits across ${searched.json?.scanned_chats ?? '?'} chats`,
+                );
+
+                const compareProfiles = [];
+                for (const [suffix, model] of [['A', 'smoke-compare-a'], ['B', 'smoke-compare-b']]) {
+                    const createdCompareProfile = await request('/api/v1/connections/profiles', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            name: `Smoke Compare ${suffix}`,
+                            format: 'openai_compat',
+                            url: 'http://127.0.0.1:9/v1',
+                            model,
+                        }),
+                    });
+                    if (typeof createdCompareProfile.json?.profile?.id === 'string') {
+                        compareProfiles.push(createdCompareProfile.json.profile);
+                        smoke.compareProfileIds.push(createdCompareProfile.json.profile.id);
+                    }
+                }
+                const compareTooFew = await request('/api/v1/generation/compare', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        character: smoke.cardName,
+                        chat: smoke.cardChat,
+                        profile_ids: compareProfiles.slice(0, 1).map((profile) => profile.id),
+                    }),
+                });
+                const compareTooFewProblem = expectError(compareTooFew, 400, 'bad_request');
+                report('POST /generation/compare with one profile → 400 bad_request', !compareTooFewProblem, compareTooFewProblem ?? '');
+                if (compareProfiles.length === 2) {
+                    const compareMissing = await request('/api/v1/generation/compare', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            character: smoke.cardName,
+                            chat: smoke.cardChat,
+                            profile_ids: [compareProfiles[0].id, '__no_such_profile__'],
+                        }),
+                    });
+                    const compareMissingProblem = expectError(compareMissing, 404, 'not_found');
+                    report('POST /generation/compare with an unknown profile → 404 not_found', !compareMissingProblem, compareMissingProblem ?? '');
+                    const compared = await request('/api/v1/generation/compare', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            character: smoke.cardName,
+                            chat: smoke.cardChat,
+                            profile_ids: compareProfiles.map((profile) => profile.id),
+                        }),
+                    });
+                    const items = Array.isArray(compared.json?.items) ? compared.json.items : [];
+                    for (const item of items) {
+                        if (typeof item.generation_id === 'string') smoke.compareGenerations.push(item.generation_id);
+                    }
+                    report(
+                        'POST /generation/compare starts one quiet stream per profile',
+                        compared.status === 200 &&
+                            items.length === 2 &&
+                            new Set(items.map((item) => item.generation_id)).size === 2 &&
+                            items[0]?.profile_id !== items[1]?.profile_id &&
+                            items.every((item) => typeof item.stream_id === 'string' && item.stream_id === item.generation_id && typeof item.model === 'string' && item.model.startsWith('smoke-compare-')),
+                        `${items.length} items`,
+                    );
+                    for (const generationId of smoke.compareGenerations) {
+                        await request('/api/v1/generation/abort', { method: 'POST', body: JSON.stringify({ generation_id: generationId }) });
+                    }
+                    smoke.compareGenerations = [];
+                } else {
+                    report('POST /generation/compare with an unknown profile → 404 not_found', false, 'compare profiles were not created');
+                    report('POST /generation/compare starts one quiet stream per profile', false, 'compare profiles were not created');
+                }
+                for (const profile of compareProfiles) {
+                    const deletedCompareProfile = await request(`/api/v1/connections/profiles/${encode(profile.id)}`, { method: 'DELETE' });
+                    if (deletedCompareProfile.status === 200) {
+                        smoke.compareProfileIds = smoke.compareProfileIds.filter((id) => id !== profile.id);
+                    }
+                }
+            } else {
+                report('POST /search/chats finds a match inside the newest message', false, 'chat was not created');
+            }
+        } else {
+            report('GET /characters/{name}/export returns the JSON card as an attachment', false, 'card was not created');
+            report('GET /characters/{name}/export?format=png returns a PNG attachment', false, 'card was not created');
+            report('POST /chats/{character} creates a chat for the temporary card', false, 'card was not created');
+            report('POST /search/chats finds a match inside the newest message', false, 'card was not created');
+            report('POST /generation/compare with one profile → 400 bad_request', false, 'card was not created');
+            report('POST /generation/compare with an unknown profile → 404 not_found', false, 'card was not created');
+            report('POST /generation/compare starts one quiet stream per profile', false, 'card was not created');
+        }
     } finally {
         const cleanupProblems = [];
         if (smoke.profileId) {
@@ -1066,6 +1348,31 @@ async function main() {
             });
             if (deleted.status !== 200) cleanupProblems.push(`extension delete HTTP ${deleted.status}`);
             smoke.extensionId = null;
+        }
+        for (const generationId of smoke.compareGenerations) {
+            await request('/api/v1/generation/abort', { method: 'POST', body: JSON.stringify({ generation_id: generationId }) });
+        }
+        smoke.compareGenerations = [];
+        for (const profileId of [...smoke.compareProfileIds]) {
+            const deleted = await request(`/api/v1/connections/profiles/${encode(profileId)}`, { method: 'DELETE' });
+            if (deleted.status !== 200) cleanupProblems.push(`compare profile delete HTTP ${deleted.status}`);
+            smoke.compareProfileIds = smoke.compareProfileIds.filter((id) => id !== profileId);
+        }
+        if (smoke.groupId) {
+            const deleted = await request(`/api/v1/groups/${encode(smoke.groupId)}`, { method: 'DELETE' });
+            if (deleted.status !== 200) cleanupProblems.push(`group delete HTTP ${deleted.status}`);
+            smoke.groupId = null;
+        }
+        if (smoke.quickReplyName) {
+            const deleted = await request(`/api/v1/quick-replies/${encode(smoke.quickReplyName)}`, { method: 'DELETE' });
+            if (deleted.status !== 200) cleanupProblems.push(`quick reply delete HTTP ${deleted.status}`);
+            smoke.quickReplyName = null;
+        }
+        if (smoke.cardName) {
+            const deleted = await request(`/api/v1/characters/${encode(smoke.cardName)}?delete_chats=true`, { method: 'DELETE' });
+            if (deleted.status !== 200) cleanupProblems.push(`card delete HTTP ${deleted.status}`);
+            smoke.cardName = null;
+            smoke.cardChat = null;
         }
         if (previousActiveProfileId) {
             const reactivated = await request(`/api/v1/connections/profiles/${encode(previousActiveProfileId)}/activate`, {
@@ -1123,7 +1430,7 @@ async function main() {
             cleanupProblems.push('smoke extension remains');
         }
         report(
-            'Wave A/B smoke cleanup leaves no test profile, secret, extension, or topic chat behind',
+            'Wave A/B/C smoke cleanup leaves no test profile, secret, extension, group, quick reply, card, or topic chat behind',
             cleanupProblems.length === 0,
             cleanupProblems.join('; '),
         );

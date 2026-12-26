@@ -294,7 +294,7 @@ pub async fn delete_secret(
     delete_secret_value(&state, &key, &id).await.map(Json)
 }
 
-fn validate_format(raw: &str) -> Result<String, ApiError> {
+pub(crate) fn validate_format(raw: &str) -> Result<String, ApiError> {
     let format = raw.trim();
     if VALID_FORMATS.contains(&format) {
         Ok(format.to_string())
@@ -324,7 +324,7 @@ async fn read_document(state: &AppState) -> Result<Arc<Value>, ApiError> {
         .map_err(|error| ApiError::from(error).with_context("Failed to read settings"))
 }
 
-fn read_profiles(document: &Value) -> Result<Vec<ConnectionProfile>, ApiError> {
+pub(crate) fn read_profiles(document: &Value) -> Result<Vec<ConnectionProfile>, ApiError> {
     match document.get(PROFILES_KEY) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(value @ Value::Array(_)) => serde_json::from_value::<Vec<ConnectionProfile>>(

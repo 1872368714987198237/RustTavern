@@ -15,6 +15,7 @@
 pub mod assistant;
 pub mod characters;
 pub mod chats;
+pub mod compare;
 pub mod connections;
 pub mod error;
 pub mod extensions;
@@ -25,8 +26,10 @@ pub mod macros;
 pub mod personas;
 pub mod presets;
 pub mod prompt;
+pub mod quick_replies;
 pub mod regex;
 pub mod render;
+pub mod search;
 pub mod settings;
 pub mod slash;
 pub mod stream;
@@ -55,6 +58,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
             axum::routing::get(characters::list),
         )
         .route(
+            "/api/v1/characters",
+            axum::routing::post(characters::create),
+        )
+        .route(
             "/api/v1/characters/import",
             axum::routing::post(characters::import),
         )
@@ -73,6 +80,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route(
             "/api/v1/characters/{name}/chats",
             axum::routing::get(characters::chats),
+        )
+        .route(
+            "/api/v1/characters/{name}/export",
+            axum::routing::get(characters::export),
         )
         .route("/api/v1/chats", axum::routing::get(chats::list))
         .route(
@@ -93,7 +104,26 @@ pub fn routes() -> Router<Arc<ServerState>> {
         )
         .route("/api/v1/personas", axum::routing::get(personas::list))
         .route("/api/v1/groups", axum::routing::get(groups::list))
+        .route("/api/v1/groups", axum::routing::post(groups::create))
         .route("/api/v1/groups/{id}", axum::routing::get(groups::get))
+        .route("/api/v1/groups/{id}", axum::routing::put(groups::update))
+        .route("/api/v1/groups/{id}", axum::routing::delete(groups::delete))
+        .route(
+            "/api/v1/quick-replies",
+            axum::routing::get(quick_replies::list),
+        )
+        .route(
+            "/api/v1/quick-replies/{name}",
+            axum::routing::put(quick_replies::save),
+        )
+        .route(
+            "/api/v1/quick-replies/{name}",
+            axum::routing::delete(quick_replies::delete),
+        )
+        .route(
+            "/api/v1/search/chats",
+            axum::routing::post(search::search),
+        )
         .route("/api/v1/worldinfo", axum::routing::get(worldinfo::list))
         .route(
             "/api/v1/worldinfo/{name}",
@@ -182,6 +212,10 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route(
             "/api/v1/generation/branch",
             axum::routing::post(generation::branch),
+        )
+        .route(
+            "/api/v1/generation/compare",
+            axum::routing::post(compare::compare),
         )
         .route(
             "/api/v1/generation/{id}",
@@ -352,12 +386,14 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 66] = [
+    const DATA_ROUTES: [(&Method, &str); 76] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
+        (&Method::POST, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
+        (&Method::GET, "/api/v1/characters/Alice/export"),
         (&Method::POST, "/api/v1/characters/import"),
         (&Method::PUT, "/api/v1/characters/Alice"),
         (&Method::DELETE, "/api/v1/characters/Alice"),
@@ -368,7 +404,14 @@ mod tests {
         (&Method::DELETE, "/api/v1/chats/Alice/2024-01-01@0000-user.jsonl"),
         (&Method::GET, "/api/v1/personas"),
         (&Method::GET, "/api/v1/groups"),
+        (&Method::POST, "/api/v1/groups"),
         (&Method::GET, "/api/v1/groups/39203f0c-1234"),
+        (&Method::PUT, "/api/v1/groups/39203f0c-1234"),
+        (&Method::DELETE, "/api/v1/groups/39203f0c-1234"),
+        (&Method::GET, "/api/v1/quick-replies"),
+        (&Method::PUT, "/api/v1/quick-replies/Smoke"),
+        (&Method::DELETE, "/api/v1/quick-replies/Smoke"),
+        (&Method::POST, "/api/v1/search/chats"),
         (&Method::GET, "/api/v1/worldinfo"),
         (&Method::GET, "/api/v1/worldinfo/lore"),
         (&Method::PUT, "/api/v1/worldinfo/lore"),
@@ -399,6 +442,7 @@ mod tests {
         (&Method::POST, "/api/v1/generation/start"),
         (&Method::POST, "/api/v1/generation/abort"),
         (&Method::POST, "/api/v1/generation/branch"),
+        (&Method::POST, "/api/v1/generation/compare"),
         (&Method::GET, "/api/v1/generation/gen-1"),
         (&Method::POST, "/api/v1/slash/execute"),
         (&Method::GET, "/api/v1/slash/commands"),
@@ -434,6 +478,19 @@ mod tests {
                 Method::GET | Method::DELETE => Body::empty(),
                 _ if path == "/api/v1/generation/branch" => {
                     Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
+                }
+                _ if path == "/api/v1/generation/compare" => Body::from(
+                    r#"{"character":"Alice","chat":"chat.jsonl","profile_ids":["p1","p2"]}"#,
+                ),
+                _ if path == "/api/v1/groups" => {
+                    Body::from(r#"{"name":"Party","members":[]}"#)
+                }
+                _ if path == "/api/v1/search/chats" => Body::from(r#"{"query":"dragon"}"#),
+                _ if path.starts_with("/api/v1/quick-replies") && *method == Method::PUT => {
+                    Body::from(r#"{"qr_list":[]}"#)
+                }
+                _ if path == "/api/v1/characters" && *method == Method::POST => {
+                    Body::from(r#"{"name":"Alice"}"#)
                 }
                 _ if path == "/api/v1/assistant/topic" => {
                     Body::from(r#"{"character":"助手","chat":"topic.jsonl"}"#)

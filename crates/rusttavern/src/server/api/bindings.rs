@@ -38,6 +38,8 @@ fn export_bindings_v1() {
     export::<super::characters::ListCharactersQuery>(&cfg);
     export::<super::characters::DeleteCharacterQuery>(&cfg);
     export::<super::characters::ImportCharacterRequest>(&cfg);
+    export::<super::characters::CharacterCreateRequest>(&cfg);
+    export::<super::characters::ExportCharacterQuery>(&cfg);
     export::<super::characters::DeletedCharacterResponse>(&cfg);
     export::<tt_application::dto::character_dto::CharacterDto>(&cfg);
     export::<tt_application::dto::character_dto::UpdateCharacterDto>(&cfg);
@@ -53,6 +55,17 @@ fn export_bindings_v1() {
     export::<tt_application::dto::chat_dto::MessageExtraDto>(&cfg);
     export::<tt_application::dto::chat_dto::ChatSearchResultDto>(&cfg);
     export::<tt_domain::models::group::Group>(&cfg);
+    export::<super::groups::GroupCreateRequest>(&cfg);
+    export::<super::groups::GroupUpdateRequest>(&cfg);
+    export::<super::groups::GroupDeleteResponse>(&cfg);
+    export::<super::quick_replies::QuickReplySetDto>(&cfg);
+    export::<super::quick_replies::QuickReplyItemDto>(&cfg);
+    export::<super::quick_replies::QuickRepliesListResponse>(&cfg);
+    export::<super::quick_replies::SaveQuickReplySetRequest>(&cfg);
+    export::<super::quick_replies::QuickReplyDeleteResponse>(&cfg);
+    export::<super::search::ChatSearchRequest>(&cfg);
+    export::<super::search::ChatSearchResponse>(&cfg);
+    export::<super::search::ChatSearchHit>(&cfg);
     export::<super::personas::PersonaSummary>(&cfg);
     export::<tt_domain::models::preset::Preset>(&cfg);
     export::<super::presets::SavedPresetResponse>(&cfg);
@@ -94,6 +107,7 @@ fn export_bindings_v1() {
     export::<super::prompt::AssembleBody>(&cfg);
     export::<super::prompt::BodyMessage>(&cfg);
     export::<super::prompt::AssembleResponse>(&cfg);
+    export::<super::prompt::PromptTokenBreakdown>(&cfg);
     export::<tt_application::services::prompt_assembly::AssembledPrompt>(&cfg);
     export::<tt_application::services::prompt_assembly::AttachmentKind>(&cfg);
     export::<tt_application::services::prompt_assembly::ChatAttachment>(&cfg);
@@ -105,6 +119,9 @@ fn export_bindings_v1() {
     export::<super::generation::GenerationAbortResponse>(&cfg);
     export::<super::generation::GenerationBranchRequest>(&cfg);
     export::<super::generation::GenerationBranchResponse>(&cfg);
+    export::<super::compare::CompareStartRequest>(&cfg);
+    export::<super::compare::CompareStartResponse>(&cfg);
+    export::<super::compare::CompareStreamItem>(&cfg);
     export::<super::generation::ToolResultSubmitRequest>(&cfg);
     export::<super::generation::ToolResultSubmitResponse>(&cfg);
     export::<tt_application::services::generation::GenerationStatus>(&cfg);

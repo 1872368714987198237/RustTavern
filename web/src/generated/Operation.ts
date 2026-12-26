@@ -4,4 +4,4 @@
  * Which chat operation a generation is part of; decides how the chat is
  * treated before the prompt and how the reply is persisted.
  */
-export type Operation = "normal" | "swipe" | "continue" | "impersonate" | "regenerate";
+export type Operation = "normal" | "swipe" | "continue" | "impersonate" | "regenerate" | "quiet";

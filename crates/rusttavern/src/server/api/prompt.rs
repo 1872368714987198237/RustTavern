@@ -88,6 +88,26 @@ fn assistant_role() -> String {
     "assistant".to_string()
 }
 
+/// Where the assembled tokens went, computed from each outgoing message's
+/// `source` (the prompt identifier that produced it).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct PromptTokenBreakdown {
+    /// System prompt and control messages.
+    pub system: usize,
+    /// Character card description, personality and scenario.
+    pub character: usize,
+    /// World info before/after and in-chat world info.
+    pub world_info: usize,
+    /// Sent chat history (and its framing messages).
+    pub history: usize,
+    /// Everything else: examples, bias, persona, author's note, ...
+    pub other: usize,
+    /// The same total as `total_tokens`.
+    pub total: usize,
+    /// The context window the prompt was budgeted against.
+    pub max_context: usize,
+}
+
 #[derive(Debug, Serialize, TS)]
 pub struct AssembleResponse {
     #[serde(flatten)]
@@ -99,6 +119,8 @@ pub struct AssembleResponse {
     pub generation_type: String,
     /// The connection's token-usage calibration the counts were scaled by.
     pub calibration: Calibration,
+    #[serde(default)]
+    pub breakdown: PromptTokenBreakdown,
 }
 
 /// Counts with the app's tokenizer; the estimate when it is not available.
@@ -132,6 +154,46 @@ impl ModelTokenCounter {
             .iter()
             .map(|message| raw.get(&message_key(message)).copied().unwrap_or(0) + image_token_estimate(&message.attachments))
             .sum()
+    }
+
+    /// The assembled prompt's tokens grouped by what produced each message.
+    /// Uses the same scaled counts `count` returned, so the buckets add up to
+    /// `prompt.total_tokens`.
+    fn breakdown(&self, messages: &[OutgoingMessage], max_context: usize, total: usize) -> PromptTokenBreakdown {
+        let raw = self.raw.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut breakdown = PromptTokenBreakdown { total, max_context, ..Default::default() };
+        for message in messages {
+            let unscaled = raw.get(&message_key(message)).copied().unwrap_or(0);
+            let tokens = self.scale(unscaled) + image_token_estimate(&message.attachments);
+            match token_bucket(&message.source, &message.role) {
+                TokenBucket::System => breakdown.system += tokens,
+                TokenBucket::Character => breakdown.character += tokens,
+                TokenBucket::WorldInfo => breakdown.world_info += tokens,
+                TokenBucket::History => breakdown.history += tokens,
+                TokenBucket::Other => breakdown.other += tokens,
+            }
+        }
+        breakdown
+    }
+}
+
+enum TokenBucket {
+    System,
+    Character,
+    WorldInfo,
+    History,
+    Other,
+}
+
+fn token_bucket(source: &str, role: &str) -> TokenBucket {
+    match source {
+        "charDescription" | "charPersonality" | "scenario" => TokenBucket::Character,
+        _ if source.starts_with("worldInfo") || source.starts_with("customDepthWI") => TokenBucket::WorldInfo,
+        "newMainChat" | "emptyUserMessageReplacement" | "groupNudge" | "continueNudge" | "continuePrefill" => TokenBucket::History,
+        _ if source.starts_with("chatHistory") => TokenBucket::History,
+        "main" | "nsfw" | "jailbreak" | "quietPrompt" | "impersonate" | "enhanceDefinitions" => TokenBucket::System,
+        _ if role == "system" => TokenBucket::System,
+        _ => TokenBucket::Other,
     }
 }
 
@@ -447,6 +509,8 @@ pub(crate) async fn assemble_for_generation(
     let assembler = PromptAssembler::new(Arc::clone(&resolved.macros) as Arc<dyn MacroExpander>, counter.clone() as Arc<dyn TokenCounter>);
     let prompt = assembler.assemble(&request).await.map_err(|error| ApiError::from(to_application_error(error)))?;
     let raw_prompt_tokens = counter.raw_prompt_tokens(&prompt.messages);
+    let max_context = body.max_context.unwrap_or(settings.openai_max_context);
+    let breakdown = counter.breakdown(&prompt.messages, max_context, prompt.total_tokens);
     let counting = if counter.estimated.load(std::sync::atomic::Ordering::Relaxed) { "estimate" } else { "tokenizer" };
     let response = AssembleResponse {
         prompt,
@@ -454,6 +518,7 @@ pub(crate) async fn assemble_for_generation(
         preset: preset_name,
         generation_type: kind.as_str().to_string(),
         calibration: cal,
+        breakdown,
     };
     Ok(PreparedAssembly {
         response,
@@ -522,9 +587,42 @@ struct Note {
     role: i64,
 }
 
+/// A chat-level author's note: `chat_metadata.extensions.rusttavern.author_note`
+/// (`{ prompt, depth?, interval? }`). A non-empty prompt overrides the legacy
+/// note and is injected in-chat; `interval` repeats it every N user messages
+/// (omitted or `<= 1` means every message).
+fn chat_author_note(metadata: &Value, user_messages: usize) -> Option<Note> {
+    let custom = metadata.pointer("/extensions/rusttavern/author_note")?;
+    let prompt = custom.get("prompt").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+    if prompt.is_empty() {
+        return None;
+    }
+    let interval = custom.get("interval").and_then(Value::as_i64);
+    let due = match interval {
+        Some(interval) if interval > 1 => {
+            user_messages > 0 && user_messages.is_multiple_of(interval as usize)
+        }
+        _ => true,
+    };
+    let depth = custom
+        .get("depth")
+        .and_then(Value::as_u64)
+        .or_else(|| metadata.get("note_depth").and_then(Value::as_u64))
+        .unwrap_or(4) as u32;
+    Some(Note {
+        value: if due { prompt.to_string() } else { String::new() },
+        position: 1,
+        depth: Some(depth),
+        role: metadata.get("note_role").and_then(Value::as_i64).unwrap_or(0),
+    })
+}
+
 /// `setFloatingPrompt`: the note is due every `interval` user messages.
 fn author_note(metadata: Option<&Value>, user_messages: usize) -> Option<Note> {
     let metadata = metadata?;
+    if let Some(note) = chat_author_note(metadata, user_messages) {
+        return Some(note);
+    }
     let interval = metadata.get("note_interval").and_then(Value::as_i64).unwrap_or(0);
     let last = if interval == 1 { 1 } else { user_messages as i64 };
     if last <= 0 || interval <= 0 {
@@ -555,8 +653,9 @@ mod tests {
     use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
 
     use super::{
-        Calibration, ModelTokenCounter, assistant_system_prompt_override, author_note, calibration,
-        fold_attachments, role_code,
+        Calibration, ModelTokenCounter, PromptTokenBreakdown, TokenBucket,
+        assistant_system_prompt_override, author_note, calibration, fold_attachments, role_code,
+        token_bucket,
     };
 
     /// Counts every message as a fixed number, or cannot load at all.
@@ -738,6 +837,88 @@ mod tests {
         let neutral = counter(Some(100), Calibration::NEUTRAL);
         assert_eq!(neutral.count(&image_only).await, 512);
         assert_eq!(neutral.raw_prompt_tokens(&[image_only]), 512);
+    }
+
+    #[tokio::test]
+    async fn token_breakdown_groups_sources_and_sums_to_the_total() {
+        let mut system = message("sys");
+        system.role = "system".to_string();
+        system.source = "main".to_string();
+        let mut character = message("char");
+        character.role = "system".to_string();
+        character.source = "charDescription".to_string();
+        let mut world = message("world");
+        world.role = "system".to_string();
+        world.source = "worldInfoBefore".to_string();
+        let mut history = message("hist");
+        history.source = "chatHistory-1".to_string();
+        let mut other = message("bias");
+        other.role = "assistant".to_string();
+        other.source = "bias".to_string();
+
+        let messages = vec![system, character, world, history, other];
+        let neutral = counter(Some(100), Calibration::NEUTRAL);
+        for message in &messages {
+            assert_eq!(neutral.count(message).await, 100);
+        }
+        let breakdown: PromptTokenBreakdown = neutral.breakdown(&messages, 8000, 500);
+        assert_eq!(
+            (breakdown.system, breakdown.character, breakdown.world_info, breakdown.history, breakdown.other),
+            (100, 100, 100, 100, 100)
+        );
+        assert_eq!(breakdown.total, 500);
+        assert_eq!(breakdown.max_context, 8000);
+        assert_eq!(
+            breakdown.system + breakdown.character + breakdown.world_info + breakdown.history + breakdown.other,
+            breakdown.total
+        );
+    }
+
+    #[test]
+    fn token_buckets_classify_control_and_history_sources() {
+        assert!(matches!(token_bucket("charPersonality", "system"), TokenBucket::Character));
+        assert!(matches!(token_bucket("customDepthWI_4_0", "system"), TokenBucket::WorldInfo));
+        assert!(matches!(token_bucket("worldInfoAfter", "system"), TokenBucket::WorldInfo));
+        assert!(matches!(token_bucket("chatHistory-3", "user"), TokenBucket::History));
+        assert!(matches!(token_bucket("newMainChat", "system"), TokenBucket::History));
+        assert!(matches!(token_bucket("authorsNote", "system"), TokenBucket::System));
+        assert!(matches!(token_bucket("dialogueExamples 0-1", "system"), TokenBucket::System));
+        assert!(matches!(token_bucket("bias", "assistant"), TokenBucket::Other));
+    }
+
+    #[test]
+    fn chat_level_author_note_overrides_the_legacy_note() {
+        let metadata = json!({
+            "note_interval": 4,
+            "note_prompt": "legacy note",
+            "extensions": {
+                "rusttavern": {
+                    "author_note": { "prompt": "  chat note  ", "depth": 2, "interval": 2 }
+                }
+            }
+        });
+        let due = author_note(Some(&metadata), 2).expect("a note");
+        assert_eq!(due.value, "chat note");
+        assert_eq!(due.position, 1);
+        assert_eq!(due.depth, Some(2));
+        assert_eq!(due.role, 0);
+
+        let off = author_note(Some(&metadata), 3).expect("a note");
+        assert_eq!(off.value, "", "not due between intervals");
+
+        let always = json!({
+            "extensions": { "rusttavern": { "author_note": { "prompt": "always here" } } }
+        });
+        let note = author_note(Some(&always), 0).expect("a note");
+        assert_eq!(note.value, "always here");
+        assert_eq!(note.depth, Some(4), "default in-chat depth");
+
+        let blank = json!({
+            "note_interval": 1,
+            "note_prompt": "legacy note",
+            "extensions": { "rusttavern": { "author_note": { "prompt": "  " } } }
+        });
+        assert_eq!(author_note(Some(&blank), 1).expect("legacy").value, "legacy note");
     }
 
     #[test]

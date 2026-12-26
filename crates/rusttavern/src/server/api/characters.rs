@@ -8,13 +8,17 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, Query, State, rejection::JsonRejection};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::Response;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 use tt_application::dto::character_dto::{
-    CharacterDto, DeleteCharacterDto, ImportCharacterDto, UpdateCharacterDto,
+    CharacterDto, CreateCharacterDto, DeleteCharacterDto, ExportCharacterContentDto,
+    ImportCharacterDto, UpdateCharacterDto,
 };
 use tt_application::dto::chat_dto::ChatSearchResultDto;
 use tt_domain::models::filename::sanitize_filename;
@@ -57,6 +61,40 @@ pub struct ImportCharacterRequest {
 #[derive(Debug, Serialize, TS)]
 pub struct DeletedCharacterResponse {
     pub deleted: bool,
+}
+
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
+pub struct CharacterCreateRequest {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub personality: Option<String>,
+    #[serde(default)]
+    pub scenario: Option<String>,
+    #[serde(default)]
+    pub first_mes: Option<String>,
+    #[serde(default)]
+    pub mes_example: Option<String>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub post_history_instructions: Option<String>,
+    #[serde(default)]
+    pub creator_notes: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub alternate_greetings: Option<Vec<String>>,
+}
+
+#[derive(Debug, Default, Deserialize, TS)]
+#[ts(optional_fields = nullable)]
+pub struct ExportCharacterQuery {
+    /// `json` (default) or `png`.
+    #[serde(default)]
+    pub format: Option<String>,
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -179,6 +217,137 @@ pub async fn import(
     .await;
     let _ = tokio::fs::remove_dir_all(&directory).await;
     result.map(Json)
+}
+
+/// `POST /api/v1/characters` — create a card from the given fields.
+pub async fn create(
+    State(server): State<Arc<ServerState>>,
+    payload: Result<Json<CharacterCreateRequest>, JsonRejection>,
+) -> Result<Json<CharacterDto>, ApiError> {
+    log_api("create_character");
+    let Json(request) = payload.map_err(body_error)?;
+    let dto = create_character_dto(request);
+    let state = app_state(&server).await?;
+    state
+        .services
+        .character_service
+        .create_character(dto)
+        .await
+        .map(Json)
+        .map_err(|error| ApiError::from(error).with_context("Failed to create character"))
+}
+
+fn create_character_dto(request: CharacterCreateRequest) -> CreateCharacterDto {
+    CreateCharacterDto {
+        file_name: None,
+        json_data: None,
+        primary_lorebook: None,
+        name: request.name,
+        description: request.description.unwrap_or_default(),
+        personality: request.personality.unwrap_or_default(),
+        scenario: request.scenario.unwrap_or_default(),
+        first_mes: request.first_mes.unwrap_or_default(),
+        mes_example: request.mes_example.unwrap_or_default(),
+        creator: None,
+        creator_notes: request.creator_notes,
+        character_version: None,
+        tags: request.tags,
+        talkativeness: None,
+        fav: None,
+        alternate_greetings: request.alternate_greetings,
+        system_prompt: request.system_prompt,
+        post_history_instructions: request.post_history_instructions,
+        extensions: None,
+    }
+}
+
+fn export_format(query: &ExportCharacterQuery) -> Result<String, ApiError> {
+    let format = query
+        .format
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("json")
+        .to_ascii_lowercase();
+    if format != "json" && format != "png" {
+        return Err(ApiError::bad_request(
+            "Character export format must be json or png",
+        ));
+    }
+    Ok(format)
+}
+
+/// `GET /api/v1/characters/{name}/export?format=json|png` — raw card bytes.
+pub async fn export(
+    State(server): State<Arc<ServerState>>,
+    Path(name): Path<String>,
+    Query(query): Query<ExportCharacterQuery>,
+) -> Result<Response, ApiError> {
+    log_api("export_character");
+    validate_character_name(&name)?;
+    let format = export_format(&query)?;
+    let state = app_state(&server).await?;
+    let exported = state
+        .services
+        .character_service
+        .export_character_content(ExportCharacterContentDto {
+            name: name.clone(),
+            format: format.clone(),
+        })
+        .await
+        .map_err(|error| {
+            ApiError::from(error).with_context(&format!("Failed to export character {name}"))
+        })?;
+    let stem = sanitize_filename(&name);
+    let stem = if stem.is_empty() { "character".to_string() } else { stem };
+    let filename = format!("{stem}.{format}");
+    let ascii_stem: String = stem
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ' ') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let disposition = format!(
+        "attachment; filename=\"{ascii_stem}.{format}\"; filename*=UTF-8''{}",
+        percent_encode_filename(&filename)
+    );
+    let mut response = Response::new(Body::from(exported.data));
+    *response.status_mut() = StatusCode::OK;
+    let content_type = HeaderValue::from_str(&exported.mime_type).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("Invalid export Content-Type: {error}"),
+        )
+    })?;
+    let content_disposition = HeaderValue::from_str(&disposition).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("Invalid export Content-Disposition: {error}"),
+        )
+    })?;
+    response.headers_mut().insert(header::CONTENT_TYPE, content_type);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_DISPOSITION, content_disposition);
+    Ok(response)
+}
+
+fn percent_encode_filename(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len());
+    for byte in input.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 /// `PUT /api/v1/characters/{name}` — patch a character card. A full
@@ -367,6 +536,62 @@ mod tests {
         assert_eq!(import_file_stem(Some("黑杰克.json")), "黑杰克");
         assert_eq!(import_file_stem(Some("a/b?.png")), "ab");
         assert_eq!(import_file_stem(None), "character");
+    }
+
+    #[test]
+    fn create_request_defaults_empty_fields_and_keeps_provided_ones() {
+        let from_minimal = create_character_dto(CharacterCreateRequest {
+            name: "New".to_string(),
+            ..Default::default()
+        });
+        assert_eq!(from_minimal.name, "New");
+        assert_eq!(from_minimal.description, "");
+        assert_eq!(from_minimal.first_mes, "");
+        assert!(from_minimal.tags.is_none());
+
+        let full = create_character_dto(CharacterCreateRequest {
+            name: "Full".to_string(),
+            description: Some("desc".to_string()),
+            system_prompt: Some("sys".to_string()),
+            tags: Some(vec!["tag".to_string()]),
+            alternate_greetings: Some(vec!["hi".to_string()]),
+            ..Default::default()
+        });
+        assert_eq!(full.description, "desc");
+        assert_eq!(full.system_prompt.as_deref(), Some("sys"));
+        assert_eq!(full.tags.as_deref(), Some(&["tag".to_string()][..]));
+        assert_eq!(
+            full.alternate_greetings.as_deref(),
+            Some(&["hi".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn export_format_defaults_to_json_and_rejects_unknown_formats() {
+        assert_eq!(
+            export_format(&ExportCharacterQuery { format: None }).expect("default"),
+            "json"
+        );
+        assert_eq!(
+            export_format(&ExportCharacterQuery {
+                format: Some(" PNG ".to_string())
+            })
+            .expect("png"),
+            "png"
+        );
+        let error = export_format(&ExportCharacterQuery {
+            format: Some("yaml".to_string()),
+        })
+        .expect_err("unknown format");
+        assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn export_filenames_percent_encode_non_ascii_names() {
+        assert_eq!(
+            percent_encode_filename("黑杰克.png"),
+            "%E9%BB%91%E6%9D%B0%E5%85%8B.png"
+        );
     }
 
     #[test]

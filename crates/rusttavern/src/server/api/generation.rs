@@ -56,6 +56,18 @@ impl GenerationSink for HostGenerationSink {
     }
 }
 
+/// Opens the SSE stream and event sink for one generation. Shared with the
+/// side-by-side compare endpoint so its streams replay like any other.
+pub(crate) async fn open_generation_sink(
+    server: &ServerState,
+    generation_id: &str,
+) -> Arc<dyn GenerationSink> {
+    Arc::new(HostGenerationSink {
+        stream: server.streams.open(generation_id).await,
+        events: Arc::clone(&server.events),
+    })
+}
+
 /// Executes the built-in Pi tools against the chat's interactive state and
 /// persists whatever they changed when the generation ends.
 struct HostPiToolExecutor {
@@ -383,7 +395,7 @@ fn flag(document: &Value, key: &str) -> bool {
 
 fn is_first_reply(operation: Operation, chat_messages: usize) -> bool {
     match operation {
-        Operation::Normal | Operation::Impersonate => chat_messages == 0,
+        Operation::Normal | Operation::Impersonate | Operation::Quiet => chat_messages == 0,
         Operation::Swipe | Operation::Regenerate | Operation::Continue => chat_messages <= 1,
     }
 }

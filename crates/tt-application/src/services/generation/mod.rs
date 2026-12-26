@@ -497,11 +497,17 @@ impl GenerationService {
         self.lock_registry().get(id).cloned()
     }
 
-    /// Whether `in_flight` holds a non-terminal generation on `character/chat`.
+    /// Whether `in_flight` holds a non-terminal generation that will write to
+    /// `character/chat`. Non-persisting operations (`Quiet`, `Impersonate`)
+    /// never touch the chat file, so they do not block one another.
     fn has_active_locked(in_flight: &HashMap<String, Arc<InFlight>>, character: &str, chat: Option<&str>) -> bool {
-        in_flight
-            .values()
-            .any(|entry| !entry.lock().is_terminal() && entry.character == character && entry.chat.as_deref() == chat)
+        in_flight.values().any(|entry| {
+            let machine = entry.lock();
+            !machine.is_terminal()
+                && machine.operation().persists()
+                && entry.character == character
+                && entry.chat.as_deref() == chat
+        })
     }
 
     fn lock_registry(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<InFlight>>> {
@@ -1341,6 +1347,52 @@ mod tests {
             self.cancels.fetch_add(1, Ordering::SeqCst);
             let _ = self.cancel.send(true);
             true
+        }
+    }
+
+    /// Like [`BlockingGateway`], but each stream has its own cancel switch so
+    /// cancelling one stream never disturbs another.
+    struct PerStreamBlockingGateway {
+        first_chunk: String,
+        cancels: Mutex<HashMap<String, watch::Sender<bool>>>,
+        cancels_seen: AtomicUsize,
+    }
+
+    impl PerStreamBlockingGateway {
+        fn new(first_chunk: impl Into<String>) -> Arc<Self> {
+            Arc::new(Self {
+                first_chunk: first_chunk.into(),
+                cancels: Mutex::new(HashMap::new()),
+                cancels_seen: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGateway for PerStreamBlockingGateway {
+        async fn stream(&self, _payload: ChatCompletionGenerateRequestDto, stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+            let (cancel, mut cancelled) = watch::channel(false);
+            self.cancels.lock().unwrap().insert(stream_id.to_string(), cancel);
+            let _ = sender.send(self.first_chunk.clone());
+            loop {
+                if *cancelled.borrow() {
+                    return Err(ApplicationError::Cancelled("cancelled".to_string()));
+                }
+                match cancelled.changed().await {
+                    Ok(()) if *cancelled.borrow() => return Err(ApplicationError::Cancelled("cancelled".to_string())),
+                    Ok(()) => {}
+                    Err(_) => return Ok(()),
+                }
+            }
+        }
+
+        fn cancel(&self, stream_id: &str) -> bool {
+            self.cancels_seen.fetch_add(1, Ordering::SeqCst);
+            let cancels = self.cancels.lock().unwrap();
+            match cancels.get(stream_id) {
+                Some(cancel) => cancel.send(true).is_ok(),
+                None => false,
+            }
         }
     }
 
@@ -2294,6 +2346,30 @@ mod tests {
         assert_eq!(service.wait("g-chat").await.expect("wait"), "half");
         assert!(!service.has_active_for_chat("Alice", Some("Story")), "the aborted generation is no longer active");
         assert!(service.has_generation("g-chat"), "a finished entry stays for replay until swept");
+    }
+
+    #[tokio::test]
+    async fn concurrent_quiet_generations_on_the_same_chat_do_not_conflict() {
+        let first = content_chunk("half");
+        let gateway = PerStreamBlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("q-one", Operation::Quiet), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("first quiet starts");
+        let mut second = request("q-two", Operation::Quiet);
+        second.chat = None;
+        service.start(second, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("second quiet starts while the first is active");
+        let _ = await_first_delta(&service, "q-one").await;
+        let _ = await_first_delta(&service, "q-two").await;
+        assert_eq!(service.active_ids().len(), 2, "both quiet streams run concurrently");
+
+        assert!(service.abort("q-one"));
+        assert!(service.abort("q-two"));
+        assert_eq!(service.wait("q-one").await.expect("wait"), "half");
+        assert_eq!(service.wait("q-two").await.expect("wait"), "half");
+        assert_eq!(chats.saves(), 0, "quiet generations never persist the chat");
     }
 
     #[tokio::test]
