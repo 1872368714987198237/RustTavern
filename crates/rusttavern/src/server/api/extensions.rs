@@ -705,12 +705,20 @@ pub async fn list(
 /// when an existing `id` is supplied (`200`).
 pub async fn create(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     payload: Result<Json<PiExtensionUpsertRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     log_api("upsert_extension");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     let (detail, created) = upsert_extension(&state.host.data_root, request, None).await?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "extensions",
+        if created { "created" } else { "updated" },
+        Some(detail.summary.id.as_str()),
+    );
     let status = if created {
         StatusCode::CREATED
     } else {
@@ -732,6 +740,7 @@ pub async fn get(
 /// `PUT /api/v1/extensions/{id}` — update an existing extension.
 pub async fn update(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     AxumPath(id): AxumPath<String>,
     payload: Result<Json<PiExtensionUpsertRequest>, JsonRejection>,
 ) -> Result<Json<PiExtensionDetail>, ApiError> {
@@ -739,32 +748,54 @@ pub async fn update(
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     let (detail, _) = upsert_extension(&state.host.data_root, request, Some(&id)).await?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "extensions",
+        "updated",
+        Some(detail.summary.id.as_str()),
+    );
     Ok(Json(detail))
 }
 
 /// `DELETE /api/v1/extensions/{id}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Json<PiExtensionDeleteResponse>, ApiError> {
     log_api("delete_extension");
     let state = app_state(&server).await?;
     delete_extension(&state.host.data_root, &id).await?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "extensions",
+        "deleted",
+        Some(&id),
+    );
     Ok(Json(PiExtensionDeleteResponse { deleted: true }))
 }
 
 /// `PATCH /api/v1/extensions/{id}/toggle`
 pub async fn toggle(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     AxumPath(id): AxumPath<String>,
     payload: Result<Json<PiExtensionToggleRequest>, JsonRejection>,
 ) -> Result<Json<PiExtensionSummary>, ApiError> {
     log_api("toggle_extension");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    toggle_extension(&state.host.data_root, &id, request.enabled)
-        .await
-        .map(Json)
+    let summary = toggle_extension(&state.host.data_root, &id, request.enabled).await?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "extensions",
+        "updated",
+        Some(&id),
+    );
+    Ok(Json(summary))
 }
 
 #[cfg(test)]

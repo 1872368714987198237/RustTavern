@@ -106,23 +106,52 @@ pub struct AssistantTopicPatchResponse {
 /// `POST /api/v1/assistant/ensure`
 pub async fn ensure(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     payload: Result<Json<AssistantEnsureRequest>, JsonRejection>,
 ) -> Result<Json<AssistantEnsureResponse>, ApiError> {
     log_api("assistant_ensure");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    ensure_in(&state, request).await.map(Json)
+    let response = ensure_in(&state, request).await?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "character",
+        "updated",
+        Some(response.character.name.as_str()),
+    );
+    if let Some(chat) = response.chat.as_deref() {
+        let target = format!("{}/{}", response.character.name, chat);
+        super::sync_events::publish_resource_changed(
+            &state,
+            &headers,
+            "chat",
+            "created",
+            Some(&target),
+        );
+    }
+    Ok(Json(response))
 }
 
 /// `PATCH /api/v1/assistant/topic`
 pub async fn patch_topic(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     payload: Result<Json<AssistantTopicPatchRequest>, JsonRejection>,
 ) -> Result<Json<AssistantTopicPatchResponse>, ApiError> {
     log_api("assistant_topic_patch");
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
-    patch_topic_in(&state, request).await.map(Json)
+    let response = patch_topic_in(&state, request).await?;
+    let target = format!("{}/{}", response.character, response.chat);
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "chat",
+        "updated",
+        Some(&target),
+    );
+    Ok(Json(response))
 }
 
 async fn ensure_in(

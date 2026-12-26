@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::{Method, Request, StatusCode, header};
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
@@ -170,7 +170,10 @@ pub fn build_router_with_legacy(
         .route("/__tt/file", axum::routing::get(serve_tt_file))
         // The façade is merged before the `/api/{*path}` catch-all so its
         // literal routes win over the wildcard.
-        .merge(crate::server::api::routes())
+        .merge(
+            crate::server::api::routes()
+                .layer(axum::middleware::from_fn(api_gzip_middleware)),
+        )
         .route("/api/{*path}", axum::routing::any(api_route_not_found))
         .merge(host_resource_routes)
         .merge(legacy_routes)
@@ -319,6 +322,110 @@ fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
             tracing::error!("Failed to build JSON response: {error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         })
+}
+
+/// Smallest JSON body worth gzipping on the API façade.
+const API_GZIP_MIN_BYTES: usize = 1024;
+/// Largest JSON body the API gzip middleware buffers; larger responses pass
+/// through identity instead of materialising another copy in memory.
+const API_GZIP_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Gzips successful `application/json` responses of `/api/v1` when the client
+/// accepts gzip and the payload is at least [`API_GZIP_MIN_BYTES`]. Streaming
+/// (`text/event-stream`), binary, non-2xx, already-encoded and small responses
+/// pass through untouched without collecting their bodies.
+async fn api_gzip_middleware(
+    request: Request<Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let accepts = request
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| accepts_gzip(Some(value)));
+    let response = next.run(request).await;
+    if !accepts
+        || !response.status().is_success()
+        || response.headers().contains_key(header::CONTENT_ENCODING)
+    {
+        return response;
+    }
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !is_json {
+        return response;
+    }
+
+    let (mut parts, body) = response.into_parts();
+    let bytes = match collect_bounded_body(body, API_GZIP_MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(body) => return Response::from_parts(parts, body),
+    };
+    if bytes.len() < API_GZIP_MIN_BYTES {
+        return Response::from_parts(parts, Body::from(bytes));
+    }
+    let compressed = match tokio::task::spawn_blocking(move || match gzip(&bytes) {
+        Some(compressed) => Ok(compressed),
+        None => Err(bytes),
+    })
+    .await
+    {
+        Ok(Ok(compressed)) => compressed,
+        Ok(Err(bytes)) => return Response::from_parts(parts, Body::from(bytes)),
+        Err(error) => {
+            tracing::error!("API gzip task failed: {error}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    parts
+        .headers
+        .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    parts
+        .headers
+        .append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Ok(length) = HeaderValue::from_str(&compressed.len().to_string()) {
+        parts.headers.insert(header::CONTENT_LENGTH, length);
+    }
+    Response::from_parts(parts, Body::from(compressed))
+}
+
+/// Collects a body up to `limit` bytes. When the body exceeds the limit (or
+/// fails mid-stream), the original bytes and remaining stream are returned as
+/// a reconstructed [`Body`] so the caller can pass the response through.
+async fn collect_bounded_body(mut body: Body, limit: usize) -> Result<bytes::Bytes, Body> {
+    use futures_util::StreamExt as _;
+    use http_body_util::BodyExt as _;
+
+    let mut collected = Vec::new();
+    loop {
+        match body.frame().await {
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    if collected.len().saturating_add(data.len()) > limit {
+                        let chunks = [bytes::Bytes::from(collected), data];
+                        let head = futures_util::stream::iter(
+                            chunks.into_iter().map(Ok::<bytes::Bytes, std::io::Error>),
+                        );
+                        let tail = body
+                            .into_data_stream()
+                            .map(|result| result.map_err(std::io::Error::other));
+                        return Err(Body::from_stream(head.chain(tail)));
+                    }
+                    collected.extend_from_slice(&data);
+                }
+            }
+            Some(Err(error)) => {
+                let stream = futures_util::stream::once(async move {
+                    Err::<bytes::Bytes, _>(std::io::Error::other(error))
+                });
+                return Err(Body::from_stream(stream));
+            }
+            None => return Ok(bytes::Bytes::from(collected)),
+        }
+    }
 }
 
 /// Extracts a header value as an owned string (None when absent or not
@@ -1154,5 +1261,94 @@ mod tests {
     #[test]
     fn multi_range_falls_back_to_full_representation() {
         assert_eq!(parse_single_range("bytes=0-1,3-4", 100), None);
+    }
+
+    #[tokio::test]
+    async fn api_gzip_middleware_compresses_large_json_and_skips_small_or_sse() {
+        use std::io::Read as _;
+
+        use axum::routing::get;
+        use flate2::read::GzDecoder;
+
+        async fn large_json() -> axum::Json<serde_json::Value> {
+            axum::Json(serde_json::json!({ "items": vec!["x".repeat(2048)] }))
+        }
+        async fn small_json() -> axum::Json<serde_json::Value> {
+            axum::Json(serde_json::json!({ "ok": true }))
+        }
+        async fn sse() -> axum::response::Response {
+            axum::response::Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(Body::from("data: {}\n\n"))
+                .expect("sse")
+        }
+
+        let app = axum::Router::new()
+            .route("/api/v1/large", get(large_json))
+            .route("/api/v1/small", get(small_json))
+            .route("/api/v1/sse", get(sse))
+            .layer(axum::middleware::from_fn(super::api_gzip_middleware));
+
+        let request = |uri: &str| {
+            Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .header(header::ACCEPT_ENCODING, "gzip, deflate")
+                .body(Body::empty())
+                .expect("request")
+        };
+
+        let response = app
+            .clone()
+            .oneshot(request("/api/v1/large"))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|value| value.to_str().ok()),
+            Some("gzip")
+        );
+        assert!(
+            response
+                .headers()
+                .get(header::VARY)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.contains("Accept-Encoding"))
+        );
+        let content_length: usize = response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+            .expect("content length");
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert_eq!(bytes.len(), content_length);
+        let mut decoder = GzDecoder::new(bytes.as_ref());
+        let mut decoded = String::new();
+        decoder.read_to_string(&mut decoded).expect("gunzip");
+        assert!(decoded.len() >= 2048, "decoded len {}", decoded.len());
+        assert!(decoded.contains("\"items\""), "{decoded}");
+
+        let response = app
+            .clone()
+            .oneshot(request("/api/v1/small"))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(body_text(response).await, "{\"ok\":true}");
+
+        let response = app
+            .oneshot(request("/api/v1/sse"))
+            .await
+            .expect("response");
+        assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+        assert_eq!(body_text(response).await, "data: {}\n\n");
     }
 }

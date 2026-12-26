@@ -143,24 +143,33 @@ pub async fn get(
 /// `POST /api/v1/groups`
 pub async fn create(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     payload: Result<Json<GroupCreateRequest>, JsonRejection>,
 ) -> Result<Json<Group>, ApiError> {
     log_api("create_group");
     let Json(request) = payload.map_err(body_error)?;
     let dto = create_group_dto(&request)?;
     let state = app_state(&server).await?;
-    state
+    let group = state
         .services
         .group_service
         .create_group(dto)
         .await
-        .map(Json)
-        .map_err(|error| ApiError::from(error).with_context("Failed to create group"))
+        .map_err(|error| ApiError::from(error).with_context("Failed to create group"))?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "group",
+        "created",
+        Some(group.id.as_str()),
+    );
+    Ok(Json(group))
 }
 
 /// `PUT /api/v1/groups/{id}`
 pub async fn update(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     payload: Result<Json<GroupUpdateRequest>, JsonRejection>,
 ) -> Result<Json<Group>, ApiError> {
@@ -176,28 +185,44 @@ pub async fn update(
         .ok_or_else(|| ApiError::not_found(format!("Group {id}")))?;
     let mut dto = GroupDto::from(existing);
     apply_group_update(&mut dto, &request)?;
-    state
+    let group = state
         .services
         .group_service
         .update_group(dto)
         .await
-        .map(Json)
-        .map_err(|error| ApiError::from(error).with_context("Failed to update group"))
+        .map_err(|error| ApiError::from(error).with_context("Failed to update group"))?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "group",
+        "updated",
+        Some(group.id.as_str()),
+    );
+    Ok(Json(group))
 }
 
 /// `DELETE /api/v1/groups/{id}`
 pub async fn delete(
     State(server): State<Arc<ServerState>>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<GroupDeleteResponse>, ApiError> {
     log_api("delete_group");
     let state = app_state(&server).await?;
+    let target = id.clone();
     state
         .services
         .group_service
         .delete_group(DeleteGroupDto { id })
         .await
         .map_err(|error| ApiError::from(error).with_context("Failed to delete group"))?;
+    super::sync_events::publish_resource_changed(
+        &state,
+        &headers,
+        "group",
+        "deleted",
+        Some(&target),
+    );
     Ok(Json(GroupDeleteResponse { deleted: true }))
 }
 
