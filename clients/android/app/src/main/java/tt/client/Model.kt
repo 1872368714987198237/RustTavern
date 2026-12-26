@@ -26,3 +26,15 @@ data class Live(
     val reasoning: String = "",
     val toolRuns: List<ToolRun> = emptyList(),
 )
+
+/** Auto-retry countdown announced by a `retry_scheduled` stream frame. */
+data class RetryNotice(
+    val attempt: Int,
+    val maxRetries: Int,
+    val delayMs: Long,
+    val reason: String,
+    val scheduledAtMs: Long,
+)
+
+fun retryRemainingMs(notice: RetryNotice, nowMs: Long): Long =
+    (notice.delayMs - (nowMs - notice.scheduledAtMs)).coerceAtLeast(0L)

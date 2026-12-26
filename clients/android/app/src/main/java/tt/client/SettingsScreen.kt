@@ -50,6 +50,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     var username by remember { mutableStateOf(vm.connection.username) }
     var password by remember { mutableStateOf(vm.connection.password) }
     var showThoughts by remember { mutableStateOf(false) }
+    var showBackups by remember { mutableStateOf(false) }
     var patch by remember { mutableStateOf("{\n  \"oai_settings\": {}\n}") }
 
     Column(
@@ -191,7 +192,19 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
             ) { Text("应用 PATCH") }
         }
+        HorizontalRule()
+        Caption("冷备份与回滚")
+        Hint("手动创建冷备份，或一键回滚到历史版本（回滚前会自动保存当前聊天）。")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Button(
+                onClick = { showBackups = true },
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Bg),
+            ) { Text("打开冷备份") }
+        }
         Spacer(Modifier.height(24.dp))
+    }
+    if (showBackups) {
+        BackupsSheet(vm = vm, onDismiss = { showBackups = false })
     }
 }
 
@@ -208,7 +221,7 @@ private fun Hint(text: String) {
 @Composable
 private fun HorizontalRule() {
     Spacer(Modifier.height(16.dp))
-    Row(Modifier.fillMaxWidth().height(1.dp).background(Border))
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(Border))
     Spacer(Modifier.height(8.dp))
 }
 

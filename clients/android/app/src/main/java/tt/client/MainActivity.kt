@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -16,8 +19,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             RustTavernTheme {
-                val nav = rememberNavController()
                 val vm: ChatViewModel = viewModel()
+                val activityLifecycle = this@MainActivity.lifecycle
+                // The `/api/v1/events` listener only runs while the app is visible.
+                DisposableEffect(activityLifecycle) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_START -> vm.setHostActive(true)
+                            Lifecycle.Event.ON_STOP -> vm.setHostActive(false)
+                            else -> Unit
+                        }
+                    }
+                    activityLifecycle.addObserver(observer)
+                    if (activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        vm.setHostActive(true)
+                    }
+                    onDispose { activityLifecycle.removeObserver(observer) }
+                }
+                val nav = rememberNavController()
                 NavHost(nav, startDestination = "chat") {
                     composable("chat") { ChatScreen(vm, onCharacters = { nav.navigate("characters") }, onSettings = { nav.navigate("settings") }) }
                     composable("characters") { CharactersScreen(vm, onBack = { nav.popBackStack() }) }

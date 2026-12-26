@@ -19,6 +19,12 @@ sealed interface StreamFrame {
         val data: Any?,
         val cardKind: String?,
     ) : StreamFrame
+    data class RetryScheduled(
+        val attempt: Int,
+        val maxRetries: Int,
+        val delayMs: Long,
+        val reason: String,
+    ) : StreamFrame
     data class Done(val text: String, val messageIndex: Int?) : StreamFrame
     data class Error(val code: String, val message: String) : StreamFrame
 }
@@ -42,6 +48,12 @@ internal fun parseFrame(json: String): StreamFrame? = runCatching {
             content = s("content"),
             data = o.jsonValueOrNull("data"),
             cardKind = o.optStringOrNull("card_kind"),
+        )
+        "retry_scheduled" -> StreamFrame.RetryScheduled(
+            attempt = o.optInt("attempt", 0),
+            maxRetries = o.optInt("max_retries", 0),
+            delayMs = o.optLong("delay_ms", 0L),
+            reason = s("reason"),
         )
         "done" -> if (o.isNull("message_index")) StreamFrame.Done(s("text"), null)
         else StreamFrame.Done(s("text"), o.getInt("message_index"))

@@ -24,7 +24,10 @@ class ApiException(val code: String, message: String) : IOException("[$code] $me
  * The `/api/v1` client. Every state-changing request and every stream
  * carries the CSRF header `x-tt-invoke: 1` (see `server::security`).
  */
-class RustTavernApiClient(private val connection: Connection) {
+class RustTavernApiClient(
+    private val connection: Connection,
+    val clientId: String = PROCESS_CLIENT_ID,
+) {
     private val json = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
@@ -39,6 +42,7 @@ class RustTavernApiClient(private val connection: Connection) {
         val builder = Request.Builder()
             .url(connection.base + path)
             .header("x-tt-invoke", "1")
+            .header("X-RT-Client-Id", clientId)
             .header("Accept", "application/json")
         if (connection.username.isNotEmpty() || connection.password.isNotEmpty()) {
             val credentials = okhttp3.Credentials.basic(connection.username, connection.password)
@@ -159,6 +163,23 @@ class RustTavernApiClient(private val connection: Connection) {
             onResult(result.mapCatching { body ->
                 JSONArray(body).let { a -> (0 until a.length()).map(a::getString) }
             })
+        }
+
+    /* ── Phase 5: cold backups ─────────────────────────────────────────── */
+
+    fun backups(onResult: (Result<List<ColdBackup>>) -> Unit): Call =
+        call(request("GET", "/api/v1/backups?scope=all")) { result ->
+            onResult(result.mapCatching { body -> parseColdBackups(JSONObject(body)) })
+        }
+
+    fun createBackup(request: CreateBackupRequest, onResult: (Result<Unit>) -> Unit): Call =
+        call(request("POST", "/api/v1/backups/create", request.toJson())) { result ->
+            onResult(result.mapCatching { Unit })
+        }
+
+    fun restoreBackup(backupId: String, onResult: (Result<Unit>) -> Unit): Call =
+        call(request("POST", "/api/v1/backups/restore", restoreBackupBody(backupId))) { result ->
+            onResult(result.mapCatching { Unit })
         }
 
     /* ── Wave A: connections, assistant topics ─────────────────────────── */
@@ -300,7 +321,50 @@ class RustTavernApiClient(private val connection: Connection) {
         return call
     }
 
+    /**
+     * Reads `GET /api/v1/events` until cancelled. Each complete SSE message is
+     * delivered to [onMessage]; the caller schedules reconnects with backoff.
+     */
+    fun events(
+        onOpen: () -> Unit = {},
+        onMessage: (SseMessage) -> Unit,
+        onClosed: (Result<Unit>) -> Unit,
+    ): Call {
+        val call = streamClient.newCall(request("GET", "/api/v1/events", stream = true))
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) onClosed(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!it.isSuccessful) {
+                        onClosed(Result.failure(errorOf(it.code, it.body?.string() ?: "")))
+                        return
+                    }
+                    onOpen()
+                    val parser = SseParser()
+                    val source = it.body?.source() ?: return onClosed(Result.failure(IOException("empty body")))
+                    try {
+                        while (true) {
+                            val line = source.readUtf8Line() ?: break
+                            parser.pushLine(line)?.let(onMessage)
+                        }
+                        parser.finish()?.let(onMessage)
+                        onClosed(Result.success(Unit))
+                    } catch (e: IOException) {
+                        if (!call.isCanceled()) onClosed(Result.failure(e))
+                    }
+                }
+            }
+        })
+        return call
+    }
+
     companion object {
+        /** Stable per-process id echoed by the server on `resource_changed`. */
+        val PROCESS_CLIENT_ID: String = "android-" + java.util.UUID.randomUUID()
+
         fun readChat(o: JSONObject): Chat {
             val messages = o.getJSONArray("messages")
             return Chat(
