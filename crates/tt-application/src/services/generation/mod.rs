@@ -121,11 +121,27 @@ impl AutoRetryConfig {
     }
 }
 
+/// Fallback completion-token estimate when the provider omits `usage`:
+/// non-ASCII (CJK/Kana/Hangul) characters count as about one token each and
+/// ASCII characters as about four per token.
+fn estimated_fallback_tokens(text: &str) -> u32 {
+    let mut ascii = 0usize;
+    let mut non_ascii = 0usize;
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            ascii += 1;
+        } else {
+            non_ascii += 1;
+        }
+    }
+    u32::try_from(ascii.div_ceil(4).saturating_add(non_ascii)).unwrap_or(u32::MAX)
+}
+
 fn observed_completion_tokens(usage: Option<TokenUsage>, text: &str) -> u32 {
     usage
         .map(|usage| usage.completion_tokens)
         .filter(|tokens| *tokens > 0)
-        .unwrap_or_else(|| u32::try_from(text.chars().count().div_ceil(2)).unwrap_or(u32::MAX))
+        .unwrap_or_else(|| estimated_fallback_tokens(text))
 }
 
 fn is_retryable_error_code(code: &str) -> bool {
@@ -2172,6 +2188,27 @@ mod tests {
             retry_delay_ms: 200,
             backoff_multiplier: 1.0,
         }
+    }
+
+    #[test]
+    fn fallback_completion_token_estimate_is_cjk_aware() {
+        assert_eq!(observed_completion_tokens(None, "你好世界"), 4);
+        assert_eq!(observed_completion_tokens(None, "こんにちは"), 5);
+        assert_eq!(observed_completion_tokens(None, "안녕하세요"), 5);
+        assert_eq!(observed_completion_tokens(None, "hello world!"), 3);
+        assert_eq!(observed_completion_tokens(None, "你好 world"), 4);
+        assert_eq!(
+            observed_completion_tokens(
+                Some(TokenUsage {
+                    prompt_tokens: 10,
+                    completion_tokens: 7,
+                    cached_tokens: None,
+                }),
+                "你好"
+            ),
+            7,
+            "provider usage wins over the estimate"
+        );
     }
 
     #[test]

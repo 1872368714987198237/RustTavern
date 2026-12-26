@@ -172,6 +172,32 @@ fn internal_error(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
 }
 
+/// Writes `bytes` to a sibling temp file and renames it over `destination`, so
+/// a failed restore never leaves a truncated card or settings file behind.
+async fn atomic_write_file(destination: &Path, bytes: &[u8], label: &str) -> Result<(), ApiError> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| internal_error(format!("{label} destination has no parent: {}", destination.display())))?;
+    let file_name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("restore");
+    let temp = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+    let result = async {
+        tokio::fs::write(&temp, bytes).await.map_err(|error| {
+            internal_error(format!("Failed to write temporary {label} {}: {error}", temp.display()))
+        })?;
+        tokio::fs::rename(&temp, destination).await.map_err(|error| {
+            internal_error(format!("Failed to replace {label} {}: {error}", destination.display()))
+        })
+    }
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    result
+}
+
 fn validate_backup_id(raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -718,12 +744,15 @@ pub async fn restore(
                 ))
             })?;
             let destination = characters_dir(&state).join(&card.avatar);
-            tokio::fs::write(&destination, &bytes).await.map_err(|error| {
-                internal_error(format!(
-                    "Failed to restore character card {}: {error}",
-                    destination.display()
-                ))
-            })?;
+            atomic_write_file(&destination, &bytes, "character card").await?;
+            state
+                .services
+                .character_service
+                .clear_cache()
+                .await
+                .map_err(|error| {
+                    ApiError::from(error).with_context("Failed to refresh character cache after restore")
+                })?;
             sync_events::publish_resource_changed(
                 &state,
                 &headers,
@@ -756,12 +785,8 @@ pub async fn restore(
                 ))
             })?;
             let destination = default_user_dir(&state).join(&file_name);
-            tokio::fs::write(&destination, &bytes).await.map_err(|error| {
-                internal_error(format!(
-                    "Failed to restore settings file {}: {error}",
-                    destination.display()
-                ))
-            })?;
+            atomic_write_file(&destination, &bytes, "settings file").await?;
+            state.services.settings_service.clear_cache().await;
             sync_events::publish_resource_changed(
                 &state,
                 &headers,
@@ -1098,13 +1123,13 @@ fn parse_chat_backup_bytes(bytes: &[u8], file_name: &str) -> Result<Chat, ApiErr
 
 fn validate_settings_target(target: &str) -> Result<String, ApiError> {
     let trimmed = target.trim();
-    if trimmed.is_empty() || trimmed == "settings" || trimmed.ends_with("/settings.json") {
-        return Ok("settings.json".to_string());
-    }
     if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains("..") {
         return Err(ApiError::bad_request("Invalid settings backup target"));
     }
-    if trimmed.ends_with(".json") {
+    if trimmed.is_empty() || trimmed == "settings" {
+        return Ok("settings.json".to_string());
+    }
+    if trimmed.starts_with("settings") && trimmed.ends_with(".json") {
         return Ok(trimmed.to_string());
     }
     Err(ApiError::bad_request(format!(
@@ -1398,6 +1423,80 @@ mod tests {
         assert_eq!(restored["target"], json!("settings.json"));
         let restored_bytes = std::fs::read(&settings_file).expect("read restored settings");
         assert_eq!(restored_bytes, br#"{"name1":"Original"}"#);
+        let leftovers: Vec<String> = std::fs::read_dir(settings_file.parent().expect("settings parent"))
+            .expect("read settings dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "atomic restore left temp files: {leftovers:?}");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn settings_target_only_accepts_settings_json_names() {
+        assert_eq!(validate_settings_target("settings.json").expect("settings"), "settings.json");
+        assert_eq!(validate_settings_target(" settings-prod.json ").expect("settings-prod"), "settings-prod.json");
+        assert_eq!(validate_settings_target("settings").expect("bare settings"), "settings.json");
+        for invalid in ["other.json", "my-settings.json", "settings/other.json", "../settings.json", "settings.txt"] {
+            assert!(validate_settings_target(invalid).is_err(), "{invalid} must be rejected");
+        }
+    }
+
+    #[tokio::test]
+    async fn character_restore_is_atomic_and_clears_the_character_cache() {
+        let (server, _state, root) = test_state("backups-character-restore").await;
+        let router = routes().with_state(server);
+        let (status, created) = request(
+            &router,
+            Method::POST,
+            "/api/v1/characters",
+            Some(json!({ "name": "Carol", "description": "Original card" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+
+        let (status, backup) = request(
+            &router,
+            Method::POST,
+            "/api/v1/backups/create",
+            Some(json!({ "scope": "character", "character": "Carol" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{backup}");
+        let backup_id = backup["id"].as_str().expect("backup id").to_string();
+
+        let (status, updated) = request(
+            &router,
+            Method::PUT,
+            "/api/v1/characters/Carol",
+            Some(json!({ "description": "Changed card" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+
+        let (status, restored) = request(
+            &router,
+            Method::POST,
+            "/api/v1/backups/restore",
+            Some(json!({ "backup_id": backup_id })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{restored}");
+        assert_eq!(restored["restored"], json!(true));
+
+        let (status, character) = request(&router, Method::GET, "/api/v1/characters/Carol", None).await;
+        assert_eq!(status, StatusCode::OK, "{character}");
+        assert_eq!(character["description"], json!("Original card"), "restored card must be visible immediately");
+
+        let leftovers: Vec<String> = std::fs::read_dir(root.join("data/default-user/characters"))
+            .expect("read characters dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "atomic restore left temp files: {leftovers:?}");
 
         let _ = std::fs::remove_dir_all(root);
     }
