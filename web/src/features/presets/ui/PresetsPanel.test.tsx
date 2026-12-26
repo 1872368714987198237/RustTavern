@@ -11,7 +11,9 @@ vi.mock('../api', () => ({
   listPresets: vi.fn(),
   getPreset: vi.fn(),
   savePreset: vi.fn(),
+  savePresetKeepalive: vi.fn(),
   deletePreset: vi.fn(),
+  previewWorldInfoActivation: vi.fn(),
 }));
 
 const mocked = vi.mocked(api);
@@ -88,6 +90,7 @@ beforeEach(() => {
   );
   mocked.savePreset.mockImplementation((_presetType, name) => Promise.resolve({ saved: true, name }));
   mocked.deletePreset.mockResolvedValue({ deleted: true });
+  mocked.savePresetKeepalive.mockResolvedValue({ saved: true, name: 'Default' });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -366,5 +369,85 @@ describe('Preset Studio auto-save', () => {
       expect(mocked.savePreset).toHaveBeenCalledWith('chat_completion', '新预设', expect.objectContaining({ temperature: 1 })),
     );
     await waitFor(() => expect(screen.getByRole('combobox', { name: '当前预设' })).toHaveValue('新预设'));
+  });
+});
+
+describe('Preset Studio context budget', () => {
+  const footer = () => screen.getByRole('group', { name: '上下文预算' });
+  /** Edits the context limit on the sampling tab, then returns to the prompt order. */
+  async function contextLimit(value: string) {
+    fireEvent.click(screen.getByRole('tab', { name: '采样与上下文参数' }));
+    fireEvent.change(screen.getByLabelText('最大上下文 (tokens)'), { target: { value } });
+    fireEvent.click(screen.getByRole('tab', { name: '提示词编排（Prompt Order）' }));
+  }
+
+  it('shows what the enabled entries and the reply leave to the history, and warns as the context fills', async () => {
+    await openStudio();
+    // "Hello" is ~2 tok; the disabled entry and the marker cost nothing.
+    expect(footer()).toHaveTextContent('预设条目 ~2 tok · 回复预留 512 tok · 对话历史可用 7,678 / 8,192 tok');
+    expect(within(footer()).getByText('6%')).toHaveClass('text-success');
+
+    await contextLimit('600');
+    expect(footer()).toHaveTextContent('对话历史可用 86 / 600 tok');
+    expect(within(footer()).getByText('86%')).toHaveClass('text-warning');
+
+    await contextLimit('500');
+    expect(footer()).toHaveTextContent('对话历史可用 0 / 500 tok');
+    expect(within(footer()).getByText('超出 14 tok')).toHaveClass('text-danger');
+
+    // A blank limit is not a number: the budget falls back to the default context.
+    await contextLimit('');
+    expect(footer()).toHaveTextContent('对话历史可用 7,678 / 8,192 tok');
+  });
+});
+
+describe('Preset Studio world info preview', () => {
+  it('scans the sample text and lists the activated and the skipped entries', async () => {
+    mocked.previewWorldInfoActivation.mockResolvedValue({
+      entriesInScope: 3,
+      budgetOverflowed: true,
+      activatedTokens: 21,
+      reports: [
+        { world: '设定', uid: 0, comment: '战斗规则', keys: ['战斗'], constant: false, activated: true, skipReason: null, matchedKeys: ['战斗'], position: 'at_depth', depth: 4, content: '战斗时先判定先攻。', tokens: 12 },
+        { world: '设定', uid: 1, comment: '酒馆菜单', keys: ['21点'], constant: false, activated: true, skipReason: null, matchedKeys: ['21点'], position: 'before', depth: 0, content: '酒馆供应蜜酒。', tokens: 9 },
+        { world: '角色', uid: 0, comment: '', keys: ['王都'], constant: false, activated: false, skipReason: 'no keys matched', matchedKeys: [], position: 'after', depth: 0, content: '王都的城墙高耸。', tokens: 7 },
+      ],
+    });
+    await openStudio();
+    fireEvent.click(screen.getByRole('tab', { name: '世界书激活预览' }));
+
+    const sample = screen.getByRole('textbox', { name: '示例对话文本' });
+    fireEvent.click(screen.getByRole('button', { name: '战斗' }));
+    fireEvent.click(screen.getByRole('button', { name: '21点' }));
+    expect(sample).toHaveValue('战斗，21点');
+    fireEvent.click(screen.getByRole('button', { name: '检测命中' }));
+
+    await waitFor(() => expect(mocked.previewWorldInfoActivation).toHaveBeenCalledTimes(1));
+    expect(mocked.previewWorldInfoActivation).toHaveBeenCalledWith('战斗，21点', 8192);
+    const result = await screen.findByRole('region', { name: '激活结果' });
+    expect(await within(result).findByText('命中 2 条')).toBeInTheDocument();
+    expect(result).toHaveTextContent('激活约 21 tok');
+    expect(result).toHaveTextContent('范围内 3 条');
+    expect(result).toHaveTextContent('超出预算，部分条目被跳过');
+    expect(result).toHaveTextContent('战斗规则');
+    expect(result).toHaveTextContent('深度注入 @D4');
+    expect(result).toHaveTextContent('酒馆菜单');
+    expect(result).toHaveTextContent('角色定义之后');
+    // An untitled entry is listed under its book, with why it was passed over.
+    expect(within(result).getAllByText('角色')).toHaveLength(2);
+    expect(result).toHaveTextContent('跳过：no keys matched');
+  });
+
+  it('says so when no worldbook is in scope', async () => {
+    mocked.previewWorldInfoActivation.mockResolvedValue({ entriesInScope: 0, budgetOverflowed: false, activatedTokens: 0, reports: [] });
+    await openStudio();
+    fireEvent.click(screen.getByRole('tab', { name: '世界书激活预览' }));
+    expect(screen.getByText('还没有检测结果')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox', { name: '示例对话文本' }), { target: { value: '武器' } });
+    fireEvent.click(screen.getByRole('button', { name: '检测命中' }));
+
+    expect(await screen.findByText('尚未配置世界书')).toBeInTheDocument();
+    expect(mocked.previewWorldInfoActivation).toHaveBeenCalledWith('武器', 8192);
   });
 });

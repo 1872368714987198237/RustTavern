@@ -2,7 +2,9 @@ import { useState, type ReactNode } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui/Button';
+import { ContextBudgetFooter } from './ContextBudgetFooter';
 import { PromptOrderRow } from './PromptOrderRow';
+import type { SamplingInputs } from '../../model/presetDefaults';
 import type { PromptDraft } from '../../model/presetDraft';
 import type { EntryFilter, StudioEdit, StudioView } from '../../model/presetStudio';
 
@@ -12,6 +14,8 @@ export interface PromptOrderPaneProps {
   selectedId: string | null;
   query: string;
   filter: EntryFilter;
+  /** Live sampling inputs, for the context budget at the bottom. */
+  sampling: SamplingInputs;
   shown: boolean;
   view: (action: StudioView) => void;
   edit: (action: StudioEdit) => void;
@@ -32,7 +36,7 @@ function filterPill(active: boolean): string {
 }
 
 /** Left pane: search, filter pills and the ordered entry list (HTML5 drag-and-drop reorder). */
-export function PromptOrderPane({ prompts, visible, selectedId, query, filter, shown, view, edit }: PromptOrderPaneProps) {
+export function PromptOrderPane({ prompts, visible, selectedId, query, filter, sampling, shown, view, edit }: PromptOrderPaneProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const dropOn = (target: PromptDraft) => {
@@ -85,11 +89,12 @@ export function PromptOrderPane({ prompts, visible, selectedId, query, filter, s
         setDraggedId={setDraggedId}
         dropOn={dropOn}
       />
+      <ContextBudgetFooter prompts={prompts} sampling={sampling} />
     </section>
   );
 }
 
-type EntryListProps = Omit<PromptOrderPaneProps, 'filter' | 'shown'> & {
+type EntryListProps = Omit<PromptOrderPaneProps, 'filter' | 'sampling' | 'shown'> & {
   draggedId: string | null;
   setDraggedId: (id: string | null) => void;
   dropOn: (target: PromptDraft) => void;
