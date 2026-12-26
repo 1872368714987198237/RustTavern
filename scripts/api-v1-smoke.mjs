@@ -10,8 +10,12 @@
 //   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010 --basic admin:secret --json out.json
 //   node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8010 --snapshot ~/rt-snapshots   (HTML to open in a browser)
 //
-// Exit code 0 only when every check passes. Nothing here writes to the data
-// directory: the only non-GET request is one that is expected to be refused.
+// Exit code 0 only when every check passes. The Wave A section creates a
+// temporary connection profile, a dummy secret and an assistant topic chat,
+// then deletes them and restores the prior connection settings before exiting;
+// the other writes are error contracts that fail validation before saving.
+// The model-listing check points at a closed local port, so no external LLM
+// API key or network access is needed.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -418,6 +422,38 @@ async function main() {
         missingChatGenerationProblem ?? '',
     );
 
+    const badImageAttachment = await request('/api/v1/generation/start', {
+        method: 'POST',
+        body: JSON.stringify({
+            character: '__no_such_character__',
+            chat: '__no_such_chat__.jsonl',
+            operation: 'normal',
+            attachments: [{ id: 'img-1', kind: 'image', name: 'screen.png', mime_type: 'image/png' }],
+        }),
+    });
+    const badImageAttachmentProblem = expectError(badImageAttachment, 400, 'bad_request');
+    report(
+        'POST /generation/start rejects an image attachment without data_url → 400 bad_request',
+        !badImageAttachmentProblem,
+        badImageAttachmentProblem ?? '',
+    );
+
+    const attachmentWrongOperation = await request('/api/v1/generation/start', {
+        method: 'POST',
+        body: JSON.stringify({
+            character: '__no_such_character__',
+            chat: '__no_such_chat__.jsonl',
+            operation: 'continue',
+            attachments: [{ id: 'txt-1', kind: 'text', name: 'notes.md', mime_type: 'text/markdown', text_content: 'smoke notes' }],
+        }),
+    });
+    const attachmentWrongOperationProblem = expectError(attachmentWrongOperation, 400, 'bad_request');
+    report(
+        'POST /generation/start rejects attachments outside normal generation → 400 bad_request',
+        !attachmentWrongOperationProblem,
+        attachmentWrongOperationProblem ?? '',
+    );
+
     const branchMissingChat = await request('/api/v1/generation/branch', {
         method: 'POST',
         body: JSON.stringify({ character: '__no_such_character__', chat: '__no_such_chat__.jsonl' }),
@@ -451,6 +487,359 @@ async function main() {
         slashPreview.status === 200 && slashPreview.json?.preview?.is_valid === true,
         `${slashPreview.json?.preview?.commands?.length ?? '?'} commands parsed`,
     );
+
+    const connectionsBefore = await request('/api/v1/connections');
+    report(
+        'GET /connections returns the overview',
+        connectionsBefore.status === 200 &&
+            Array.isArray(connectionsBefore.json?.profiles) &&
+            Array.isArray(connectionsBefore.json?.secrets) &&
+            typeof connectionsBefore.json?.active === 'object' &&
+            connectionsBefore.json.active !== null,
+        `${connectionsBefore.json?.profiles?.length ?? '?'} profiles, ${connectionsBefore.json?.secrets?.length ?? '?'} secrets`,
+    );
+    const previousActiveProfileId = connectionsBefore.json?.active_profile_id ?? null;
+    const previousSettings = silly ?? null;
+
+    const smokeSecretValue = 'sk-smoke-dummy';
+    const smoke = {
+        profileId: null,
+        secretId: null,
+        assistantName: '助手',
+        assistantChat: null,
+        assistantCharacterCreated: false,
+    };
+
+    try {
+        const secretsBefore = await request('/api/v1/secrets?key=api_key_custom');
+        report(
+            'GET /secrets lists masked API keys',
+            secretsBefore.status === 200 &&
+                secretsBefore.json?.key === 'api_key_custom' &&
+                Array.isArray(secretsBefore.json?.items),
+            `${secretsBefore.json?.items?.length ?? '?'} items`,
+        );
+
+        const createdSecret = await request('/api/v1/secrets', {
+            method: 'POST',
+            body: JSON.stringify({ key: 'api_key_custom', value: smokeSecretValue, label: 'Smoke Test' }),
+        });
+        if (typeof createdSecret.json?.id === 'string') smoke.secretId = createdSecret.json.id;
+        const createdSecretEchoesRaw = createdSecret.text.includes(smokeSecretValue);
+        const createdSecretRegion = createdSecret.json?.masked_value;
+        report(
+            'POST /secrets masks the key and never echoes the raw value',
+            createdSecret.status === 200 &&
+                typeof createdSecret.json?.id === 'string' &&
+                createdSecret.json?.key === 'api_key_custom' &&
+                createdSecret.json?.label === 'Smoke Test' &&
+                typeof createdSecretRegion === 'string' &&
+                createdSecretRegion.length > 0 &&
+                createdSecretRegion !== smokeSecretValue &&
+                !createdSecretEchoesRaw,
+            createdSecret.status === 200
+                ? `masked as ${String(createdSecretRegion)}`
+                : `HTTP ${createdSecret.status} ${createdSecret.text.slice(0, 120)}`,
+        );
+
+        const listedSecrets = await request('/api/v1/secrets');
+        const listedSecretItem = Array.isArray(listedSecrets.json?.items)
+            ? listedSecrets.json.items.find((item) => item.id === smoke.secretId)
+            : null;
+        report(
+            'GET /secrets lists the created key masked',
+            listedSecrets.status === 200 &&
+                listedSecrets.json?.key === 'api_key_custom' &&
+                listedSecretItem !== null &&
+                listedSecretItem !== undefined &&
+                listedSecretItem.masked_value === createdSecretRegion &&
+                listedSecretItem.masked_value !== smokeSecretValue &&
+                !listedSecrets.text.includes(smokeSecretValue),
+            `${listedSecrets.json?.items?.length ?? '?'} items`,
+        );
+
+        const smokeUrl = 'http://127.0.0.1:9/v1';
+        const createdProfile = await request('/api/v1/connections/profiles', {
+            method: 'POST',
+            body: JSON.stringify({
+                name: 'Smoke Connection',
+                format: 'openai_compat',
+                url: smokeUrl,
+                model: 'smoke-model',
+                secret_id: smoke.secretId,
+                reasoning_effort: 'low',
+                show_thoughts: false,
+            }),
+        });
+        const createdProfileBody = createdProfile.json?.profile;
+        if (typeof createdProfileBody?.id === 'string') smoke.profileId = createdProfileBody.id;
+        report(
+            'POST /connections/profiles creates a smoke profile',
+            createdProfile.status === 200 &&
+                typeof createdProfileBody?.id === 'string' &&
+                createdProfileBody.name === 'Smoke Connection' &&
+                createdProfileBody.format === 'openai_compat' &&
+                createdProfileBody.url === smokeUrl &&
+                createdProfileBody.model === 'smoke-model' &&
+                createdProfileBody.secret_id === smoke.secretId &&
+                createdProfileBody.reasoning_effort === 'low' &&
+                createdProfileBody.show_thoughts === false &&
+                Array.isArray(createdProfile.json?.overview?.profiles) &&
+                createdProfile.json.overview.profiles.some((profile) => profile.id === createdProfileBody.id) &&
+                !createdProfile.text.includes(smokeSecretValue),
+            `id ${String(createdProfileBody?.id ?? '?')}`,
+        );
+
+        if (smoke.profileId) {
+            const updatedProfile = await request(`/api/v1/connections/profiles/${encode(smoke.profileId)}`, {
+                method: 'PUT',
+                body: JSON.stringify({
+                    name: 'Smoke Connection Updated',
+                    format: 'openai_compat',
+                    url: smokeUrl,
+                    model: 'smoke-model-updated',
+                    reasoning_effort: 'medium',
+                    show_thoughts: true,
+                }),
+            });
+            const updatedProfileBody = updatedProfile.json?.profile;
+            report(
+                'PUT /connections/profiles/{id} updates the smoke profile',
+                updatedProfile.status === 200 &&
+                    updatedProfileBody?.id === smoke.profileId &&
+                    updatedProfileBody?.name === 'Smoke Connection Updated' &&
+                    updatedProfileBody?.model === 'smoke-model-updated' &&
+                    updatedProfileBody?.reasoning_effort === 'medium' &&
+                    updatedProfileBody?.show_thoughts === true &&
+                    updatedProfileBody?.secret_id === smoke.secretId,
+                `model ${String(updatedProfileBody?.model ?? '?')}`,
+            );
+
+            const activatedProfile = await request(`/api/v1/connections/profiles/${encode(smoke.profileId)}/activate`, {
+                method: 'POST',
+            });
+            report(
+                'POST /connections/profiles/{id}/activate switches the active connection',
+                activatedProfile.status === 200 &&
+                    activatedProfile.json?.active_profile_id === smoke.profileId &&
+                    activatedProfile.json?.active?.format === 'openai_compat' &&
+                    activatedProfile.json?.active?.url === smokeUrl &&
+                    activatedProfile.json?.active?.model === 'smoke-model-updated' &&
+                    activatedProfile.json?.active?.secret_id === smoke.secretId,
+                `active ${String(activatedProfile.json?.active_profile_id ?? '?')}`,
+            );
+
+            const quickSwitch = await request('/api/v1/connections/quick-switch', {
+                method: 'POST',
+                body: JSON.stringify({
+                    profile_id: smoke.profileId,
+                    model: 'smoke-model-quick',
+                    preset: 'SmokePreset',
+                    reasoning_effort: 'high',
+                    show_thoughts: true,
+                }),
+            });
+            const quickSwitchProfile = Array.isArray(quickSwitch.json?.profiles)
+                ? quickSwitch.json.profiles.find((profile) => profile.id === smoke.profileId)
+                : null;
+            report(
+                'POST /connections/quick-switch updates the active connection',
+                quickSwitch.status === 200 &&
+                    quickSwitch.json?.active_profile_id === smoke.profileId &&
+                    quickSwitch.json?.active?.model === 'smoke-model-quick' &&
+                    quickSwitch.json?.active?.preset === 'SmokePreset' &&
+                    quickSwitch.json?.active?.reasoning_effort === 'high' &&
+                    quickSwitch.json?.active?.show_thoughts === true &&
+                    quickSwitchProfile?.model === 'smoke-model-quick' &&
+                    quickSwitchProfile?.reasoning_effort === 'high' &&
+                    quickSwitchProfile?.show_thoughts === true,
+                `active model ${String(quickSwitch.json?.active?.model ?? '?')}`,
+            );
+
+            const models = await request('/api/v1/connections/models', {
+                method: 'POST',
+                body: JSON.stringify({ profile_id: smoke.profileId, format: 'openai_compat', url: smokeUrl }),
+            });
+            report(
+                'POST /connections/models reports an unreachable endpoint gracefully at HTTP 200',
+                models.status === 200 &&
+                    models.json?.ok === false &&
+                    Array.isArray(models.json?.models) &&
+                    models.json.models.length === 0 &&
+                    typeof models.json?.error === 'string' &&
+                    models.json.error.length > 0 &&
+                    typeof models.json?.latency_ms === 'number',
+                models.status === 200
+                    ? `ok=false, ${String(models.json?.error).slice(0, 60)}`
+                    : `HTTP ${models.status} ${models.text.slice(0, 120)}`,
+            );
+
+            const deletedProfile = await request(`/api/v1/connections/profiles/${encode(smoke.profileId)}`, {
+                method: 'DELETE',
+            });
+            const deletedProfileId = smoke.profileId;
+            if (deletedProfile.status === 200) smoke.profileId = null;
+            report(
+                'DELETE /connections/profiles/{id} removes the smoke profile',
+                deletedProfile.status === 200 &&
+                    Array.isArray(deletedProfile.json?.profiles) &&
+                    !deletedProfile.json.profiles.some((profile) => profile.id === deletedProfileId) &&
+                    deletedProfile.json?.active_profile_id !== deletedProfileId,
+                deletedProfile.status === 200
+                    ? `${deletedProfile.json?.profiles?.length ?? '?'} profiles left`
+                    : `HTTP ${deletedProfile.status} ${deletedProfile.text.slice(0, 120)}`,
+            );
+        } else {
+            report('PUT /connections/profiles/{id} updates the smoke profile', false, 'profile was not created');
+            report('POST /connections/profiles/{id}/activate switches the active connection', false, 'profile was not created');
+            report('POST /connections/quick-switch updates the active connection', false, 'profile was not created');
+            report('POST /connections/models reports an unreachable endpoint gracefully at HTTP 200', false, 'profile was not created');
+            report('DELETE /connections/profiles/{id} removes the smoke profile', false, 'profile was not created');
+        }
+
+        if (smoke.secretId) {
+            const deletedSecretId = smoke.secretId;
+            const deletedSecret = await request(`/api/v1/secrets/${encode('api_key_custom')}/${encode(deletedSecretId)}`, {
+                method: 'DELETE',
+            });
+            if (deletedSecret.status === 200 && deletedSecret.json?.deleted === true) smoke.secretId = null;
+            report(
+                'DELETE /secrets/{key}/{id} removes the smoke secret',
+                deletedSecret.status === 200 && deletedSecret.json?.deleted === true,
+                deletedSecret.status === 200
+                    ? `deleted=${String(deletedSecret.json?.deleted)}`
+                    : `HTTP ${deletedSecret.status} ${deletedSecret.text.slice(0, 120)}`,
+            );
+            const secretsAfterDelete = await request('/api/v1/secrets?key=api_key_custom');
+            report(
+                'GET /secrets no longer lists the deleted smoke secret',
+                secretsAfterDelete.status === 200 &&
+                    Array.isArray(secretsAfterDelete.json?.items) &&
+                    !secretsAfterDelete.json.items.some((item) => item.id === deletedSecretId) &&
+                    !secretsAfterDelete.text.includes(smokeSecretValue),
+                `${secretsAfterDelete.json?.items?.length ?? '?'} items left`,
+            );
+        } else {
+            report('DELETE /secrets/{key}/{id} removes the smoke secret', false, 'secret was not created');
+        }
+
+        const assistantCardBefore = await request(`/api/v1/characters/${encode('__assistant__.png')}`);
+        const assistantExisted = assistantCardBefore.status === 200;
+        const ensuredAssistant = await request('/api/v1/assistant/ensure', {
+            method: 'POST',
+            body: JSON.stringify({
+                create_chat: true,
+                title: 'Smoke Topic',
+                system_prompt: 'You are a smoke-test assistant.',
+            }),
+        });
+        const ensuredCharacter = ensuredAssistant.json?.character;
+        if (typeof ensuredCharacter?.name === 'string') smoke.assistantName = ensuredCharacter.name;
+        if (typeof ensuredAssistant.json?.chat === 'string') smoke.assistantChat = ensuredAssistant.json.chat;
+        smoke.assistantCharacterCreated =
+            !assistantExisted &&
+            ensuredAssistant.status === 200 &&
+            ensuredCharacter?.avatar === '__assistant__.png';
+        report(
+            'POST /assistant/ensure creates the built-in assistant and a topic chat',
+            ensuredAssistant.status === 200 &&
+                ensuredCharacter?.avatar === '__assistant__.png' &&
+                typeof ensuredCharacter?.name === 'string' &&
+                Array.isArray(ensuredCharacter?.tags) &&
+                ensuredAssistant.json?.system_prompt === 'You are a smoke-test assistant.' &&
+                typeof smoke.assistantChat === 'string' &&
+                smoke.assistantChat.endsWith('.jsonl'),
+            `chat ${String(smoke.assistantChat ?? '?')}`,
+        );
+
+        if (smoke.assistantChat) {
+            const patchedTopic = await request('/api/v1/assistant/topic', {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    character: smoke.assistantName,
+                    chat: smoke.assistantChat,
+                    title: 'Smoke Topic Renamed',
+                }),
+            });
+            report(
+                'PATCH /assistant/topic updates the topic title and keeps the prompt',
+                patchedTopic.status === 200 &&
+                    patchedTopic.json?.character === smoke.assistantName &&
+                    patchedTopic.json?.chat === smoke.assistantChat &&
+                    patchedTopic.json?.title === 'Smoke Topic Renamed' &&
+                    patchedTopic.json?.system_prompt === 'You are a smoke-test assistant.',
+                patchedTopic.status === 200
+                    ? `title=${String(patchedTopic.json?.title)}`
+                    : `HTTP ${patchedTopic.status} ${patchedTopic.text.slice(0, 120)}`,
+            );
+        } else {
+            report('PATCH /assistant/topic updates the topic title and keeps the prompt', false, 'ensure did not return a chat');
+        }
+    } finally {
+        const cleanupProblems = [];
+        if (smoke.profileId) {
+            const deleted = await request(`/api/v1/connections/profiles/${encode(smoke.profileId)}`, { method: 'DELETE' });
+            if (deleted.status !== 200) cleanupProblems.push(`profile delete HTTP ${deleted.status}`);
+            smoke.profileId = null;
+        }
+        if (smoke.secretId) {
+            const deleted = await request(`/api/v1/secrets/${encode('api_key_custom')}/${encode(smoke.secretId)}`, {
+                method: 'DELETE',
+            });
+            if (deleted.status !== 200) cleanupProblems.push(`secret delete HTTP ${deleted.status}`);
+            smoke.secretId = null;
+        }
+        if (previousActiveProfileId) {
+            const reactivated = await request(`/api/v1/connections/profiles/${encode(previousActiveProfileId)}/activate`, {
+                method: 'POST',
+            });
+            if (reactivated.status !== 200 || reactivated.json?.active_profile_id !== previousActiveProfileId) {
+                cleanupProblems.push(`original profile activate HTTP ${reactivated.status}`);
+            }
+        }
+        if (previousSettings && typeof previousSettings === 'object') {
+            const restored = await request('/api/v1/settings', {
+                method: 'PATCH',
+                body: JSON.stringify({ patch: connectionSettingsPatch(previousSettings) }),
+            });
+            if (restored.status !== 200) cleanupProblems.push(`connection settings restore HTTP ${restored.status}`);
+        }
+        const connectionsAfter = await request('/api/v1/connections');
+        if (connectionsAfter.status !== 200) {
+            cleanupProblems.push(`connections after cleanup HTTP ${connectionsAfter.status}`);
+        } else {
+            if (connectionsAfter.json?.profiles?.some((profile) => typeof profile.name === 'string' && profile.name.startsWith('Smoke Connection'))) {
+                cleanupProblems.push('smoke profile remains');
+            }
+            if (connectionsAfter.json?.active_profile_id !== previousActiveProfileId) {
+                cleanupProblems.push(`active profile not restored: ${String(connectionsAfter.json?.active_profile_id)}`);
+            }
+        }
+        const secretsAfterCleanup = await request('/api/v1/secrets?key=api_key_custom');
+        if (secretsAfterCleanup.status !== 200) {
+            cleanupProblems.push(`secrets after cleanup HTTP ${secretsAfterCleanup.status}`);
+        } else if (secretsAfterCleanup.json?.items?.some((item) => item.label === 'Smoke Test')) {
+            cleanupProblems.push('smoke secret remains');
+        }
+        if (smoke.assistantChat) {
+            const deletedChat = await request(
+                `/api/v1/chats/${encode(smoke.assistantName)}/${encode(smoke.assistantChat)}`,
+                { method: 'DELETE' },
+            );
+            if (deletedChat.status !== 200) cleanupProblems.push(`assistant chat delete HTTP ${deletedChat.status}`);
+        }
+        if (smoke.assistantCharacterCreated) {
+            const deletedCard = await request(`/api/v1/characters/${encode('__assistant__.png')}?delete_chats=true`, {
+                method: 'DELETE',
+            });
+            if (deletedCard.status !== 200) cleanupProblems.push(`assistant card delete HTTP ${deletedCard.status}`);
+        }
+        report(
+            'Wave A smoke cleanup leaves no test profile, secret, or topic chat behind',
+            cleanupProblems.length === 0,
+            cleanupProblems.join('; '),
+        );
+    }
 
     const events = await eventsFeedAnswers();
     report('GET /events answers as an event stream', events.ok, events.detail);
@@ -498,6 +887,42 @@ async function eventsFeedAnswers() {
 
 function csrfHeaders() {
     return { [CSRF_HEADER]: '1' };
+}
+
+const CONNECTION_SETTING_KEYS = [
+    'chat_completion_source',
+    'custom_api_format',
+    'custom_url',
+    'custom_model',
+    'reverse_proxy',
+    'secret_id',
+    'reasoning_effort',
+    'show_thoughts',
+    'preset_settings_openai',
+];
+
+/** Merge patch that puts the connection-related settings keys back to the
+ * snapshot captured before the smoke writes; absent keys become `null` so the
+ * merge patch deletes them again. */
+function connectionSettingsPatch(previous) {
+    const has = (object, key) => object !== null && typeof object === 'object' && Object.prototype.hasOwnProperty.call(object, key);
+    const patch = {};
+    for (const key of [...CONNECTION_SETTING_KEYS, 'rusttavern_active_profile_id', 'rusttavern_connection_profiles']) {
+        patch[key] = has(previous, key) ? previous[key] : null;
+    }
+    if (has(previous, 'oai_settings')) {
+        const previousOai = has(previous, 'oai_settings') && typeof previous.oai_settings === 'object' && previous.oai_settings !== null
+            ? previous.oai_settings
+            : {};
+        const oai = {};
+        for (const key of CONNECTION_SETTING_KEYS) {
+            oai[key] = has(previousOai, key) ? previousOai[key] : null;
+        }
+        patch.oai_settings = oai;
+    } else {
+        patch.oai_settings = null;
+    }
+    return patch;
 }
 
 main().catch((error) => {
