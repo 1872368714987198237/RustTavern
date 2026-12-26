@@ -50,9 +50,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class InteractiveTab(val label: String) {
-    DICE("🎲 骰子盘"),
-    STATE("📊 实时状态"),
-    TOOLS("⚡ 工具开关"),
+    DICE("🎲 骰子"),
+    CARDS("🃏 状态卡"),
+    STATE("📊 状态"),
+    TOOLS("⚡ 工具"),
 }
 
 private data class QuickDie(val label: String, val formula: String)
@@ -107,6 +108,7 @@ fun InteractiveSheet(
             Spacer(Modifier.height(12.dp))
             when (tab) {
                 InteractiveTab.DICE -> DiceTrayTab(vm)
+                InteractiveTab.CARDS -> CardsTab(vm)
                 InteractiveTab.STATE -> StateTab(vm)
                 InteractiveTab.TOOLS -> ToolsTab(vm)
             }
@@ -541,4 +543,204 @@ private fun ToolsTab(vm: ChatViewModel) {
         color = Muted,
         fontSize = 11.sp,
     )
+}
+
+/* ── Native structured widget state cards (zero WebView) ──────────────── */
+
+private fun toneColor(tone: String?): Color = when (tone?.lowercase()) {
+    "accent" -> Accent
+    "success" -> OkGreen
+    "warning" -> NatGold
+    "danger" -> ErrorRed
+    else -> Muted
+}
+
+private fun toneBackground(tone: String?): Color = when (tone?.lowercase()) {
+    "accent" -> AccentSoft
+    "success" -> OkGreen.copy(alpha = 0.16f)
+    "warning" -> NatGoldSoft
+    "danger" -> ErrorRed.copy(alpha = 0.16f)
+    else -> Hover
+}
+
+@Composable
+private fun CardsTab(vm: ChatViewModel) {
+    val response = vm.widgetCards
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("结构化状态卡", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(6.dp))
+        if (response != null) {
+            BadgePill("v${response.version}", Accent, AccentSoft)
+            if (response.pendingEventCount > 0) {
+                Spacer(Modifier.width(6.dp))
+                BadgePill("${response.pendingEventCount} 待处理", NatGold, NatGoldSoft)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "刷新",
+            color = Accent,
+            fontSize = 12.sp,
+            modifier = Modifier.clickable { vm.refreshInteractive() },
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    if (response == null) {
+        Text("正在读取状态卡…", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "重试",
+            color = Accent,
+            fontSize = 13.sp,
+            modifier = Modifier.clickable { vm.refreshInteractive() },
+        )
+        return
+    }
+    if (response.cards.isEmpty()) {
+        Text(
+            "当前聊天还没有可渲染的状态卡。",
+            color = Muted,
+            fontSize = 12.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Bg)
+                .border(1.dp, Border, RoundedCornerShape(12.dp))
+                .padding(vertical = 16.dp),
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        response.cards.forEach { card ->
+            WidgetStateCardView(
+                card = card,
+                busy = vm.interactiveBusy || vm.diceBusy,
+                onAction = vm::executeCardAction,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WidgetStateCardView(
+    card: WidgetStateCard,
+    busy: Boolean,
+    onAction: (WidgetCardAction) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Bg)
+            .border(1.dp, Border, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    card.title.ifBlank { card.kind.ifBlank { "状态卡" } },
+                    color = TextMain,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                card.subtitle?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        it,
+                        color = Muted,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            BadgePill("v${card.version}", Accent, AccentSoft)
+        }
+        if (card.badges.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                card.badges.forEach { badge ->
+                    val color = toneColor(badge.tone)
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(toneBackground(badge.tone))
+                            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        Text(badge.label, color = Muted, fontSize = 10.sp, maxLines = 1)
+                        Text(
+                            badge.value,
+                            color = color,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        if (card.rows.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                card.rows.forEach { row ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Hover.copy(alpha = 0.5f))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            row.key,
+                            color = Muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.4f),
+                        )
+                        Text(
+                            row.value,
+                            color = if (row.tone != null) toneColor(row.tone) else TextMain,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(0.6f),
+                        )
+                    }
+                }
+            }
+        }
+        if (card.actions.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                card.actions.forEach { action ->
+                    val color = toneColor(action.tone)
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (busy) Hover else toneBackground(action.tone))
+                            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable(enabled = !busy) { onAction(action) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            action.label.ifBlank { action.summary.ifBlank { action.id } },
+                            color = color,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

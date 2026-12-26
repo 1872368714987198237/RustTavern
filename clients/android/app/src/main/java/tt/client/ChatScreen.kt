@@ -27,10 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,9 +53,10 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 /**
- * The chat: top bar with quick-switch / interactive triggers, a lazy message
- * list (only the bubbles in view are composed), the widget event queue bar
- * and the capsule composer.
+ * The chat: top bar with quick-switch / interactive / prompt inspector
+ * triggers, a lazy message list keyed by stable `message_id` + contentType
+ * with older-message pagination, the widget event queue bar, the capsule
+ * composer and the 409 conflict resolution dialog.
  */
 @Composable
 fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Unit) {
@@ -62,6 +66,7 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
     var showQuickSwitch by remember { mutableStateOf(false) }
     var showInteractive by remember { mutableStateOf(false) }
     var showBackups by remember { mutableStateOf(false) }
+    var showPromptInspect by remember { mutableStateOf(false) }
 
     // An impersonated reply comes back as a draft.
     val pending = vm.pendingDraft
@@ -70,10 +75,17 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
     }
 
     val listState = rememberLazyListState()
-    val last = chat?.messages?.size ?: 0
+    val messages = chat?.messages.orEmpty()
+    val hasOlder = chat?.hasMore == true
+    val lastKey = messages.lastOrNull()?.stableKey
     val liveLength = live?.let { it.text.length + it.reasoning.length + it.toolRuns.size } ?: 0
-    LaunchedEffect(last, liveLength) {
-        if (last > 0) listState.animateScrollToItem(last + if (live != null) 0 else -1)
+    LaunchedEffect(lastKey, liveLength, chat?.fileName, chat?.totalMessages) {
+        if (lastKey != null) {
+            val header = if (chat?.hasMore == true) 1 else 0
+            val liveItem = if (live != null) 1 else 0
+            val lastIndex = header + messages.size + liveItem
+            listState.animateScrollToItem(lastIndex.coerceAtLeast(0))
+        }
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -84,12 +96,34 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
             onQuickSwitch = { showQuickSwitch = true },
             onInteractive = { showInteractive = true },
             onBackups = { showBackups = true },
+            onPromptInspect = { showPromptInspect = true },
         )
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
+            if (hasOlder) {
+                item(key = "load_older") {
+                    Box(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (vm.loadingOlder) "正在加载更早消息…" else "加载更早消息",
+                            color = Accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AccentSoft)
+                                .clickable(enabled = !vm.loadingOlder) { vm.loadOlderMessages() }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
             itemsIndexed(
-                chat?.messages.orEmpty(),
-                key = { index, m -> "$index-${m.mes.length}-${m.toolRuns.size}" },
-            ) { _, m ->
+                items = messages,
+                key = { index, m -> messageKey(index, m) },
+                contentType = { _, m -> messageContentType(m) },
+            ) { index, m ->
                 when {
                     m.isSystem -> Text(
                         m.mes,
@@ -103,24 +137,32 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
                         meta = m.model.orEmpty(),
                         reasoning = m.reasoning,
                         text = m.mes,
+                        messageId = m.messageId,
                         toolRuns = m.toolRuns,
+                        onEdit = { newText -> vm.editMessage(index, newText) },
+                        onDelete = { vm.deleteMessage(index) },
+                        onRegenerate = { vm.regenerateMessage(index) },
+                        onContinue = vm::continueGeneration,
+                        onImpersonate = vm::impersonate,
+                        onCheckpoint = { vm.checkpointAt(index) },
                     )
                 }
             }
             live?.let { l ->
-                item(key = "live") {
+                item(key = "live-${l.generationId}") {
                     MessageBubble(
                         name = chat?.characterName.orEmpty(),
                         isUser = false,
-                        meta = "生成中",
+                        meta = if (l.remote) "其他设备生成中" else "生成中",
                         reasoning = l.reasoning,
                         text = l.text,
+                        messageId = "live-${l.generationId}",
                         toolRuns = l.toolRuns,
                         streaming = true,
                     )
                 }
             }
-            item { Spacer(Modifier.height(12.dp)) }
+            item(key = "bottom_spacer") { Spacer(Modifier.height(12.dp)) }
         }
         vm.retryNotice?.let { notice ->
             RetryBanner(notice = notice, onStop = vm::abort)
@@ -133,6 +175,7 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
             onClearEvents = vm::clearWidgetEvents,
             onChangeMode = vm::setReactionMode,
         )
+        vm.notice?.let { NoticeBar(it, vm::dismissNotice) }
         vm.error?.let { ErrorBar(it, vm::dismissError) }
         Composer(
             value = draft,
@@ -152,6 +195,54 @@ fun ChatScreen(vm: ChatViewModel, onCharacters: () -> Unit, onSettings: () -> Un
     if (showBackups) {
         BackupsSheet(vm = vm, onDismiss = { showBackups = false })
     }
+    if (showPromptInspect) {
+        PromptInspectSheet(vm = vm, onDismiss = { showPromptInspect = false })
+    }
+    vm.conflict?.let { pending ->
+        ConflictDialog(pending = pending, vm = vm)
+    }
+}
+
+private fun messageContentType(m: Message): String = when {
+    m.isSystem -> "system"
+    m.isUser -> "user"
+    else -> "assistant"
+}
+
+/** Stable `LazyColumn` key: server `message_id` (or safe fallback) + contentType. */
+private fun messageKey(index: Int, m: Message): String {
+    val contentType = messageContentType(m)
+    val id = m.messageId?.takeIf { it.isNotBlank() }
+        ?: "fallback-$index-${m.mes.length}-${m.mes.hashCode()}"
+    return "$contentType:$id"
+}
+
+@Composable
+private fun ConflictDialog(pending: ChatConflict, vm: ChatViewModel) {
+    AlertDialog(
+        onDismissRequest = vm::dismissConflict,
+        title = { Text("聊天已被其他设备修改") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "服务器最新版本有 ${pending.latestMessages.size} 条消息，本地待保存版本有 ${pending.localMessages.size} 条消息。请选择处理方式：",
+                    fontSize = 13.sp,
+                )
+                TextButton(onClick = vm::resolveConflictLoadLatest, modifier = Modifier.fillMaxWidth()) {
+                    Text("加载最新", fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = vm::resolveConflictKeepLocal, modifier = Modifier.fillMaxWidth()) {
+                    Text("保留本地覆盖", fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = vm::resolveConflictSaveAsBranch, modifier = Modifier.fillMaxWidth()) {
+                    Text("另存分支", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = vm::dismissConflict) { Text("取消") }
+        },
+    )
 }
 
 @Composable
@@ -162,6 +253,7 @@ private fun TopBar(
     onQuickSwitch: () -> Unit,
     onInteractive: () -> Unit,
     onBackups: () -> Unit,
+    onPromptInspect: () -> Unit,
 ) {
     Row(
         Modifier
@@ -212,6 +304,9 @@ private fun TopBar(
         )
         Spacer(Modifier.width(4.dp))
         InteractiveButton(onClick = onInteractive)
+        IconButton(onClick = onPromptInspect) {
+            Icon(Icons.Filled.ReceiptLong, contentDescription = "Prompt 检查")
+        }
         IconButton(onClick = onBackups) {
             Icon(Icons.Filled.CloudUpload, contentDescription = "冷备份")
         }
@@ -314,6 +409,26 @@ private fun RetryBanner(notice: RetryNotice, onStop: () -> Unit) {
                 .background(NatGold.copy(alpha = 0.18f))
                 .clickable(onClick = onStop)
                 .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun NoticeBar(message: String, onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(AccentSoft)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(message, color = Accent, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(
+            "×",
+            color = Accent,
+            modifier = Modifier.clickable(onClick = onDismiss).padding(horizontal = 6.dp),
         )
     }
 }
