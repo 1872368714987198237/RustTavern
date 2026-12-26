@@ -392,6 +392,17 @@ pub async fn save(
         CurrentCommitReason::Mutation,
     )
     .await?;
+    state
+        .services
+        .chat_history_coordinator
+        .note_current_committed(
+            ChatHistoryLocator::Character {
+                character_id: character.clone(),
+                file_name: normalized.clone(),
+            },
+            CurrentCommitReason::Mutation,
+        )
+        .await;
     Ok(Json(SavedChatResponse {
         saved: true,
         file_name: normalized,
@@ -439,7 +450,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn normalize_file_name(file_name: &str) -> Result<String, ApiError> {
+pub(crate) fn normalize_file_name(file_name: &str) -> Result<String, ApiError> {
     if file_name.trim().is_empty() {
         return Err(ApiError::bad_request(
             "Chat file name cannot be empty or invalid",
@@ -480,7 +491,7 @@ async fn chat_exists(state: &AppState, character: &str, file_name: &str) -> Resu
     }
 }
 
-async fn unique_default_file_name(
+pub(crate) async fn unique_default_file_name(
     state: &AppState,
     character: &str,
     base: &str,
@@ -534,7 +545,7 @@ fn encode_chat_payload(chat: &Chat) -> Result<Vec<u8>, ApiError> {
     Ok(payload.into_bytes())
 }
 
-async fn commit_chat(
+pub(crate) async fn commit_chat(
     state: &AppState,
     character: &str,
     file_name: &str,
