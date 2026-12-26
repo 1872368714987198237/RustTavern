@@ -1,4 +1,4 @@
-import { del, get, pathSegment, post, put } from '@/shared/api';
+import { API_BASE, del, get, pathSegment, post, put } from '@/shared/api';
 import type {
   Character,
   CharacterDeleteResult,
@@ -20,6 +20,29 @@ export function listCharacters(signal?: AbortSignal): Promise<CharacterSummary[]
 
 export function getCharacter(name: string, signal?: AbortSignal): Promise<Character> {
   return get<Character>(`/characters/${pathSegment(name)}`, { signal });
+}
+
+export interface CharacterCreatePayload {
+  name: string;
+  description: string;
+  personality: string;
+  scenario: string;
+  first_mes: string;
+  mes_example: string;
+  tags: string[];
+  alternate_greetings: string[];
+  system_prompt: string;
+}
+
+export type CharacterExportFormat = 'json' | 'png';
+
+export function createCharacter(payload: CharacterCreatePayload): Promise<Character> {
+  return post<Character>('/characters', payload);
+}
+
+/** Download URL for a card export; the browser fetches it directly from the host. */
+export function exportCharacterUrl(name: string, format: CharacterExportFormat): string {
+  return `${API_BASE}/characters/${encodeURIComponent(name)}/export?format=${format}`;
 }
 
 export function importCharacter(payload: CharacterImportPayload): Promise<Character> {

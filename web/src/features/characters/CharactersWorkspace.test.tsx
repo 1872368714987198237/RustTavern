@@ -302,6 +302,55 @@ describe('CharactersWorkspace', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('edits alternate greetings and exposes JSON/PNG export links in the drawer', async () => {
+    const putBodies: unknown[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url === '/api/v1/characters') {
+        return jsonResponse([BLACKJACK_SUMMARY]);
+      }
+      if (method === 'GET' && url.startsWith('/api/v1/characters/')) {
+        return jsonResponse(BLACKJACK_FULL);
+      }
+      if (method === 'PUT' && url.startsWith('/api/v1/characters/')) {
+        const body = JSON.parse(String(init?.body)) as Partial<Character>;
+        putBodies.push(body);
+        return jsonResponse({ ...BLACKJACK_FULL, ...body });
+      }
+      return jsonResponse({ error: { code: 'not_found', message: `${method} ${url}` } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: '查看 黑杰克' }));
+    const dialog = await screen.findByRole('dialog', { name: '黑杰克' });
+    await within(dialog).findByLabelText('名字');
+
+    const jsonLink = within(dialog).getByRole('link', { name: '导出 JSON' });
+    expect(jsonLink).toHaveAttribute(
+      'href',
+      `/api/v1/characters/${encodeURIComponent('黑杰克')}/export?format=json`,
+    );
+    const pngLink = within(dialog).getByRole('link', { name: '导出 PNG' });
+    expect(pngLink).toHaveAttribute(
+      'href',
+      `/api/v1/characters/${encodeURIComponent('黑杰克')}/export?format=png`,
+    );
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加备用开场白' }));
+    fireEvent.change(within(dialog).getByLabelText('备用开场白 1'), {
+      target: { value: '另一句开场白' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '预览' }));
+    const preview = within(dialog).getByRole('region', { name: '备用开场白预览' });
+    expect(within(preview).getByText('另一句开场白')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(putBodies[0]).toMatchObject({ alternate_greetings: ['另一句开场白'] });
+  });
+
   it('confirms deletion, passes delete_chats, and removes the card', async () => {
     let characters: CharacterSummary[] = [BLACKJACK_SUMMARY, ALICE_SUMMARY];
     const deletes: string[] = [];
@@ -347,6 +396,42 @@ describe('CharactersWorkspace', () => {
       expect(screen.queryByRole('button', { name: '查看 黑杰克' })).not.toBeInTheDocument(),
     );
     expect(screen.getByRole('button', { name: '查看 Alice' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('opens the new-character modal from the toolbar and starts chatting with the created card', async () => {
+    let characters: CharacterSummary[] = [ALICE_SUMMARY];
+    const created = { ...ALICE_FULL, name: '新角色', avatar: '', tags: ['原创'] };
+    let listCalls = 0;
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url === '/api/v1/characters') {
+        listCalls += 1;
+        return jsonResponse(characters);
+      }
+      if (method === 'POST' && url === '/api/v1/characters') {
+        characters = [ALICE_SUMMARY, created];
+        return jsonResponse(created);
+      }
+      return jsonResponse({ error: { code: 'not_found', message: `${method} ${url}` } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { onStartChat } = renderWorkspace();
+
+    await screen.findByRole('button', { name: '查看 Alice' });
+    fireEvent.click(screen.getByRole('button', { name: '新建角色' }));
+    const dialog = await screen.findByRole('dialog', { name: '新建角色' });
+    fireEvent.change(within(dialog).getByLabelText('名称'), { target: { value: '新角色' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建角色' }));
+
+    expect(await within(dialog).findByText('已创建「新角色」')).toBeInTheDocument();
+    await waitFor(() => expect(listCalls).toBeGreaterThanOrEqual(2));
+    expect(await screen.findByRole('button', { name: '查看 新角色' })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '开始聊天' }));
+    expect(onStartChat).toHaveBeenCalledWith(created);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 

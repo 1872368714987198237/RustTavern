@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { Plus, Search, SearchX, Users, X } from 'lucide-react';
+import { Plus, Search, SearchX, UserPlus, Users, X } from 'lucide-react';
 import type { CharacterSummary } from '@/entities/character';
 import { Button, EmptyState, IconButton, Pill, Spinner } from '@/shared/ui';
 import {
@@ -8,6 +8,7 @@ import {
   filterCharacters,
   useCharacters,
 } from '../model/useCharacterQueries';
+import { CharacterCreateModal } from './CharacterCreateModal';
 import { CharacterDetailDrawer } from './CharacterDetailDrawer';
 import { CharacterGrid } from './CharacterGrid';
 import { CharacterImportModal } from './CharacterImportModal';
@@ -26,6 +27,7 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
   const [tag, setTag] = useState<string | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const charactersQuery = useCharacters();
   const characters = charactersQuery.data ?? EMPTY;
@@ -49,8 +51,8 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1 basis-52">
             <label htmlFor={searchId} className="sr-only">
               搜索角色
             </label>
@@ -78,10 +80,16 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
               </IconButton>
             ) : null}
           </div>
-          <Button onClick={() => setImportOpen(true)}>
-            <Plus size={16} aria-hidden="true" />
-            导入角色卡
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button onClick={() => setCreateOpen(true)}>
+              <UserPlus size={16} aria-hidden="true" />
+              新建角色
+            </Button>
+            <Button variant="secondary" onClick={() => setImportOpen(true)}>
+              <Plus size={16} aria-hidden="true" />
+              导入角色卡
+            </Button>
+          </div>
         </div>
 
         {tags.length > 0 ? (
@@ -140,12 +148,18 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
         <EmptyState
           icon={<Users size={22} aria-hidden="true" />}
           title="还没有角色卡"
-          description="导入 SillyTavern V2 角色卡（JSON 或 PNG）开始聊天。"
+          description="新建一张角色卡，或导入 SillyTavern V2 角色卡（JSON 或 PNG）开始聊天。"
           action={
-            <Button size="sm" onClick={() => setImportOpen(true)}>
-              <Plus size={16} aria-hidden="true" />
-              导入角色卡
-            </Button>
+            <>
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <UserPlus size={16} aria-hidden="true" />
+                新建角色
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
+                <Plus size={16} aria-hidden="true" />
+                导入角色卡
+              </Button>
+            </>
           }
         />
       ) : filtered.length === 0 ? (
@@ -167,6 +181,11 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
         />
       )}
 
+      <CharacterCreateModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onStartChat={handleStartChat}
+      />
       <CharacterImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
