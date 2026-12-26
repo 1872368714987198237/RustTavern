@@ -1,0 +1,199 @@
+/*
+ * RustTavern design tokens.
+ *
+ * Visual language = 猫箱's chat immersion + Tavo's app structure
+ * (docs/frontend/ui-research/): a deep obsidian canvas, frosted-glass surfaces
+ * with 1px hairlines, and an electric violet-indigo accent that warms into rose.
+ *
+ * `@theme static` publishes every token as a `:root` custom property, so Tailwind
+ * utilities (`bg-canvas`, `text-fg-muted`, `border-line`, `shadow-float`, …) and
+ * the hand-written CSS below read the same values. Change a token here, nowhere else.
+ */
+
+@theme static {
+  /* Canvas & surfaces */
+  --color-canvas: #0b0c10;
+  --color-panel: #11131a;
+  --color-card: #181b24;
+  --color-raised: #222633;
+  --color-glass: rgb(18 20 27 / 55%);
+  --color-glass-strong: rgb(11 12 16 / 78%);
+  --color-glass-bubble: rgb(14 15 21 / 52%);
+  --color-line: rgb(255 255 255 / 8%);
+  --color-line-strong: rgb(255 255 255 / 16%);
+
+  /* Text */
+  --color-fg: #f3f4f8;
+  --color-fg-muted: #a3a9b8;
+  --color-fg-faint: #6c7383;
+  --color-fg-inverse: #0b0c10;
+
+  /* Accent: electric violet-indigo, warming into rose */
+  --color-accent: #7c5cff;
+  --color-accent-hover: #9078ff;
+  --color-accent-strong: #6746f2;
+  --color-accent-soft: rgb(124 92 255 / 16%);
+  --color-rose: #ff6b9d;
+  --color-rose-soft: rgb(255 107 157 / 16%);
+
+  /* Semantic */
+  --color-success: #3ddc97;
+  --color-success-soft: rgb(61 220 151 / 14%);
+  --color-warning: #ffb648;
+  --color-warning-soft: rgb(255 182 72 / 14%);
+  --color-danger: #ff5c7a;
+  --color-danger-soft: rgb(255 92 122 / 14%);
+
+  /* Gradients & elevation */
+  --gradient-brand: linear-gradient(135deg, var(--color-accent) 0%, var(--color-rose) 100%);
+  --gradient-accent: linear-gradient(135deg, var(--color-accent) 0%, var(--color-accent-strong) 100%);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 30%);
+  --shadow-sheet: 0 -12px 40px rgb(0 0 0 / 55%);
+  --shadow-glow: 0 0 0 1px rgb(124 92 255 / 45%), 0 8px 24px rgb(124 92 255 / 35%);
+  --shadow-text: 0 1px 8px rgb(0 0 0 / 60%);
+
+  /* Typography: system fonts only (no network fonts on a phone-hosted server) */
+  --font-sans:
+    'Inter', ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --text-brand: 2.5rem;
+  --text-brand--line-height: 1.1;
+  --text-brand--letter-spacing: -0.02em;
+
+  /* Motion */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --animate-ken-burns: ken-burns 40s ease-in-out infinite alternate;
+}
+
+/* Tokens that have no Tailwind namespace */
+:root {
+  color-scheme: dark;
+  --blur-glass: 20px;
+  --blur-heavy: 32px;
+  --saturate-glass: 160%;
+  --tabbar-h: 3.5rem;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --scrollbar-thumb: rgb(255 255 255 / 14%);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 28%);
+  --z-sticky: 10;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+}
+
+@keyframes ken-burns {
+  from {
+    scale: 1.03;
+    translate: 0 0;
+  }
+  to {
+    scale: 1.12;
+    translate: -1.6% -1.2%;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  button:not(:disabled),
+  [role='button'],
+  a {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  [role='switch'],
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  /* One visible focus treatment for everything interactive. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent-hover);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(124 92 255 / 40%);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Shared single-purpose utilities */
+@utility glass {
+  background-color: var(--color-glass);
+  border: 1px solid var(--color-line);
+  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+  backdrop-filter: blur(var(--blur-glass)) saturate(var(--saturate-glass));
+}
+
+@utility glass-strong {
+  background-color: var(--color-glass-strong);
+  border: 1px solid var(--color-line);
+  -webkit-backdrop-filter: blur(var(--blur-heavy)) saturate(var(--saturate-glass));
+  backdrop-filter: blur(var(--blur-heavy)) saturate(var(--saturate-glass));
+}
+
+@utility text-brand-gradient {
+  background-image: var(--gradient-brand);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
