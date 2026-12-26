@@ -938,11 +938,13 @@ impl Client {
     /// `GET /api/v1/events`: the global SSE feed. Carries `resource_changed`
     /// when another device (or the server) edits characters, chats, settings,
     /// connections or presets. Runs until `cancel` is raised or the socket
-    /// closes; callers reconnect while active.
+    /// closes; callers reconnect while active. `connected` fires once after
+    /// the HTTP stream is accepted, before any event is read.
     pub fn stream_events(
         &self,
         cancel: &std::sync::atomic::AtomicBool,
         mut deliver: impl FnMut(GlobalEvent),
+        mut connected: impl FnMut(),
     ) -> Result<(), ApiError> {
         let url = format!("{}/api/v1/events", self.base);
         let request = prepared(self.stream.get(&url), &self.authorization, false);
@@ -952,6 +954,7 @@ impl Client {
             let text = response.into_body().read_to_string().unwrap_or_default();
             return Err(ApiError::from_body(status, &text));
         }
+        connected();
         let reader = BufReader::new(response.into_body().into_reader());
         let mut parser = SseParser::new();
         for line in reader.lines() {
