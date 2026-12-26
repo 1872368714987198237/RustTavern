@@ -1,16 +1,21 @@
 import { useRef, type ReactNode } from 'react';
 import {
+  AuthorNotePopover,
   ChatWorkspace,
+  ContextTokenBar,
   useChatStore,
   type ChatStreamControls,
   type HtmlBlockRenderProps,
 } from '@/features/chat';
 import { useUiStore } from '@/shared/model/uiStore';
+import { ChatProductivityActions } from './ChatProductivityActions';
+import { ChatProductivityOverlays } from './ChatProductivityOverlays';
 import { LazyStatusBarFrame } from './LazyStatusBarFrame';
 import { ModelPresetPill } from './ModelPresetPill';
 import { useBackendEvents } from './useBackendEvents';
 import { useChatAutoOpen } from './useChatAutoOpen';
 import { useChatHostSync } from './useChatHostSync';
+import { useChatProductivity } from './useChatProductivity';
 import { useChatShellSettings } from './useChatShellSettings';
 import { useInteractiveBridge } from './useInteractiveBridge';
 
@@ -25,6 +30,13 @@ export function ChatPage() {
   const openDrawer = useUiStore((state) => state.openMobileDrawer);
   const shell = useChatShellSettings();
   const streamControlsRef = useRef<ChatStreamControls | null>(null);
+  const productivity = useChatProductivity({
+    character,
+    fileName,
+    userName: shell.userName || null,
+    preset: shell.preset || null,
+    maxContext: shell.maxContext,
+  });
 
   useChatAutoOpen(character, fileName);
   useBackendEvents();
@@ -34,6 +46,37 @@ export function ChatPage() {
     chat: fileName,
     streamControlsRef,
   });
+
+  const topBarExtra = (
+    <div className="flex min-w-0 items-center justify-end gap-1.5">
+      {productivity.context ? (
+        <ContextTokenBar
+          total={productivity.context.total}
+          maxContext={productivity.context.maxContext}
+          breakdown={productivity.context.breakdown}
+          ttftMs={productivity.context.ttftMs}
+          tokensPerSec={productivity.context.tokensPerSec}
+        />
+      ) : null}
+      <AuthorNotePopover
+        metadata={productivity.metadata}
+        onSave={productivity.onSaveAuthorNote}
+        disabled={productivity.authorNoteDisabled}
+      />
+      <ModelPresetPill />
+    </div>
+  );
+
+  const quickActionExtras = (
+    <ChatProductivityActions
+      hasCharacter={Boolean(character)}
+      hasChat={Boolean(character && fileName)}
+      onOpenSearch={productivity.openSearch}
+      onOpenBranches={productivity.openBranches}
+      onOpenCompare={productivity.openCompare}
+      onExport={productivity.onExport}
+    />
+  );
 
   return (
     <>
@@ -45,13 +88,20 @@ export function ChatPage() {
         renderHtmlBlock={renderStatusBarBlock}
         onContextChange={onContextChange}
         onMenu={openDrawer}
-        topBarExtra={<ModelPresetPill />}
+        topBarExtra={topBarExtra}
+        quickActionExtras={quickActionExtras}
+        quickReplySets={productivity.quickReplySets}
         interactiveTrigger={bridge.interactiveTrigger}
         eventQueueBar={bridge.eventQueueBar}
         onCustomSlashCommand={bridge.onCustomSlashCommand}
         delegatedTools={bridge.delegatedTools}
         onDelegatedToolCall={bridge.onDelegatedToolCall}
         streamControlsRef={streamControlsRef}
+      />
+      <ChatProductivityOverlays
+        productivity={productivity}
+        character={character}
+        fileName={fileName}
       />
       {bridge.interactivePanel}
     </>

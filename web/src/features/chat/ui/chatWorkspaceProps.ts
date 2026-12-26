@@ -2,6 +2,7 @@ import type { ReactNode, RefObject } from 'react';
 import type { ChatHostContext } from '../model/chatStore';
 import type { ChatStreamControls, DelegatedToolHandler } from '../model/generationStreamTypes';
 import type { RenderHtmlBlock } from './ChatMessageItem';
+import type { QuickReplySetData } from './QuickRepliesBar';
 
 export interface ChatWorkspaceProps {
   character: string | null;
@@ -17,6 +18,10 @@ export interface ChatWorkspaceProps {
   renderHtmlBlock?: RenderHtmlBlock;
   /** Optional compact widget in the stage top bar (model/preset pill, …). */
   topBarExtra?: ReactNode;
+  /** Extra quick-action chips appended to the built-in chip row. */
+  quickActionExtras?: ReactNode;
+  /** Quick reply sets rendered above the composer; clicks submit through the composer. */
+  quickReplySets?: readonly QuickReplySetData[];
   /** Interactive panel trigger rendered in the top bar. */
   interactiveTrigger?: ReactNode;
   /** Queue bar rendered directly above the composer capsule. */

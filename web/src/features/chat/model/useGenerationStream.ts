@@ -17,6 +17,7 @@ import {
   type GenerationStartResult,
 } from '../api';
 import { buildGenerationStartRequest } from '../lib/generationRequest';
+import { computeStreamMetrics } from '../lib/streamMetrics';
 import { parseGenerationFrame, type TokenUsage } from '../lib/streamFrames';
 import { applyToolResultFrame } from '../lib/toolRunFrames';
 import { streamTargetFor } from '../lib/streamTarget';
@@ -46,14 +47,11 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
   onDelegatedRef.current = options.onDelegatedToolCall;
   const isStreaming = useChatStore((state) => state.streaming !== null);
 
-  useEffect(
-    () => () => {
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-      if (useChatStore.getState().streaming) useChatStore.getState().clearStreaming();
-    },
-    [],
-  );
+  useEffect(() => () => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    if (useChatStore.getState().streaming) useChatStore.getState().clearStreaming();
+  }, []);
 
   const invalidate = useCallback(
     async (targetCharacter: string, targetChat: string | null) => {
@@ -62,11 +60,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
         queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] }),
       ];
       if (targetChat) {
-        work.push(
-          queryClient.invalidateQueries({
-            queryKey: chatKeys.detail(targetCharacter, targetChat),
-          }),
-        );
+        work.push(queryClient.invalidateQueries({ queryKey: chatKeys.detail(targetCharacter, targetChat) }));
       }
       await Promise.all(work);
     },
@@ -74,14 +68,14 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
   );
 
   const consume = useCallback(
-    async (
-      streamId: string,
-      generationId: string,
-      controller: AbortController,
-      targetCharacter: string,
-      targetChat: string | null,
-    ) => {
+    async (streamId: string, generationId: string, controller: AbortController, targetCharacter: string, targetChat: string | null, startedAt: number) => {
       let lastUsage: TokenUsage | null = null;
+      let firstTokenAt: number | null = null;
+      const markFirstToken = () => {
+        const now = Date.now();
+        firstTokenAt = now;
+        useChatStore.getState().setLastStreamMetrics({ ttftMs: Math.max(0, now - startedAt), tokensPerSec: null });
+      };
       try {
         for await (const message of sseMessages(streamUrl(streamId), {
           signal: controller.signal,
@@ -92,8 +86,10 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
           if (frame.type === 'delta') {
             const textDelta = frame.delta !== undefined ? frame.delta : (frame.text ?? '');
             store.applyDelta(textDelta, frame.reasoning ?? '');
+            if (firstTokenAt === null && (textDelta || frame.reasoning)) markFirstToken();
           } else if (frame.type === 'html') {
             store.applyHtml(frame.html, frame.text, frame.is_final);
+            if (firstTokenAt === null && frame.text) markFirstToken();
           } else if (frame.type === 'tool_call_request') {
             handleToolCallFrame(generationId, frame, onDelegatedRef.current);
           } else if (frame.type === 'tool_result') {
@@ -108,6 +104,9 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
             };
             store.applyUsage(lastUsage);
           } else if (frame.type === 'done') {
+            const finishedAt = Date.now();
+            const usage = frame.usage ?? lastUsage;
+            const previous = useChatStore.getState().streaming;
             store.finishStreaming({
               status: frame.status,
               text: frame.text,
@@ -115,8 +114,18 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
               messageIndex: frame.message_index ?? null,
               swipeId: frame.swipe_id ?? null,
               persisted: frame.persisted ?? false,
-              usage: frame.usage ?? lastUsage,
+              usage,
             });
+            store.setLastStreamMetrics(
+              computeStreamMetrics({
+                startedAt,
+                firstTokenAt,
+                finishedAt,
+                usage,
+                text: frame.text || previous?.text || '',
+                reasoning: frame.reasoning || previous?.reasoning || '',
+              }),
+            );
             if (controller.signal.aborted) return;
             await invalidate(targetCharacter, targetChat);
             if (frame.status === 'aborted') toast.info('已停止生成');
@@ -172,6 +181,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
       const hasUserContent = Boolean(text && text.trim().length > 0) || attachments.length > 0;
       const target = streamTargetFor(operation, messages, hasUserContent);
       const tools = useChatStore.getState();
+      const startedAt = Date.now();
       let result: GenerationStartResult;
       try {
         result = await startGeneration(
@@ -213,7 +223,7 @@ export function useGenerationStream(options: UseGenerationStreamOptions) {
         targetIndex: target.targetIndex,
         replaceExisting: target.replaceExisting,
       });
-      void consume(result.stream_id, result.generation_id, controller, character, chat);
+      void consume(result.stream_id, result.generation_id, controller, character, chat, startedAt);
       return result;
     },
     [character, chat, messages, userName, preset, delegatedTools, queryClient, consume],

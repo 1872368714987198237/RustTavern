@@ -6,6 +6,7 @@ import { createGroup, deleteGroup, listGroups, updateGroup } from '../api';
 import {
   groupErrorMessage,
   groupUpsertBody,
+  toGroupWithDescription,
   type GroupCharacterOption,
   type GroupEditorValue,
   type GroupUpdateBody,
@@ -24,9 +25,9 @@ export interface GroupsPanelProps {
 /** Applies an optional description without storing an explicit `undefined` key. */
 function withDescription(
   group: GroupWithDescription,
-  description: string | undefined,
+  description: string | null | undefined,
 ): GroupWithDescription {
-  return description === undefined ? group : { ...group, description };
+  return typeof description === 'string' ? { ...group, description } : group;
 }
 
 /** SillyTavern group chat management: list, create, edit, delete and enter groups. */
@@ -48,7 +49,7 @@ export function GroupsPanel({ availableCharacters, onEnterGroup }: GroupsPanelPr
         const items = await listGroups();
         if (cancelled) return;
         if (!Array.isArray(items)) throw new Error('群聊列表响应格式无效');
-        setGroups(items);
+        setGroups(items.map((item) => toGroupWithDescription(item)));
         setLoading(false);
       } catch (error) {
         if (cancelled) return;
@@ -81,9 +82,10 @@ export function GroupsPanel({ availableCharacters, onEnterGroup }: GroupsPanelPr
     try {
       const body = groupUpsertBody(value);
       const created = await createGroup(body);
+      const createdGroup = toGroupWithDescription(created);
       setGroups((prev) => [
         ...prev,
-        withDescription(created, created.description ?? body.description),
+        withDescription(createdGroup, createdGroup.description ?? body.description),
       ]);
       closeEditor();
       toast.success('群聊已创建', { description: created.name });
@@ -95,17 +97,21 @@ export function GroupsPanel({ availableCharacters, onEnterGroup }: GroupsPanelPr
   async function handleUpdate(group: GroupWithDescription, value: GroupEditorValue) {
     setBusyId(group.id);
     try {
-      const body: GroupUpdateBody = { ...group, ...groupUpsertBody(value) };
+      const body: GroupUpdateBody = {
+        ...groupUpsertBody(value),
+        description: value.description.trim(),
+      };
       const updated = await updateGroup(group.id, body);
+      const updatedGroup = toGroupWithDescription(updated);
       setGroups((prev) =>
         prev.map((item) =>
           item.id === group.id
-            ? withDescription({ ...item, ...updated }, updated.description ?? body.description)
+            ? withDescription(updatedGroup, updatedGroup.description ?? body.description)
             : item,
         ),
       );
       closeEditor();
-      toast.success('群聊已保存', { description: updated.name });
+      toast.success('群聊已保存', { description: updatedGroup.name });
     } finally {
       setBusyId(null);
     }

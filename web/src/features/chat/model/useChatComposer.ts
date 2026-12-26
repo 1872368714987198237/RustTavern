@@ -2,7 +2,7 @@
  * Composer state for the chat stage: draft/caret (for slash autocomplete),
  * pending attachments, file-paste/drop intake and send handoff.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ChatAttachment } from '@/generated';
 import { toast } from '@/shared/model/uiStore';
 import { filesToAttachments, MAX_ATTACHMENTS } from '../lib/attachments';
@@ -12,7 +12,19 @@ export interface UseChatComposerOptions {
   onSend: (text: string, attachments: ChatAttachment[]) => void | Promise<void>;
 }
 
-export function useChatComposer({ onSend }: UseChatComposerOptions) {
+export interface ChatComposerState {
+  draft: string;
+  cursor: number;
+  attachments: ChatAttachment[];
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  setValue: (value: string, nextCursor?: number) => void;
+  addFiles: (files: File[]) => Promise<void>;
+  removeAttachment: (id: string) => void;
+  insertSlash: (completion: SlashCompletion) => void;
+  send: (text: string) => void;
+}
+
+export function useChatComposer({ onSend }: UseChatComposerOptions): ChatComposerState {
   const [draft, setDraft] = useState('');
   const [cursor, setCursor] = useState(0);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);

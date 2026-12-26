@@ -1,7 +1,13 @@
-import type { Group } from '@/generated';
+import type { Group, GroupCreateRequest, GroupUpdateRequest } from '@/generated';
 
 /** Backend `Group` plus the optional description stored in payload-first additional fields. */
 export type GroupWithDescription = Group & { description?: string };
+
+/** Narrows the payload-first `description` field to its string representation. */
+export function toGroupWithDescription(group: Group): GroupWithDescription {
+  const description = group.description;
+  return typeof description === 'string' ? { ...group, description } : { ...group };
+}
 
 export interface GroupCharacterOption {
   /** Character avatar filename stored in `group.members`. */
@@ -47,16 +53,15 @@ export interface GroupEditorValue {
   allow_self_responses: boolean;
 }
 
-export interface GroupUpsertBody {
+export type GroupUpsertBody = GroupCreateRequest & {
   name: string;
-  description?: string;
   members: string[];
   activation_strategy: ActivationStrategy;
   allow_self_responses: boolean;
-}
+};
 
-/** PUT sends the full group payload back for payload-first fidelity. */
-export type GroupUpdateBody = Partial<Group> & GroupUpsertBody;
+/** PUT sends only the editable fields; the backend preserves chat bookkeeping. */
+export type GroupUpdateBody = GroupUpdateRequest;
 
 export function groupEditorValueFrom(group: GroupWithDescription): GroupEditorValue {
   return {

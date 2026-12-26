@@ -17,6 +17,12 @@ export {
   streamUrl,
 } from './api';
 export {
+  deleteQuickReplySet,
+  listQuickReplies,
+  saveQuickReplySet,
+  searchChats,
+} from './productivityApi';
+export {
   consumeWidgetEvents,
   getInteractiveState,
   interactiveKeys,
@@ -69,6 +75,7 @@ export type {
   ChatHostContext,
   FinishStreamingInput,
   StartStreamingInput,
+  StreamMetrics,
   StreamingState,
 } from './model/chatStore';
 export type {
@@ -154,6 +161,28 @@ export { ToolRunCard } from './ui/ToolRunCard';
 export type { ToolRunCardProps } from './ui/ToolRunCard';
 export { WidgetEventQueueBar } from './ui/WidgetEventQueueBar';
 export type { WidgetEventQueueBarProps } from './ui/WidgetEventQueueBar';
+export { downloadTextFile, formatChatAsJson, formatChatAsMarkdown } from './lib/exportChat';
+export type { ExportChatOptions } from './lib/exportChat';
+export { ContextTokenBar } from './ui/ContextTokenBar';
+export type { ContextTokenBarProps, ContextTokenBreakdown } from './ui/ContextTokenBar';
+export { ChatSearchModal } from './ui/ChatSearchModal';
+export type { ChatSearchHit, ChatSearchModalProps, ChatSearchScope } from './ui/ChatSearchModal';
+export { BranchTreeDrawer } from './ui/BranchTreeDrawer';
+export type { BranchTreeDrawerProps } from './ui/BranchTreeDrawer';
+export {
+  AuthorNotePopover,
+  readAuthorNote,
+  withAuthorNoteMetadata,
+  DEFAULT_AUTHOR_NOTE_DEPTH,
+  DEFAULT_AUTHOR_NOTE_INTERVAL,
+} from './ui/AuthorNotePopover';
+export type { AuthorNote, AuthorNotePopoverProps } from './ui/AuthorNotePopover';
+export { QuickRepliesBar } from './ui/QuickRepliesBar';
+export type {
+  QuickRepliesBarProps,
+  QuickReplyItem,
+  QuickReplySetData,
+} from './ui/QuickRepliesBar';
 export {
   BUILTIN_TOOL_NAMES,
   isRecord,

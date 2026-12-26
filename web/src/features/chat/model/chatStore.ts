@@ -6,8 +6,11 @@
 import { create } from 'zustand';
 import type { Chat, ChatMessage } from '@/entities/chat';
 import type { TokenUsage } from '../lib/streamFrames';
+import type { StreamMetrics } from '../lib/streamMetrics';
 import { BUILTIN_TOOL_NAMES, type ToolRunView } from '../lib/interactiveTypes';
 import type { GenerationOperation } from '../api';
+
+export type { StreamMetrics };
 
 export const DEFAULT_ENABLED_BUILTIN_TOOLS: readonly string[] = [...BUILTIN_TOOL_NAMES];
 
@@ -76,6 +79,8 @@ interface ChatStoreState {
   streaming: StreamingState | null;
   /** Tool calls observed in the active generation stream (reset per run). */
   streamingToolRuns: ToolRunView[];
+  /** Timing/speed of the most recent generation stream. */
+  lastStreamMetrics: StreamMetrics | null;
   /** Master switch for built-in + delegated tools on generation start. */
   toolsEnabled: boolean;
   enabledBuiltinTools: string[];
@@ -90,6 +95,7 @@ interface ChatStoreState {
   clearStreaming: () => void;
   pushStreamingToolRun: (run: ToolRunView) => void;
   setStreamingToolRuns: (runs: ToolRunView[]) => void;
+  setLastStreamMetrics: (metrics: StreamMetrics | null) => void;
   setToolsEnabled: (enabled: boolean) => void;
   setEnabledBuiltinTools: (names: string[]) => void;
   toggleBuiltinTool: (name: string, enabled?: boolean) => void;
@@ -101,6 +107,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   activeChat: null,
   streaming: null,
   streamingToolRuns: [],
+  lastStreamMetrics: null,
   toolsEnabled: true,
   enabledBuiltinTools: [...DEFAULT_ENABLED_BUILTIN_TOOLS],
   selectChat: (character, fileName) =>
@@ -110,6 +117,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
   startStreaming: (input) =>
     set({
       streamingToolRuns: [],
+      lastStreamMetrics: null,
       streaming: {
         generationId: input.generationId,
         streamId: input.streamId,
@@ -188,6 +196,7 @@ export const useChatStore = create<ChatStoreState>((set) => ({
       ],
     })),
   setStreamingToolRuns: (runs) => set({ streamingToolRuns: runs }),
+  setLastStreamMetrics: (metrics) => set({ lastStreamMetrics: metrics }),
   setToolsEnabled: (enabled) => set({ toolsEnabled: enabled }),
   setEnabledBuiltinTools: (names) => set({ enabledBuiltinTools: names }),
   toggleBuiltinTool: (name, enabled) =>

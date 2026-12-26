@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { NotebookPen, X } from 'lucide-react';
 import type { ChatMetadata } from '@/entities/chat';
+import type { JsonValue } from '@/generated';
 import { cn } from '@/shared/lib/cn';
 import { Button } from '@/shared/ui';
 
@@ -22,18 +23,63 @@ export interface AuthorNotePopoverProps {
 export const DEFAULT_AUTHOR_NOTE_DEPTH = 4;
 export const DEFAULT_AUTHOR_NOTE_INTERVAL = 1;
 
+type JsonRecord = { [key: string]: JsonValue };
+
+function asJsonRecord(value: JsonValue | null | undefined): JsonRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as JsonRecord)
+    : {};
+}
+
 function readInt(value: unknown, fallback: number, min: number): number {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : Number.NaN;
   return Number.isFinite(parsed) ? Math.max(min, Math.trunc(parsed)) : fallback;
 }
 
-/** Reads `chat_metadata.note_prompt / note_depth / note_interval` with UI defaults. */
+/**
+ * Reads `chat_metadata.extensions.rusttavern.author_note` first (matches the
+ * prompt assembler), falling back to legacy `note_prompt / note_depth /
+ * note_interval` fields with UI defaults.
+ */
 export function readAuthorNote(metadata: ChatMetadata | null | undefined): AuthorNote {
-  const root = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? (metadata as Record<string, unknown>) : {};
+  const root = asJsonRecord(metadata);
+  const custom = asJsonRecord(asJsonRecord(asJsonRecord(root.extensions).rusttavern).author_note);
+  const customPrompt = typeof custom.prompt === 'string' ? custom.prompt : '';
+  if (customPrompt.trim().length > 0) {
+    return {
+      prompt: customPrompt,
+      depth: readInt(custom.depth, readInt(root.note_depth, DEFAULT_AUTHOR_NOTE_DEPTH, 0), 0),
+      interval: readInt(custom.interval, DEFAULT_AUTHOR_NOTE_INTERVAL, 1),
+    };
+  }
   return {
     prompt: typeof root.note_prompt === 'string' ? root.note_prompt : '',
     depth: readInt(root.note_depth, DEFAULT_AUTHOR_NOTE_DEPTH, 0),
     interval: readInt(root.note_interval, DEFAULT_AUTHOR_NOTE_INTERVAL, 1),
+  };
+}
+
+/** Writes the author note under `extensions.rusttavern.author_note`, preserving sibling metadata. */
+export function withAuthorNoteMetadata(
+  metadata: ChatMetadata | null | undefined,
+  note: AuthorNote,
+): ChatMetadata {
+  const root = asJsonRecord(metadata);
+  const extensions = asJsonRecord(root.extensions);
+  const rusttavern = asJsonRecord(extensions.rusttavern);
+  return {
+    ...root,
+    extensions: {
+      ...extensions,
+      rusttavern: {
+        ...rusttavern,
+        author_note: {
+          prompt: note.prompt,
+          depth: note.depth,
+          interval: note.interval,
+        },
+      },
+    },
   };
 }
 

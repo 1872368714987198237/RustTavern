@@ -143,7 +143,7 @@ beforeEach(() => {
     if (!stream) throw new Error(`unexpected stream ${streamId}`);
     return stream.iterate(signal);
   });
-  mockedAbortGeneration.mockResolvedValue({});
+  mockedAbortGeneration.mockResolvedValue({ aborted: true, generation_id: null });
 });
 
 afterEach(() => {

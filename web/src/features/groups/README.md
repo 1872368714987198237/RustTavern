@@ -22,7 +22,7 @@ SillyTavern 群聊管理界面。
 ## 对接约定
 
 - 组件只接收 props：`availableCharacters`（`{ avatar, name }[]`，`avatar` 即 `group.members` 中保存的头像文件名）和 `onEnterGroup(group)`；不导入其他 feature。
-- `Group` 来自 `@/generated`；可选的 `description` 作为本地扩展字段随 POST/PUT 负载发送，待 Rust 侧 ts-rs 绑定补齐后切换。
+- `Group`、`GroupCreateRequest`、`GroupUpdateRequest`、`GroupDeleteResponse` 均来自 `@/generated`；`description` 走组的附加字段随 POST/PUT 负载发送。
 - 成员头像地址经 `@/entities/character` 的 `characterAvatarUrl` 生成。
 
 ## 依赖
