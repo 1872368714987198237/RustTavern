@@ -1,5 +1,17 @@
-//! Generation primitives: request building, stream parsing, the pure state
-//! machine, reply persistence, cleanup rules and token calibration.
+//! Generation: one request from prompt to saved reply.
+//!
+//! - [`machine`]: the state machine, pure and synchronous.
+//! - [`stream`]: the upstream chunks read into items.
+//! - [`persist`]: what the reply does to the chat; branches.
+//! - [`cleanup`]: the stored text's rules.
+//! - [`request`]: the gateway payload from the settings.
+//! - [`calibration`]: token usage against the estimate (§11.7).
+//!
+//! [`GenerationService`] is the async shell around them: it registers the
+//! generation, runs the gateway, feeds the machine, buffers every frame for
+//! `GET /api/v1/stream/{id}` replay, and when the stream ends it saves the
+//! reply, the variables the macros changed and the calibration. The logic is
+//! in the modules above; the shell only sequences I/O.
 
 pub mod calibration;
 pub mod cleanup;
@@ -8,12 +20,1755 @@ pub mod persist;
 pub mod request;
 pub mod stream;
 
-pub use machine::*;
+pub use machine::{
+    CalibrationReport, GenerationError, GenerationEvent, GenerationMachine, GenerationResult, GenerationSnapshot, HtmlThrottle, MachineOptions,
+    Operation, PersistedMessage, Phase, RenderCache, StreamItem, TokenUsage, ToolCall,
+};
 pub use persist::{PersistError, PersistSettings};
 pub use request::PreparedRequest;
 pub use stream::{StreamError, WireFormat};
 
-/// Reads a settings key at the top level or under `oai_settings`.
-pub(crate) fn setting<'a>(document: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::{broadcast, watch};
+use tt_domain::models::chat::Chat;
+use tt_domain::models::regex_script::{RegexPlacement, RegexScript};
+use tt_ports::repositories::chat_repository::ChatRepository;
+
+use crate::dto::chat_completion_dto::ChatCompletionGenerateRequestDto;
+use crate::dto::chat_history_dto::{ChatHistoryLocator, CurrentCommitReason};
+use crate::dto::settings_dto::{UserSettingsPatchDto, UserSettingsPatchOpDto};
+use crate::dto::tokenization_dto::OpenAiTokenCountRequestDto;
+use crate::errors::ApplicationError;
+use crate::services::chat_completion_service::ChatCompletionService;
+use crate::services::chat_history_coordinator::ChatHistoryCoordinator;
+use crate::services::macro_service::SharedMacros;
+use crate::services::message_renderer::{MessageRenderer, RenderRequest};
+use crate::services::settings_service::SettingsService;
+use crate::services::tokenization_service::TokenizationService;
+
+/// How often the message is re-rendered while it streams.
+pub const RENDER_INTERVAL: Duration = Duration::from_millis(250);
+/// How long a finished generation stays visible to `status` and `subscribe`.
+const FINISHED_TTL: Duration = Duration::from_secs(600);
+/// How many live frames a streaming subscriber may lag before it has to
+/// resynchronize from the replay buffer.
+const EVENT_BUFFER: usize = 1024;
+
+/// A settings key, at the top level or under `oai_settings` (the legacy
+/// keeps both, depending on the age of the file).
+pub(crate) fn setting<'a>(document: &'a Value, key: &str) -> Option<&'a Value> {
     document.get(key).or_else(|| document.get("oai_settings").and_then(|nested| nested.get(key)))
+}
+
+/// Where the frames of one generation go.
+///
+/// The host implements it with the stream registry and the event bus; tests
+/// collect into a vector. Frames buffered by the service are also broadcast
+/// through [`GenerationService::subscribe`].
+pub trait GenerationSink: Send + Sync {
+    /// One frame of `GET /api/v1/stream/{id}`.
+    fn emit(&self, event: &GenerationEvent);
+    /// An event for the global feed (`GET /api/v1/events`).
+    fn publish(&self, event: &str, payload: &Value);
+}
+
+/// The LLM gateway as the generation path uses it: the chat-completion
+/// service in the app, a scripted one in tests.
+#[async_trait]
+pub trait CompletionGateway: Send + Sync {
+    /// Streams one request; the chunks arrive on `sender` as the provider
+    /// sent them. Resolves when the stream ended.
+    async fn stream(&self, payload: ChatCompletionGenerateRequestDto, stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError>;
+    /// Stops a stream started with `stream_id`; `false` when none was running.
+    fn cancel(&self, stream_id: &str) -> bool;
+}
+
+#[async_trait]
+impl CompletionGateway for ChatCompletionService {
+    async fn stream(&self, payload: ChatCompletionGenerateRequestDto, stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+        let cancel = self.register_stream(stream_id);
+        let result = self.generate_stream(payload, sender, cancel).await;
+        self.complete_stream(stream_id);
+        result
+    }
+
+    fn cancel(&self, stream_id: &str) -> bool {
+        self.cancel_stream(stream_id)
+    }
+}
+
+/// What the `html` frames render with.
+#[derive(Clone)]
+pub struct RenderContext {
+    /// The display rules that apply to the chat.
+    pub scripts: Arc<Vec<RegexScript>>,
+    pub character_name: Option<String>,
+    pub user_name: Option<String>,
+    /// The author of the reply.
+    pub author_name: Option<String>,
+    /// The reply will be the first message of the chat.
+    pub is_first: bool,
+    /// The macros of the request, shared with the rules.
+    pub macros: Option<Arc<SharedMacros>>,
+}
+
+/// One generation to run.
+pub struct GenerationRequest {
+    /// The id the client subscribes to; unique per running generation.
+    pub id: String,
+    pub operation: Operation,
+    /// The character the chat belongs to.
+    pub character: String,
+    /// The chat file. Required for every operation that persists, and for
+    /// the variables.
+    pub chat: Option<String>,
+    pub prepared: PreparedRequest,
+    /// What the prompt was estimated at, after the calibration multiplier.
+    pub estimated_prompt_tokens: usize,
+    /// The calibration the estimate was scaled by.
+    pub calibration: calibration::Calibration,
+    /// `show_thoughts`.
+    pub collect_reasoning: bool,
+    pub cleanup: cleanup::ReplyCleanup,
+    pub continue_postfix: String,
+    /// `power_user.message_token_count_enabled`.
+    pub count_tokens: bool,
+    /// The macros of the request: whatever they set is saved at the end.
+    pub macros: Option<Arc<SharedMacros>>,
+    pub render: Option<RenderContext>,
+}
+
+/// What `status` answers: which chat, and the machine's state.
+#[derive(Debug, Clone, Serialize)]
+pub struct GenerationStatus {
+    #[serde(flatten)]
+    pub snapshot: GenerationSnapshot,
+    pub character: String,
+    pub chat: Option<String>,
+}
+
+struct InFlight {
+    machine: Mutex<GenerationMachine>,
+    character: String,
+    chat: Option<String>,
+    /// When the run ended, for the sweep.
+    finished_at: Mutex<Option<Instant>>,
+    /// Every frame emitted so far, for late SSE subscribers.
+    history: Mutex<Vec<GenerationEvent>>,
+    /// Live frames for subscribers already watching.
+    events: broadcast::Sender<GenerationEvent>,
+    /// Flipped once the run (including persistence and the `done` frame) ended.
+    done: watch::Sender<bool>,
+    /// The stored text after cleanup, for [`GenerationService::wait`].
+    final_text: Mutex<Option<String>>,
+}
+
+impl InFlight {
+    fn lock(&self) -> std::sync::MutexGuard<'_, GenerationMachine> {
+        self.machine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Records a frame for replay and broadcasts it, then hands it to the sink.
+    ///
+    /// The history push and the broadcast happen under one lock, and
+    /// [`Self::subscribe`] takes its snapshot and subscribes under the same
+    /// lock: a subscriber sees every frame either in the replay or live,
+    /// never both and never neither.
+    fn emit(&self, sink: &dyn GenerationSink, event: &GenerationEvent) {
+        {
+            let mut history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+            history.push(event.clone());
+            let _ = self.events.send(event.clone());
+        }
+        sink.emit(event);
+    }
+
+    fn subscribe(&self) -> (Vec<GenerationEvent>, broadcast::Receiver<GenerationEvent>) {
+        let history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+        let receiver = self.events.subscribe();
+        (history.clone(), receiver)
+    }
+}
+
+/// The service behind `/api/v1/generation/*`.
+pub struct GenerationService {
+    gateway: Arc<dyn CompletionGateway>,
+    chats: Arc<dyn ChatRepository>,
+    history: Option<Arc<ChatHistoryCoordinator>>,
+    settings: Arc<SettingsService>,
+    renderer: Arc<MessageRenderer>,
+    tokenization: Option<Arc<TokenizationService>>,
+    in_flight: Mutex<HashMap<String, Arc<InFlight>>>,
+}
+
+impl GenerationService {
+    pub fn new(
+        gateway: Arc<dyn CompletionGateway>,
+        chats: Arc<dyn ChatRepository>,
+        history: Option<Arc<ChatHistoryCoordinator>>,
+        settings: Arc<SettingsService>,
+        renderer: Arc<MessageRenderer>,
+        tokenization: Option<Arc<TokenizationService>>,
+    ) -> Self {
+        Self {
+            gateway,
+            chats,
+            history,
+            settings,
+            renderer,
+            tokenization,
+            in_flight: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Registers the generation and starts it; the frames go to `sink`.
+    ///
+    /// One generation at a time per chat: two writers of one file would
+    /// lose one of the replies.
+    pub fn start(self: &Arc<Self>, request: GenerationRequest, sink: Arc<dyn GenerationSink>) -> Result<(), ApplicationError> {
+        let options = MachineOptions {
+            stop_strings: request.prepared.stop_strings.clone(),
+            collect_reasoning: request.collect_reasoning,
+            api: request.prepared.api.clone(),
+            model: request.prepared.model.clone(),
+        };
+        let machine = GenerationMachine::new(&request.id, request.operation, options, chrono::Utc::now());
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        let (done, _) = watch::channel(false);
+        let entry = Arc::new(InFlight {
+            machine: Mutex::new(machine),
+            character: request.character.clone(),
+            chat: request.chat.clone(),
+            finished_at: Mutex::new(None),
+            history: Mutex::new(Vec::new()),
+            events,
+            done,
+            final_text: Mutex::new(None),
+        });
+
+        let mut in_flight = self.lock_registry();
+        Self::sweep(&mut in_flight);
+        if in_flight.values().any(|active| !active.lock().is_terminal() && active.character == request.character && active.chat == request.chat) {
+            return Err(ApplicationError::Conflict(format!(
+                "A generation is already running on {}/{}",
+                request.character,
+                request.chat.clone().unwrap_or_default()
+            )));
+        }
+        in_flight.insert(request.id.clone(), Arc::clone(&entry));
+        drop(in_flight);
+
+        let service = Arc::clone(self);
+        tokio::spawn(async move { service.run(request, entry, sink).await });
+        Ok(())
+    }
+
+    /// The user's stop. The text so far is kept; `done` follows with
+    /// `status: "aborted"`. `false` when the id is unknown or already ended.
+    pub fn abort(&self, id: &str) -> bool {
+        let Some(entry) = self.find(id) else {
+            return false;
+        };
+        let aborted = entry.lock().abort();
+        if aborted {
+            self.gateway.cancel(id);
+        }
+        aborted
+    }
+
+    /// Aborts the currently running generation (or returns `None` if none is active).
+    pub fn abort_active(&self) -> Option<String> {
+        let id = {
+            let in_flight = self.lock_registry();
+            let mut active: Vec<String> = in_flight
+                .iter()
+                .filter(|(_, entry)| !entry.lock().is_terminal())
+                .map(|(id, _)| id.clone())
+                .collect();
+            active.sort();
+            active.into_iter().next()?
+        };
+        if self.abort(&id) { Some(id) } else { None }
+    }
+
+    /// The ids of the generations that have not reached a terminal phase.
+    pub fn active_ids(&self) -> Vec<String> {
+        let in_flight = self.lock_registry();
+        let mut ids: Vec<String> = in_flight
+            .iter()
+            .filter(|(_, entry)| !entry.lock().is_terminal())
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Replays the frames emitted so far for `id` and returns a receiver for
+    /// the frames still to come. `None` when the id is unknown (or swept).
+    pub fn subscribe(&self, id: &str) -> Option<(Vec<GenerationEvent>, broadcast::Receiver<GenerationEvent>)> {
+        let entry = self.find(id)?;
+        Some(entry.subscribe())
+    }
+
+    /// Waits until generation `id` reaches a terminal phase and returns its
+    /// final text (or error if failed / unknown).
+    pub async fn wait(&self, id: &str) -> Result<String, ApplicationError> {
+        let Some(entry) = self.find(id) else {
+            return Err(ApplicationError::NotFound(format!("Generation not found: {id}")));
+        };
+        let mut done = entry.done.subscribe();
+        loop {
+            if *done.borrow() {
+                break;
+            }
+            if done.changed().await.is_err() {
+                break;
+            }
+        }
+        let machine = entry.lock();
+        match machine.phase() {
+            Phase::Finished | Phase::Aborted => {
+                drop(machine);
+                if let Some(text) = entry.final_text.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+                    return Ok(text);
+                }
+                let machine = entry.lock();
+                Ok(match machine.done_event() {
+                    Some(GenerationEvent::Done { message_text, text, .. }) => message_text.unwrap_or(text),
+                    _ => machine.text().to_string(),
+                })
+            }
+            Phase::Failed => {
+                let (code, message) = match machine.error() {
+                    Some(error) => (error.code.clone(), error.message.clone()),
+                    None => ("internal".to_string(), "Generation failed".to_string()),
+                };
+                Err(ApplicationError::InternalError(format!("{code}: {message}")))
+            }
+            Phase::Starting | Phase::Streaming => Err(ApplicationError::InternalError(format!("Generation {id} ended without a terminal phase"))),
+        }
+    }
+
+    pub fn status(&self, id: &str) -> Option<GenerationStatus> {
+        let entry = self.find(id)?;
+        let snapshot = entry.lock().snapshot();
+        Some(GenerationStatus { snapshot, character: entry.character.clone(), chat: entry.chat.clone() })
+    }
+
+    /// A new chat with the messages up to `upto`, the target on `swipe_id`
+    /// when given; the source message records the branch's name. Returns
+    /// the new chat's file name.
+    pub async fn branch(&self, character: &str, chat_file: &str, upto: Option<usize>, swipe_id: Option<usize>) -> Result<String, ApplicationError> {
+        let mut source: Chat = self.chats.get_chat(character, chat_file).await?;
+        let upto = upto.unwrap_or(source.messages.len().checked_sub(1).ok_or_else(|| ApplicationError::ValidationError("The chat is empty".to_string()))?);
+        let existing: std::collections::BTreeSet<String> = self
+            .chats
+            .get_character_chats(character)
+            .await?
+            .iter()
+            .filter_map(|chat| chat.file_name.as_deref())
+            .map(tt_domain::models::chat::strip_jsonl_extension)
+            .map(str::to_string)
+            .collect();
+        let main = tt_domain::models::chat::strip_jsonl_extension(chat_file).to_string();
+        let name = persist::branch_name(&main, &existing).ok_or_else(|| ApplicationError::ValidationError("Could not find a free branch name".to_string()))?;
+        let branch = persist::build_branch(&source, upto, swipe_id, &main, &name).map_err(persist_error)?;
+        self.chats.save(&branch).await?;
+        let branch_name = branch.file_name.clone().unwrap_or_else(|| name.clone());
+        if let Some(target) = source.messages.get_mut(upto) {
+            let branches = target.extra.additional.entry("branches".to_string()).or_insert_with(|| json!([]));
+            if let Some(list) = branches.as_array_mut() {
+                list.push(Value::String(name.clone()));
+            }
+            self.chats.save(&source).await?;
+        }
+        self.note_committed(character, &branch_name).await;
+        Ok(name)
+    }
+
+    fn find(&self, id: &str) -> Option<Arc<InFlight>> {
+        self.lock_registry().get(id).cloned()
+    }
+
+    fn lock_registry(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<InFlight>>> {
+        self.in_flight.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the generations that ended more than [`FINISHED_TTL`] ago.
+    fn sweep(in_flight: &mut HashMap<String, Arc<InFlight>>) {
+        in_flight.retain(|_, entry| {
+            let finished_at = *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner);
+            finished_at.is_none_or(|at| at.elapsed() < FINISHED_TTL)
+        });
+    }
+
+    async fn run(self: Arc<Self>, request: GenerationRequest, entry: Arc<InFlight>, sink: Arc<dyn GenerationSink>) {
+        let sink: &dyn GenerationSink = sink.as_ref();
+        let id = request.id.clone();
+        let operation = request.operation;
+        let scope = json!({ "generation_id": id, "operation": operation, "character": request.character, "chat": request.chat });
+        for event in entry.lock().begin() {
+            entry.emit(sink, &event);
+        }
+        sink.publish("generation_started", &scope);
+
+        let (sender, mut receiver) = unbounded_channel::<String>();
+        let gateway_task = if entry.lock().is_aborted() {
+            drop(sender);
+            None
+        } else {
+            let gateway = Arc::clone(&self.gateway);
+            let gateway_id = id.clone();
+            let payload = ChatCompletionGenerateRequestDto { payload: request.prepared.payload.clone() };
+            Some(tokio::spawn(async move { gateway.stream(payload, &gateway_id, sender).await }))
+        };
+
+        let mut throttle = HtmlThrottle::new(RENDER_INTERVAL);
+        let mut cache = RenderCache::default();
+        let mut stream_error: Option<StreamError> = None;
+        let mut stopped_by_marker = false;
+        while let Some(chunk) = receiver.recv().await {
+            let items = match stream::parse_chunk(&chunk, request.prepared.wire) {
+                Ok(items) => items,
+                Err(error) => {
+                    stream_error = Some(error);
+                    self.gateway.cancel(&id);
+                    break;
+                }
+            };
+            let mut dirty = false;
+            let events: Vec<GenerationEvent> = {
+                let mut machine = entry.lock();
+                items
+                    .into_iter()
+                    .flat_map(|item| machine.apply(item))
+                    .inspect(|event| dirty |= matches!(event, GenerationEvent::Delta { .. }))
+                    .collect()
+            };
+            for event in &events {
+                entry.emit(sink, event);
+            }
+            let (stopped, aborted, display_text) = {
+                let machine = entry.lock();
+                (machine.is_stopped(), machine.is_aborted(), machine.display_text().to_string())
+            };
+            if stopped || aborted {
+                self.gateway.cancel(&id);
+                stopped_by_marker = stopped;
+                break;
+            }
+            if dirty
+                && throttle.due(Instant::now())
+                && cache.get(&display_text).is_none()
+                && let Some(render) = &request.render
+            {
+                let html = self.render(render, &display_text, true).await;
+                cache.put(&display_text, html.clone());
+                throttle.rendered(Instant::now());
+                let event = GenerationEvent::Html { html, text: display_text.clone(), is_final: false };
+                entry.emit(sink, &event);
+                sink.publish("message_updated", &json!({ "generation_id": id, "character": request.character, "chat": request.chat, "text": display_text, "is_final": false }));
+            }
+        }
+
+        let outcome = match gateway_task {
+            Some(task) => task.await.unwrap_or_else(|error| Err(ApplicationError::InternalError(format!("Stream task join failed: {error}")))),
+            None => Ok(()),
+        };
+        let phase = entry.lock().phase();
+        if phase == Phase::Aborted {
+            let finished = entry.lock().finish(chrono::Utc::now());
+            for event in &finished {
+                entry.emit(sink, event);
+            }
+            self.complete(&request, &entry, sink, &mut cache, true).await;
+        } else if let Some(error) = stream_error {
+            let (code, message) = stream_failure(&error);
+            self.fail(&entry, sink, &scope, code, message);
+        } else if !stopped_by_marker && let Err(error) = outcome {
+            let (code, message) = failure(&error);
+            self.fail(&entry, sink, &scope, code, message);
+        } else {
+            let finished = entry.lock().finish(chrono::Utc::now());
+            for event in &finished {
+                entry.emit(sink, event);
+            }
+            let aborted = entry.lock().is_aborted();
+            self.complete(&request, &entry, sink, &mut cache, aborted).await;
+        }
+        *entry.finished_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        let _ = entry.done.send(true);
+    }
+
+    /// The stream ended: save the reply, the variables and the calibration,
+    /// send the final `html` and `done`.
+    async fn complete(
+        self: &Arc<Self>,
+        request: &GenerationRequest,
+        entry: &InFlight,
+        sink: &dyn GenerationSink,
+        cache: &mut RenderCache,
+        aborted: bool,
+    ) {
+        let id = &request.id;
+        let Some(result) = entry.lock().result() else {
+            return;
+        };
+        let mut final_text = result.text.clone();
+        if request.operation.persists() {
+            match self.persist(request, &result).await {
+                Ok(Some((message, text))) => {
+                    final_text = text;
+                    entry.lock().record_persistence(Some(PersistedMessage { index: message.message_index.unwrap_or(0), swipe_id: message.swipe_id.unwrap_or(0), text: final_text.clone() }));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let (code, message) = failure(&error);
+                    tracing::error!(generation_id = %id, code = %code, "the reply could not be saved: {message}");
+                    entry.lock().record_error(code.clone(), message.clone());
+                    entry.emit(sink, &GenerationEvent::Error { code, message });
+                }
+            }
+        } else {
+            final_text = request.cleanup.clean(&result.text, true);
+        }
+        *entry.final_text.lock().unwrap_or_else(PoisonError::into_inner) = Some(final_text.clone());
+        if let Err(error) = self.save_variables(request).await {
+            let (code, message) = failure(&error);
+            tracing::warn!(generation_id = %id, code = %code, "the variables could not be saved: {message}");
+            entry.lock().record_error(code, message);
+        }
+        if let Some(report) = self.record_calibration(request, &result).await {
+            entry.lock().record_calibration(report);
+        }
+
+        if let Some(render) = &request.render {
+            let text = entry.lock().display_text().to_string();
+            let text = if final_text.starts_with(&text) { final_text } else { text };
+            let html = match cache.get(&text) {
+                Some(html) => html.to_string(),
+                None => self.render(render, &text, false).await,
+            };
+            entry.emit(sink, &GenerationEvent::Html { html, text: text.clone(), is_final: true });
+            sink.publish("message_updated", &json!({ "generation_id": id, "character": request.character, "chat": request.chat, "text": text, "is_final": true }));
+        }
+        if let Some(done) = entry.lock().done_event() {
+            entry.emit(sink, &done);
+        }
+        let snapshot = entry.lock().snapshot();
+        sink.publish(
+            "generation_done",
+            &json!({ "generation_id": id, "operation": request.operation, "character": request.character, "chat": request.chat, "status": snapshot.phase, "aborted": aborted, "message_index": snapshot.message_index, "swipe_id": snapshot.swipe_id, "persisted": snapshot.persisted }),
+        );
+    }
+
+    /// Applies the reply to the chat and saves it. Returns where it went and
+    /// the stored text.
+    async fn persist(&self, request: &GenerationRequest, result: &GenerationResult) -> Result<Option<(persist::Persisted, String)>, ApplicationError> {
+        let Some(chat_file) = request.chat.as_deref() else {
+            return Err(ApplicationError::ValidationError("A chat is required to save a reply".to_string()));
+        };
+        let mut chat: Chat = self.chats.get_chat(&request.character, chat_file).await?;
+        let token_count = match (&self.tokenization, request.count_tokens) {
+            (Some(tokenization), true) => count_tokens(tokenization, &request.prepared.model, result).await,
+            _ => None,
+        };
+        let settings = PersistSettings { continue_postfix: request.continue_postfix.clone(), cleanup: &request.cleanup, token_count };
+        let persisted = persist::apply(&mut chat, request.operation, result, &settings).map_err(persist_error)?;
+        let stored = persisted
+            .message_index
+            .and_then(|index| chat.messages.get(index))
+            .map(|message| message.mes.clone())
+            .unwrap_or_else(|| result.text.clone());
+        self.chats.save(&chat).await?;
+        self.note_committed(&request.character, chat_file).await;
+        Ok(Some((persisted, stored)))
+    }
+
+    /// The variables the macros set: the chat's own into the chat header,
+    /// the global ones into the settings document. Only what changed.
+    async fn save_variables(&self, request: &GenerationRequest) -> Result<(), ApplicationError> {
+        let Some(macros) = &request.macros else {
+            return Ok(());
+        };
+        let variables = macros.environment().variables;
+        if let Some(chat_file) = request.chat.as_deref()
+            && !variables.local.is_empty()
+        {
+            let stored = self.chats.get_character_chat_metadata(&request.character, chat_file).await?;
+            let stored = object_of(stored.get("variables"));
+            let local = serde_json::to_value(&variables.local)
+                .map_err(|error| ApplicationError::InternalError(format!("Could not serialize local variables: {error}")))?;
+            if Value::Object(stored) != local {
+                self.chats.set_character_chat_metadata_variables(&request.character, chat_file, local).await?;
+            }
+        }
+        if !variables.global.is_empty() {
+            let document = self.settings.sillytavern_document().await?;
+            let stored = object_of(document.pointer("/extension_settings/variables/global"));
+            let global = serde_json::to_value(&variables.global)
+                .map_err(|error| ApplicationError::InternalError(format!("Could not serialize global variables: {error}")))?;
+            if Value::Object(stored) != global {
+                let ops = calibration::set_nested(&document, &["extension_settings", "variables", "global"], global);
+                self.save_settings(ops).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The usage against the estimate, stored for the next request.
+    async fn record_calibration(&self, request: &GenerationRequest, result: &GenerationResult) -> Option<CalibrationReport> {
+        let reported = result.usage?.prompt_tokens;
+        if reported == 0 || request.estimated_prompt_tokens == 0 {
+            return None;
+        }
+        let updated = request.calibration.observe(reported, request.estimated_prompt_tokens);
+        let document = match self.settings.sillytavern_document().await {
+            Ok(document) => document,
+            Err(error) => {
+                tracing::warn!(%error, "the token calibration could not read the settings");
+                return Some(CalibrationReport { applied: request.calibration.multiplier(), updated: updated.multiplier(), samples: updated.samples });
+            }
+        };
+        let ops = calibration::patch_ops(&document, &request.prepared.connection_key, updated);
+        if let Err(error) = self.save_settings(ops).await {
+            tracing::warn!(%error, "the token calibration could not be saved");
+        }
+        Some(CalibrationReport { applied: request.calibration.multiplier(), updated: updated.multiplier(), samples: updated.samples })
+    }
+
+    /// A settings patch against the current revision; once more when the
+    /// document changed in between.
+    async fn save_settings(&self, ops: Vec<UserSettingsPatchOpDto>) -> Result<(), ApplicationError> {
+        for attempt in 0..2 {
+            let revision = self.settings.get_sillytavern_settings().await?.rusttavern_settings_revision;
+            let document = self.settings.sillytavern_document().await?;
+            let ops = if attempt == 0 { ops.clone() } else { rebase_ops(&ops, &document) };
+            match self
+                .settings
+                .save_user_settings_patch(UserSettingsPatchDto { hash_algorithm: revision.hash_algorithm, base_hash: revision.settings_hash, ops })
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(ApplicationError::Conflict(_)) if attempt == 0 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ApplicationError::Conflict("The settings changed while saving".to_string()))
+    }
+
+    async fn render(&self, render: &RenderContext, text: &str, streaming: bool) -> String {
+        let request = RenderRequest {
+            text: text.to_string(),
+            placement: RegexPlacement::AiOutput,
+            depth: Some(0),
+            is_first: render.is_first,
+            is_system: false,
+            streaming,
+            character_name: render.character_name.clone(),
+            user_name: render.user_name.clone(),
+            author_name: render.author_name.clone(),
+            macros: render.macros.clone().map(|macros| macros as Arc<dyn crate::services::regex_service::MacroExpander>),
+        };
+        match self.renderer.render(Arc::clone(&render.scripts), request).await {
+            Ok(rendered) => rendered.html,
+            Err(error) => {
+                tracing::warn!(%error, "the streaming message could not be rendered");
+                String::new()
+            }
+        }
+    }
+
+    fn fail(&self, entry: &InFlight, sink: &dyn GenerationSink, scope: &Value, code: String, message: String) {
+        let events = entry.lock().fail(code, message);
+        for event in &events {
+            entry.emit(sink, event);
+        }
+        let snapshot = entry.lock().snapshot();
+        sink.publish(
+            "generation_done",
+            &json!({ "generation_id": scope["generation_id"], "operation": scope["operation"], "character": scope["character"], "chat": scope["chat"], "status": snapshot.phase, "persisted": false }),
+        );
+    }
+
+    async fn note_committed(&self, character: &str, chat_file: &str) {
+        if let Some(history) = &self.history {
+            history
+                .note_current_committed(
+                    ChatHistoryLocator::Character { character_id: character.to_string(), file_name: chat_file.to_string() },
+                    CurrentCommitReason::GenerationCheckpoint,
+                )
+                .await;
+        }
+    }
+}
+
+/// `extra.token_count`: the legacy counted `reasoning + mes` with the model's tokenizer.
+async fn count_tokens(tokenization: &TokenizationService, model: &str, result: &GenerationResult) -> Option<u32> {
+    let content = format!("{}{}", result.reasoning, result.text);
+    if content.is_empty() {
+        return None;
+    }
+    match tokenization
+        .count_openai_tokens(OpenAiTokenCountRequestDto { model: model.to_string(), messages: vec![json!({ "role": "assistant", "content": content })] })
+        .await
+    {
+        Ok(count) => u32::try_from(count.token_count).ok(),
+        Err(error) => {
+            tracing::warn!(%error, "the reply's token count fell back to nothing");
+            None
+        }
+    }
+}
+
+/// The variables object of a settings or metadata value; `{}` when absent.
+fn object_of(value: Option<&Value>) -> serde_json::Map<String, Value> {
+    value.and_then(Value::as_object).cloned().unwrap_or_default()
+}
+
+/// After a conflict, the same write against the document as it is now.
+fn rebase_ops(ops: &[UserSettingsPatchOpDto], document: &Value) -> Vec<UserSettingsPatchOpDto> {
+    ops.iter()
+        .map(|op| match op {
+            UserSettingsPatchOpDto::Set { path, value } => {
+                let merged = merge_with_document(value, document, path);
+                UserSettingsPatchOpDto::Set { path: path.clone(), value: merged }
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
+/// The leaf keys of `value` written over what the document has at `path`.
+fn merge_with_document(value: &Value, document: &Value, path: &[String]) -> Value {
+    let current = path.iter().try_fold(document, |cursor, segment| cursor.get(segment).filter(|found| found.is_object()));
+    let (Some(current), Some(incoming)) = (current.and_then(Value::as_object), value.as_object()) else {
+        return value.clone();
+    };
+    let mut merged = current.clone();
+    for (key, value) in incoming {
+        merged.insert(key.clone(), value.clone());
+    }
+    Value::Object(merged)
+}
+
+fn failure(error: &ApplicationError) -> (String, String) {
+    match error {
+        ApplicationError::UpstreamFailure(failure) => ("upstream_failure".to_string(), failure.to_string()),
+        ApplicationError::Cancelled(message) => ("cancelled".to_string(), message.clone()),
+        ApplicationError::RateLimited(message) => ("too_many_requests".to_string(), message.clone()),
+        ApplicationError::ValidationError(message) => ("bad_request".to_string(), message.clone()),
+        ApplicationError::Conflict(message) => ("conflict".to_string(), message.clone()),
+        ApplicationError::NotFound(message) => ("not_found".to_string(), message.clone()),
+        ApplicationError::Unauthorized(message) | ApplicationError::PermissionDenied(message) => ("unauthorized".to_string(), message.clone()),
+        ApplicationError::Transient(message) | ApplicationError::InternalError(message) => ("internal".to_string(), message.clone()),
+    }
+}
+
+fn stream_failure(error: &StreamError) -> (String, String) {
+    match error {
+        StreamError::Upstream { code, message } => ("upstream_failure".to_string(), format!("{code}: {message}")),
+        StreamError::InvalidJson(raw) => ("invalid_stream".to_string(), format!("Invalid JSON in the upstream stream: {raw}")),
+    }
+}
+
+fn persist_error(error: PersistError) -> ApplicationError {
+    ApplicationError::ValidationError(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, HashMap};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use serde_json::Value;
+    use tokio::sync::Mutex as AsyncMutex;
+    use tt_domain::errors::DomainError;
+    use tt_domain::macros::{MacroEnv, Variables};
+    use tt_domain::models::chat::ChatMessage;
+    use tt_domain::models::settings::{ChatBackupSettings, RequestProxySettings, RustTavernSettings, SettingsSnapshot, UserSettings};
+    use tt_domain::models::upstream_failure::UpstreamFailure;
+    use tt_ports::rendering::MessageHtmlRenderer;
+    use tt_ports::repositories::chat_repository::{
+        ChatExportFormat, ChatImportFormat, ChatMessageSearchHit, ChatMessageSearchQuery, ChatMessagesReadResult, ChatPayloadChunk,
+        ChatPayloadCursor, ChatPayloadTail, ChatSearchResult, FindLastMessageQuery, LocatedChatMessage, PinnedCharacterChat,
+    };
+    use tt_ports::repositories::settings_repository::{SettingsAggregateSignature, SettingsRepository, UserSettingsRevision};
+    use tt_ports::settings::{ChatBackupRuntime, ChatBackupStorageStats, RequestProxyRuntime};
+
+    use crate::dto::chat_completion_dto::ChatCompletionGenerateRequestDto;
+    use crate::services::macro_service::MacroService;
+    use crate::services::regex_service::{BasicMacroExpander, RegexService};
+
+    use super::*;
+
+    /// A gateway that replays scripted chunks.
+    struct ScriptedGateway {
+        chunks: Vec<Result<String, &'static str>>,
+        streams: AtomicUsize,
+        cancels: AtomicUsize,
+    }
+
+    impl ScriptedGateway {
+        fn ok(chunks: Vec<String>) -> Arc<Self> {
+            Arc::new(Self { chunks: chunks.into_iter().map(Ok).collect(), streams: AtomicUsize::new(0), cancels: AtomicUsize::new(0) })
+        }
+
+        fn failing(chunks: Vec<String>, error: &'static str) -> Arc<Self> {
+            let mut script: Vec<Result<String, &'static str>> = chunks.into_iter().map(Ok).collect();
+            script.push(Err(error));
+            Arc::new(Self { chunks: script, streams: AtomicUsize::new(0), cancels: AtomicUsize::new(0) })
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGateway for ScriptedGateway {
+        async fn stream(&self, _payload: ChatCompletionGenerateRequestDto, _stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+            self.streams.fetch_add(1, Ordering::SeqCst);
+            for chunk in &self.chunks {
+                match chunk {
+                    Ok(chunk) => {
+                        if sender.send(chunk.clone()).is_err() {
+                            return Err(ApplicationError::Cancelled("gone".to_string()));
+                        }
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    Err(error) => return Err(ApplicationError::UpstreamFailure(UpstreamFailure::network("boom", None, *error))),
+                }
+            }
+            Ok(())
+        }
+
+        fn cancel(&self, _stream_id: &str) -> bool {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+    }
+
+    /// A gateway that sends one chunk and then waits until it is cancelled.
+    struct BlockingGateway {
+        first_chunk: String,
+        cancel: watch::Sender<bool>,
+        cancels: AtomicUsize,
+    }
+
+    impl BlockingGateway {
+        fn new(first_chunk: impl Into<String>) -> Arc<Self> {
+            let (cancel, _) = watch::channel(false);
+            Arc::new(Self { first_chunk: first_chunk.into(), cancel, cancels: AtomicUsize::new(0) })
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGateway for BlockingGateway {
+        async fn stream(&self, _payload: ChatCompletionGenerateRequestDto, _stream_id: &str, sender: UnboundedSender<String>) -> Result<(), ApplicationError> {
+            let _ = sender.send(self.first_chunk.clone());
+            let mut cancel = self.cancel.subscribe();
+            if *cancel.borrow() {
+                return Err(ApplicationError::Cancelled("cancelled".to_string()));
+            }
+            loop {
+                match cancel.changed().await {
+                    Ok(()) if *cancel.borrow() => return Err(ApplicationError::Cancelled("cancelled".to_string())),
+                    Ok(()) => {}
+                    Err(_) => return Ok(()),
+                }
+            }
+        }
+
+        fn cancel(&self, _stream_id: &str) -> bool {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+            let _ = self.cancel.send(true);
+            true
+        }
+    }
+
+    /// A chat repository that keeps everything in memory and counts writes.
+    struct MemoryChats {
+        chats: Mutex<HashMap<String, Chat>>,
+        saves: AtomicUsize,
+        variables_writes: Mutex<Vec<Value>>,
+    }
+
+    impl MemoryChats {
+        fn of(chats: Vec<Chat>) -> Arc<Self> {
+            let map = chats
+                .into_iter()
+                .map(|chat| (chat.file_name.clone().unwrap_or_else(|| "Story".to_string()), chat))
+                .collect();
+            Arc::new(Self { chats: Mutex::new(map), saves: AtomicUsize::new(0), variables_writes: Mutex::new(Vec::new()) })
+        }
+
+        fn saved(&self, file_name: &str) -> Chat {
+            self.chats.lock().unwrap().get(file_name).cloned().expect("saved chat")
+        }
+
+        fn saves(&self) -> usize {
+            self.saves.load(Ordering::SeqCst)
+        }
+
+        fn variables_writes(&self) -> Vec<Value> {
+            self.variables_writes.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl ChatRepository for MemoryChats {
+        async fn save(&self, chat: &Chat) -> Result<(), DomainError> {
+            let key = chat.file_name.clone().unwrap_or_else(|| "Story".to_string());
+            self.chats.lock().unwrap().insert(key, chat.clone());
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn get_chat(&self, _character_name: &str, file_name: &str) -> Result<Chat, DomainError> {
+            self.chats
+                .lock()
+                .unwrap()
+                .get(file_name)
+                .cloned()
+                .ok_or_else(|| DomainError::NotFound(format!("chat {file_name}")) )
+        }
+
+        async fn get_character_chats(&self, _character_name: &str) -> Result<Vec<Chat>, DomainError> {
+            let mut chats: Vec<Chat> = self.chats.lock().unwrap().values().cloned().collect();
+            chats.sort_by(|left, right| left.file_name.cmp(&right.file_name));
+            Ok(chats)
+        }
+
+        async fn get_all_chats(&self) -> Result<Vec<Chat>, DomainError> {
+            self.get_character_chats("").await
+        }
+
+        async fn delete_chat(&self, _character_name: &str, file_name: &str) -> Result<(), DomainError> {
+            self.chats.lock().unwrap().remove(file_name);
+            Ok(())
+        }
+
+        async fn rename_chat(&self, _character_name: &str, _old_file_name: &str, _new_file_name: &str) -> Result<String, DomainError> {
+            Ok(String::new())
+        }
+
+        async fn add_message(&self, _character_name: &str, file_name: &str, message: ChatMessage) -> Result<Chat, DomainError> {
+            let mut chats = self.chats.lock().unwrap();
+            let chat = chats.get_mut(file_name).ok_or_else(|| DomainError::NotFound(format!("chat {file_name}")))?;
+            chat.add_message(message);
+            Ok(chat.clone())
+        }
+
+        async fn search_chats(&self, _query: &str, _character_filter: Option<&str>) -> Result<Vec<ChatSearchResult>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn list_chat_summaries(&self, _character_filter: Option<&str>, _include_metadata: bool) -> Result<Vec<ChatSearchResult>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn list_recent_chat_summaries(
+            &self,
+            _character_filter: Option<&str>,
+            _include_metadata: bool,
+            _max_entries: usize,
+            _pinned: &[PinnedCharacterChat],
+        ) -> Result<Vec<ChatSearchResult>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn import_chat(&self, _character_name: &str, _file_path: &Path, _format: ChatImportFormat) -> Result<Chat, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn export_chat(&self, _character_name: &str, _file_name: &str, _target_path: &Path, _format: ChatExportFormat) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn backup_chat(&self, _character_name: &str, _file_name: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn backup_chat_automatic(&self, _character_name: &str, _file_name: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn list_chat_backups(&self) -> Result<Vec<ChatSearchResult>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn materialize_chat_backup(&self, _backup_file_name: &str) -> Result<PathBuf, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn discard_chat_backup_materialization(&self, _path: &Path) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn restore_character_chat_backup(&self, _backup_file_name: &str, _character_name: &str, _character_display_name: &str) -> Result<Vec<String>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn delete_chat_backup(&self, _backup_file_name: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn get_chat_payload(&self, _character_name: &str, _file_name: &str) -> Result<Vec<Value>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_chat_payload_bytes(&self, _character_name: &str, _file_name: &str) -> Result<Vec<u8>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_chat_payload_path(&self, _character_name: &str, _file_name: &str) -> Result<PathBuf, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn get_chat_payload_tail_lines(&self, _character_name: &str, _file_name: &str, _max_lines: usize) -> Result<ChatPayloadTail, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn get_chat_payload_before_lines(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _cursor: ChatPayloadCursor,
+            _max_lines: usize,
+        ) -> Result<ChatPayloadChunk, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn import_chat_payload(
+            &self,
+            _character_name: &str,
+            _character_display_name: &str,
+            _user_name: &str,
+            _file_path: &Path,
+            _format: &str,
+        ) -> Result<Vec<String>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_character_chat_summary(&self, _character_name: &str, _file_name: &str, _include_metadata: bool) -> Result<ChatSearchResult, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn get_character_chat_metadata(&self, _character_name: &str, _file_name: &str) -> Result<Value, DomainError> {
+            let chat = self.chats.lock().unwrap();
+            let chat = chat.get(_file_name).ok_or_else(|| DomainError::NotFound(format!("chat {_file_name}")))?;
+            Ok(serde_json::to_value(&chat.chat_metadata).unwrap_or_else(|_| json!({})))
+        }
+
+        async fn set_character_chat_metadata_extension(&self, _character_name: &str, _file_name: &str, _namespace: &str, _value: Value) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn set_character_chat_metadata_variables(&self, _character_name: &str, file_name: &str, variables: Value) -> Result<(), DomainError> {
+            self.variables_writes.lock().unwrap().push(variables.clone());
+            let map = variables.as_object().cloned().unwrap_or_default();
+            let mut chats = self.chats.lock().unwrap();
+            let chat = chats.get_mut(file_name).ok_or_else(|| DomainError::NotFound(format!("chat {file_name}")))?;
+            chat.chat_metadata.variables = map.into_iter().collect();
+            Ok(())
+        }
+
+        async fn get_character_chat_store_json(&self, _character_name: &str, _file_name: &str, _namespace: &str, _key: &str) -> Result<Value, DomainError> {
+            Ok(Value::Null)
+        }
+
+        async fn set_character_chat_store_json(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _namespace: &str,
+            _key: &str,
+            _value: Value,
+        ) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn update_character_chat_store_json(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _namespace: &str,
+            _key: &str,
+            _value: Value,
+        ) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn rename_character_chat_store_key(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _namespace: &str,
+            _key: &str,
+            _new_key: &str,
+        ) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn delete_character_chat_store_json(&self, _character_name: &str, _file_name: &str, _namespace: &str, _key: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn list_character_chat_store_keys(&self, _character_name: &str, _file_name: &str, _namespace: &str) -> Result<Vec<String>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn find_last_character_chat_message(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _query: FindLastMessageQuery,
+        ) -> Result<Option<LocatedChatMessage>, DomainError> {
+            Ok(None)
+        }
+
+        async fn read_character_chat_messages(&self, _character_name: &str, _file_name: &str, _indices: &[usize]) -> Result<ChatMessagesReadResult, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn search_character_chat_messages(
+            &self,
+            _character_name: &str,
+            _file_name: &str,
+            _query: ChatMessageSearchQuery,
+        ) -> Result<Vec<ChatMessageSearchHit>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn clear_cache(&self) -> Result<(), DomainError> {
+            Ok(())
+        }
+    }
+
+    /// An in-memory settings repository; only `user_settings` carries data.
+    struct MemorySettings {
+        user_settings: AsyncMutex<UserSettings>,
+        revision: AsyncMutex<Option<UserSettingsRevision>>,
+    }
+
+    impl MemorySettings {
+        fn new(document: Value) -> Arc<Self> {
+            Arc::new(Self { user_settings: AsyncMutex::new(UserSettings { data: document }), revision: AsyncMutex::new(None) })
+        }
+
+        async fn document(&self) -> Value {
+            self.user_settings.lock().await.data.clone()
+        }
+    }
+
+    #[async_trait]
+    impl SettingsRepository for MemorySettings {
+        async fn save_tauritavern_settings(&self, _settings: &RustTavernSettings) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn load_tauritavern_settings(&self) -> Result<RustTavernSettings, DomainError> {
+            Ok(RustTavernSettings::default())
+        }
+
+        async fn save_user_settings(&self, settings: &UserSettings) -> Result<(), DomainError> {
+            *self.user_settings.lock().await = settings.clone();
+            Ok(())
+        }
+
+        async fn load_user_settings(&self) -> Result<UserSettings, DomainError> {
+            Ok(self.user_settings.lock().await.clone())
+        }
+
+        async fn load_user_settings_revision(&self) -> Result<Option<UserSettingsRevision>, DomainError> {
+            Ok(self.revision.lock().await.clone())
+        }
+
+        async fn save_user_settings_revision(&self, revision: &UserSettingsRevision) -> Result<(), DomainError> {
+            *self.revision.lock().await = Some(revision.clone());
+            Ok(())
+        }
+
+        async fn create_snapshot(&self) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn get_snapshots(&self) -> Result<Vec<SettingsSnapshot>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn load_snapshot(&self, _name: &str) -> Result<UserSettings, DomainError> {
+            Err(DomainError::NotFound("no".into()))
+        }
+
+        async fn restore_snapshot(&self, _name: &str) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn get_sillytavern_settings_signature(&self) -> Result<SettingsAggregateSignature, DomainError> {
+            Ok(SettingsAggregateSignature::from_revision("memory"))
+        }
+
+        async fn get_themes(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_moving_ui_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_quick_reply_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_instruct_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_context_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_sysprompt_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_reasoning_presets(&self) -> Result<Vec<UserSettings>, DomainError> {
+            Ok(Vec::new())
+        }
+
+        async fn get_koboldai_settings(&self) -> Result<(Vec<String>, Vec<String>), DomainError> {
+            Ok((Vec::new(), Vec::new()))
+        }
+
+        async fn get_novelai_settings(&self) -> Result<(Vec<String>, Vec<String>), DomainError> {
+            Ok((Vec::new(), Vec::new()))
+        }
+
+        async fn get_openai_settings(&self) -> Result<(Vec<String>, Vec<String>), DomainError> {
+            Ok((Vec::new(), Vec::new()))
+        }
+
+        async fn get_textgen_settings(&self) -> Result<(Vec<String>, Vec<String>), DomainError> {
+            Ok((Vec::new(), Vec::new()))
+        }
+
+        async fn get_world_names(&self) -> Result<Vec<String>, DomainError> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct NoopProxy;
+
+    impl RequestProxyRuntime for NoopProxy {
+        fn validate_request_proxy_settings(&self, _settings: &RequestProxySettings) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        fn apply_request_proxy_settings(&self, _settings: &RequestProxySettings) -> Result<(), DomainError> {
+            Ok(())
+        }
+    }
+
+    struct NoopBackup;
+
+    #[async_trait]
+    impl ChatBackupRuntime for NoopBackup {
+        async fn apply_chat_backup_settings(&self, _settings: ChatBackupSettings) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn reconcile_chat_backups(&self) -> Result<(), DomainError> {
+            Ok(())
+        }
+
+        async fn get_chat_backup_storage_stats(&self) -> Result<Option<ChatBackupStorageStats>, DomainError> {
+            Ok(None)
+        }
+    }
+
+    struct FakeHtml;
+
+    impl MessageHtmlRenderer for FakeHtml {
+        fn render(&self, markdown: &str) -> String {
+            format!("<p>{markdown}</p>")
+        }
+    }
+
+    /// Collects the frames; publishes go to a second list.
+    #[derive(Default)]
+    struct CollectingSink {
+        frames: Mutex<Vec<GenerationEvent>>,
+        published: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl CollectingSink {
+        fn events(&self) -> Vec<GenerationEvent> {
+            self.frames.lock().unwrap().clone()
+        }
+
+        fn published(&self) -> Vec<(String, Value)> {
+            self.published.lock().unwrap().clone()
+        }
+    }
+
+    impl GenerationSink for CollectingSink {
+        fn emit(&self, event: &GenerationEvent) {
+            self.frames.lock().unwrap().push(event.clone());
+        }
+
+        fn publish(&self, event: &str, payload: &Value) {
+            self.published.lock().unwrap().push((event.to_string(), payload.clone()));
+        }
+    }
+
+    async fn settings_with(document: Value) -> (Arc<SettingsService>, Arc<MemorySettings>) {
+        let repository = MemorySettings::new(document);
+        let service = Arc::new(SettingsService::new(
+            Arc::clone(&repository) as Arc<dyn SettingsRepository>,
+            Arc::new(NoopProxy),
+            Arc::new(NoopBackup),
+        ));
+        (service, repository)
+    }
+
+    fn service(gateway: Arc<dyn CompletionGateway>, chats: Arc<MemoryChats>, settings: Arc<SettingsService>) -> Arc<GenerationService> {
+        let regex = Arc::new(RegexService::new(Arc::new(BasicMacroExpander)));
+        let renderer = Arc::new(MessageRenderer::new(regex, Arc::new(FakeHtml)));
+        Arc::new(GenerationService::new(gateway, chats, None, settings, renderer, None))
+    }
+
+    fn sample_chat() -> Chat {
+        Chat {
+            user_name: "Bob".to_string(),
+            character_name: "Alice".to_string(),
+            create_date: "d".to_string(),
+            chat_metadata: Default::default(),
+            messages: vec![ChatMessage::user("Bob", "Hello there")],
+            file_name: Some("Story".to_string()),
+        }
+    }
+
+    fn prepared() -> PreparedRequest {
+        PreparedRequest {
+            payload: serde_json::Map::new(),
+            wire: WireFormat::OpenAi,
+            connection_key: "custom|gpt|http://x".to_string(),
+            model: "gpt".to_string(),
+            api: "custom".to_string(),
+            stop_strings: Default::default(),
+        }
+    }
+
+    fn request(id: &str, operation: Operation) -> GenerationRequest {
+        GenerationRequest {
+            id: id.to_string(),
+            operation,
+            character: "Alice".to_string(),
+            chat: Some("Story".to_string()),
+            prepared: prepared(),
+            estimated_prompt_tokens: 0,
+            calibration: calibration::Calibration::NEUTRAL,
+            collect_reasoning: false,
+            cleanup: Default::default(),
+            continue_postfix: " ".to_string(),
+            count_tokens: false,
+            macros: None,
+            render: None,
+        }
+    }
+
+    fn render_context() -> RenderContext {
+        RenderContext {
+            scripts: Arc::new(Vec::new()),
+            character_name: Some("Alice".to_string()),
+            user_name: Some("Bob".to_string()),
+            author_name: Some("Alice".to_string()),
+            is_first: false,
+            macros: None,
+        }
+    }
+
+    fn content_chunk(text: &str) -> String {
+        json!({ "choices": [{ "delta": { "content": text } }] }).to_string()
+    }
+
+    fn usage_chunk(prompt_tokens: u32, completion_tokens: u32) -> String {
+        json!({ "choices": [], "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens } }).to_string()
+    }
+
+    fn macro_env(global: BTreeMap<String, Value>) -> MacroEnv {
+        MacroEnv {
+            names: Default::default(),
+            character: Default::default(),
+            persona: Default::default(),
+            system: Default::default(),
+            chat: Default::default(),
+            now: None,
+            variables: Variables { local: BTreeMap::new(), global },
+        }
+    }
+
+    /// Waits until `id` has emitted its first delta, replaying what came before
+    /// the subscription and reading live frames after it.
+    async fn await_first_delta(service: &GenerationService, id: &str) -> (Vec<GenerationEvent>, broadcast::Receiver<GenerationEvent>) {
+        let (history, mut receiver) = service.subscribe(id).expect("generation is registered");
+        if history.iter().any(|event| matches!(event, GenerationEvent::Delta { .. })) {
+            return (history, receiver);
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match receiver.recv().await {
+                    Ok(GenerationEvent::Delta { .. }) => break,
+                    Ok(_) => {}
+                    Err(error) => panic!("subscription ended before a delta: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("a delta arrives promptly");
+        (history, receiver)
+    }
+
+    #[tokio::test]
+    async fn a_normal_generation_streams_persists_and_publishes_events() {
+        let first = content_chunk("Hel");
+        let second = content_chunk("lo");
+        let usage = usage_chunk(10, 5);
+        let gateway = ScriptedGateway::ok(vec![first, second, usage, "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-normal", Operation::Normal);
+        generation.render = Some(render_context());
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let text = service.wait("g-normal").await.expect("wait");
+        assert_eq!(text, "Hello");
+        assert_eq!(gateway.streams.load(Ordering::SeqCst), 1);
+
+        let events = sink.events();
+        let kinds: Vec<&str> = events.iter().map(GenerationEvent::kind).collect();
+        assert_eq!(kinds, vec!["started", "delta", "html", "delta", "usage", "html", "done"]);
+        assert_eq!(events[1], GenerationEvent::Delta { text: "Hel".to_string(), reasoning: String::new() });
+        assert_eq!(events[3], GenerationEvent::Delta { text: "lo".to_string(), reasoning: String::new() });
+        match &events[2] {
+            GenerationEvent::Html { html, text, is_final } => {
+                assert_eq!(html, "<p>Hel</p>");
+                assert_eq!(text, "Hel");
+                assert!(!is_final);
+            }
+            other => panic!("expected html, got {other:?}"),
+        }
+        assert_eq!(events[4], GenerationEvent::Usage { usage: TokenUsage { prompt_tokens: 10, completion_tokens: 5, cached_tokens: None } });
+        match &events[5] {
+            GenerationEvent::Html { html, text, is_final } => {
+                assert_eq!(html, "<p>Hello</p>");
+                assert_eq!(text, "Hello");
+                assert!(*is_final);
+            }
+            other => panic!("expected final html, got {other:?}"),
+        }
+        match &events[6] {
+            GenerationEvent::Done { generation_id, status, operation, text, message_index, swipe_id, persisted, message_text, usage, calibration, .. } => {
+                assert_eq!(generation_id, "g-normal");
+                assert_eq!(*status, Phase::Finished);
+                assert_eq!(*operation, Operation::Normal);
+                assert_eq!(text, "Hello");
+                assert_eq!((*message_index, *swipe_id), (Some(1), Some(0)));
+                assert!(*persisted);
+                assert_eq!(message_text.as_deref(), Some("Hello"));
+                assert_eq!(usage.unwrap().prompt_tokens, 10);
+                assert!(calibration.is_none(), "no estimate to calibrate against");
+            }
+            other => panic!("expected done, got {other:?}"),
+        }
+
+        let saved = chats.saved("Story");
+        assert_eq!(saved.messages.len(), 2);
+        let reply = &saved.messages[1];
+        assert_eq!(reply.mes, "Hello");
+        assert_eq!(reply.extra.api.as_deref(), Some("custom"));
+        assert_eq!(reply.extra.model.as_deref(), Some("gpt"));
+        assert_eq!(saved.messages[0].mes, "Hello there", "the existing chat is kept");
+
+        let published = sink.published();
+        assert_eq!(
+            published.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            vec!["generation_started", "message_updated", "message_updated", "generation_done"]
+        );
+        assert_eq!(published[0].1["generation_id"], "g-normal");
+        assert_eq!(published[0].1["operation"], "normal");
+        assert_eq!(published[1].1["is_final"], json!(false));
+        assert_eq!(published[2].1["is_final"], json!(true));
+        assert_eq!(published[2].1["text"], "Hello");
+        assert_eq!(published[3].1["status"], "finished");
+        assert_eq!(published[3].1["aborted"], json!(false));
+        assert_eq!(published[3].1["persisted"], json!(true));
+        assert_eq!(published[3].1["message_index"], 1);
+        assert_eq!(published[3].1["swipe_id"], 0);
+
+        let status = service.status("g-normal").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Finished);
+        assert_eq!(status.snapshot.text, "Hello");
+        assert_eq!(status.character, "Alice");
+        assert_eq!(status.chat.as_deref(), Some("Story"));
+    }
+
+    #[tokio::test]
+    async fn a_mid_stream_gateway_error_fails_without_persisting() {
+        let part = content_chunk("part");
+        let gateway = ScriptedGateway::failing(vec![part], "connection reset");
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("g-fail", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let error = service.wait("g-fail").await.expect_err("a failed generation is not a text");
+        assert!(matches!(error, ApplicationError::InternalError(_)), "got {error:?}");
+
+        let events = sink.events();
+        let kinds: Vec<&str> = events.iter().map(GenerationEvent::kind).collect();
+        assert_eq!(kinds, vec!["started", "delta", "error"]);
+        match &events[2] {
+            GenerationEvent::Error { code, message } => {
+                assert_eq!(code, "upstream_failure");
+                assert!(!message.is_empty());
+            }
+            other => panic!("expected error, got {other:?}"),
+        }
+        assert_eq!(chats.saves(), 0, "nothing is persisted after a failure");
+        let status = service.status("g-fail").expect("status");
+        assert_eq!(status.snapshot.phase, Phase::Failed);
+        assert_eq!(status.snapshot.error.as_ref().map(|error| error.code.as_str()), Some("upstream_failure"));
+        let published = sink.published();
+        assert_eq!(published.last().map(|(name, _)| name.as_str()), Some("generation_done"));
+        assert_eq!(published.last().unwrap().1["status"], "failed");
+        assert_eq!(published.last().unwrap().1["persisted"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn an_invalid_stream_chunk_fails_with_invalid_stream() {
+        let part = content_chunk("x");
+        let gateway = ScriptedGateway::ok(vec![part, "not json".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("g-bad-stream", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert!(service.wait("g-bad-stream").await.is_err());
+        let events = sink.events();
+        let error = events.iter().find_map(|event| match event {
+            GenerationEvent::Error { code, message } => Some((code.as_str(), message.as_str())),
+            _ => None,
+        });
+        assert_eq!(error.map(|(code, _)| code), Some("invalid_stream"));
+        assert!(events.iter().all(|event| !matches!(event, GenerationEvent::Done { .. })), "a failed stream has no done");
+        assert!(gateway.cancels.load(Ordering::SeqCst) >= 1, "the upstream stream is cancelled");
+    }
+
+    #[tokio::test]
+    async fn aborting_mid_stream_keeps_the_partial_reply() {
+        let first = content_chunk("partial");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("g-abort", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let _ = await_first_delta(&service, "g-abort").await;
+        assert_eq!(service.active_ids(), vec!["g-abort".to_string()]);
+        assert!(service.abort("g-abort"), "the running generation is aborted");
+        assert!(!service.abort("g-abort"), "an already aborted generation cannot be aborted again");
+
+        let text = service.wait("g-abort").await.expect("aborted generation keeps its text");
+        assert_eq!(text, "partial");
+        assert!(service.active_ids().is_empty());
+
+        let events = sink.events();
+        let done = events.iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        match done {
+            GenerationEvent::Done { status, text, persisted, message_index, message_text, .. } => {
+                assert_eq!(*status, Phase::Aborted);
+                assert_eq!(text, "partial");
+                assert!(*persisted);
+                assert_eq!(*message_index, Some(1));
+                assert_eq!(message_text.as_deref(), Some("partial"));
+            }
+            other => panic!("expected done, got {other:?}"),
+        }
+        assert!(events.iter().all(|event| !matches!(event, GenerationEvent::Error { .. })), "a user stop is not an error");
+        let saved = chats.saved("Story");
+        assert_eq!(saved.messages.len(), 2);
+        assert_eq!(saved.messages[1].mes, "partial");
+        let published = sink.published();
+        assert_eq!(published.last().map(|(name, _)| name.as_str()), Some("generation_done"));
+        assert_eq!(published.last().unwrap().1["status"], "aborted");
+        assert_eq!(published.last().unwrap().1["aborted"], json!(true));
+    }
+
+    #[tokio::test]
+    async fn abort_active_aborts_the_running_generation() {
+        let first = content_chunk("half");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(Arc::clone(&gateway) as Arc<dyn CompletionGateway>, Arc::clone(&chats), settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        assert_eq!(service.abort_active(), None, "nothing is running");
+        service.start(request("g-active", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        let _ = await_first_delta(&service, "g-active").await;
+        assert_eq!(service.abort_active(), Some("g-active".to_string()));
+        assert_eq!(service.wait("g-active").await.expect("wait"), "half");
+        assert_eq!(service.abort_active(), None, "the generation ended");
+        assert_eq!(chats.saved("Story").messages[1].mes, "half");
+    }
+
+    #[tokio::test]
+    async fn a_late_subscriber_replays_every_frame_including_done() {
+        let hello = content_chunk("Hello");
+        let usage = usage_chunk(3, 2);
+        let gateway = ScriptedGateway::ok(vec![hello, usage, "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+        let mut generation = request("g-replay", Operation::Normal);
+        generation.render = Some(render_context());
+
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-replay").await.expect("wait"), "Hello");
+
+        let (history, mut receiver) = service.subscribe("g-replay").expect("finished generation stays subscribable");
+        assert_eq!(history, sink.events(), "the replay is exactly what was emitted");
+        assert!(matches!(history.first(), Some(GenerationEvent::Started { .. })));
+        assert!(matches!(history.last(), Some(GenerationEvent::Done { .. })));
+        assert!(history.iter().any(|event| matches!(event, GenerationEvent::Usage { .. })));
+        assert!(history.iter().any(|event| matches!(event, GenerationEvent::Html { is_final: true, .. })));
+        assert!(receiver.try_recv().is_err(), "nothing arrives live after done");
+        assert!(service.subscribe("g-unknown").is_none());
+        assert!(matches!(service.wait("g-unknown").await, Err(ApplicationError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn macro_variables_are_saved_to_chat_metadata_and_settings() {
+        let done_chunk = content_chunk("Done");
+        let gateway = ScriptedGateway::ok(vec![done_chunk, "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, settings_repo) = settings_with(json!({
+            "extension_settings": { "variables": { "global": { "keep": 1 } } }
+        }))
+        .await;
+        let service = service(gateway, Arc::clone(&chats), settings);
+
+        let mut global = BTreeMap::new();
+        global.insert("keep".to_string(), json!(1));
+        let macros = MacroService::shared(macro_env(global));
+        assert_eq!(macros.expand("{{setvar::hp::10}}{{setglobalvar::gold::3}}", None), "");
+
+        let mut generation = request("g-vars", Operation::Normal);
+        generation.macros = Some(macros);
+        let sink = Arc::new(CollectingSink::default());
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-vars").await.expect("wait"), "Done");
+
+        let saved = chats.saved("Story");
+        assert_eq!(saved.messages.last().expect("reply").mes, "Done");
+        assert_eq!(saved.chat_metadata.variables.get("hp"), Some(&json!("10")));
+        assert_eq!(chats.variables_writes(), vec![json!({ "hp": "10" })]);
+
+        let document = settings_repo.document().await;
+        assert_eq!(document.pointer("/extension_settings/variables/global/gold"), Some(&json!("3")));
+        assert_eq!(document.pointer("/extension_settings/variables/global/keep"), Some(&json!(1)));
+    }
+
+    #[tokio::test]
+    async fn api_usage_updates_token_calibration_for_a_url_connection_key() {
+        let url = "https://api.example.com/v1";
+        let key = format!("custom|gpt|{url}");
+        let hi = content_chunk("Hi");
+        let usage = usage_chunk(150, 10);
+        let gateway = ScriptedGateway::ok(vec![hi, usage, "[DONE]".to_string()]);
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, settings_repo) = settings_with(json!({ "custom_model": "gpt", "custom_url": url })).await;
+        let service = service(gateway, chats, settings);
+
+        let mut generation = request("g-calibration", Operation::Normal);
+        generation.prepared.connection_key = key.clone();
+        generation.estimated_prompt_tokens = 100;
+        let sink = Arc::new(CollectingSink::default());
+        service.start(generation, Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("start");
+        assert_eq!(service.wait("g-calibration").await.expect("wait"), "Hi");
+
+        let document = settings_repo.document().await;
+        let table = document.pointer("/xTauritavern/tokenCalibration").and_then(Value::as_object).expect("calibration table");
+        let entry = table.get(&key).expect("entry under the connection key with slashes");
+        assert_eq!(entry["ratio"], json!(1.5));
+        assert_eq!(entry["samples"], json!(1));
+
+        let done = sink.events().into_iter().find(|event| matches!(event, GenerationEvent::Done { .. })).expect("done frame");
+        match &done {
+            GenerationEvent::Done { calibration, .. } => {
+                assert_eq!(calibration, &Some(CalibrationReport { applied: 1.0, updated: 1.5, samples: 1 }));
+            }
+            other => panic!("expected done, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn branch_creates_a_new_chat_up_to_the_given_index() {
+        let gateway = ScriptedGateway::ok(Vec::new());
+        let mut chat = sample_chat();
+        chat.messages.push(ChatMessage::character("Alice", "Second reply."));
+        let chats = MemoryChats::of(vec![chat]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, Arc::clone(&chats), settings);
+
+        let name = service.branch("Alice", "Story", Some(1), None).await.expect("branch");
+        assert_eq!(name, "Story - Branch #1");
+        let branch = chats.saved("Story - Branch #1");
+        assert_eq!(branch.file_name.as_deref(), Some("Story - Branch #1"));
+        assert_eq!(branch.messages.len(), 2);
+        assert_eq!(branch.messages[1].mes, "Second reply.");
+        assert_eq!(branch.chat_metadata.additional.get("main_chat"), Some(&json!("Story")));
+
+        let source = chats.saved("Story");
+        assert_eq!(source.messages[1].extra.additional.get("branches"), Some(&json!(["Story - Branch #1"])));
+
+        let second = service.branch("Alice", "Story", Some(0), None).await.expect("second branch");
+        assert_eq!(second, "Story - Branch #2");
+        let second_branch = chats.saved("Story - Branch #2");
+        assert_eq!(second_branch.messages.len(), 1);
+        assert_eq!(second_branch.messages[0].mes, "Hello there");
+    }
+
+    #[tokio::test]
+    async fn a_second_generation_on_the_same_chat_conflicts() {
+        let first = content_chunk("one");
+        let gateway = BlockingGateway::new(first.as_str());
+        let chats = MemoryChats::of(vec![sample_chat()]);
+        let (settings, _) = settings_with(json!({})).await;
+        let service = service(gateway, chats, settings);
+        let sink = Arc::new(CollectingSink::default());
+
+        service.start(request("g-one", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>).expect("first starts");
+        let error = service
+            .start(request("g-two", Operation::Normal), Arc::clone(&sink) as Arc<dyn GenerationSink>)
+            .expect_err("the same chat cannot run two generations");
+        assert!(matches!(error, ApplicationError::Conflict(_)));
+        let _ = await_first_delta(&service, "g-one").await;
+        assert!(service.abort_active().is_some());
+        assert_eq!(service.wait("g-one").await.expect("wait"), "one");
+    }
 }
