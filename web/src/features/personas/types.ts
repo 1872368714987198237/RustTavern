@@ -1,16 +1,16 @@
 import { z } from 'zod';
 import { isApiError } from '@/shared/api';
+import type {
+  PersonaSummary as GeneratedPersonaSummary,
+  SettingsResponse as GeneratedSettingsResponse,
+} from '@/generated';
 
-export interface PersonaSummary {
-  avatar: string;
-  name: string;
-}
+export type PersonaSummary = GeneratedPersonaSummary;
 
-export interface SettingsResponse {
+export type SettingsResponse = Omit<GeneratedSettingsResponse, 'rusttavern' | 'sillytavern'> & {
   rusttavern: Record<string, unknown>;
-  sillytavern: Record<string, unknown>;
-  revision: { hash_algorithm: string; settings_hash: string };
-}
+  sillytavern: unknown;
+};
 
 export interface PersonaDescriptor {
   description: string;

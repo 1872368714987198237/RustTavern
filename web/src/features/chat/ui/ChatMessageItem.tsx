@@ -6,6 +6,8 @@ import { Button, IconButton, MessageBubble, Pill } from '@/shared/ui';
 import { splitRenderedHtml, type HtmlSegment } from '../lib/htmlBlocks';
 import { useRenderedMessage } from '../model/useChatQueries';
 import { MessageActionsMenu } from './MessageActionsMenu';
+import { ReasoningPanel } from './ReasoningPanel';
+import { RenderedHtml } from './RenderedHtml';
 
 export interface HtmlBlockRenderProps {
   html: string;
@@ -85,16 +87,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
 }: ChatMessageItemProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.mes);
-  const rendered = useRenderedMessage({
-    character,
-    chat: chatFileName,
-    index,
-    message,
-    isFirst,
-    depth,
-    userName,
-    preset,
-  });
+  const rendered = useRenderedMessage({ character, chat: chatFileName, index, message, isFirst, depth, userName, preset });
 
   const side = message.is_user ? 'right' : 'left';
   const swipes = messageSwipes(message);
@@ -102,6 +95,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const showSwipes = isLastAssistant && !message.is_user && !message.is_system;
   const name = message.name || (message.is_user ? (userName ?? '你') : character);
   const segments = rendered.data?.html ? splitRenderedHtml(rendered.data.html) : null;
+  const reasoning = !message.is_user ? message.extra?.reasoning?.trim() : '';
+  const tokenCount = message.extra?.token_count;
 
   async function saveEdit() {
     if (!actions?.onSaveMessage) {
@@ -131,12 +126,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             className="w-full resize-y rounded-xl border border-line bg-black/30 p-2 text-sm text-fg outline-none focus:border-accent"
           />
           <div className="mt-2 flex justify-end gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={actionsDisabled}
-              onClick={() => setEditing(false)}
-            >
+            <Button size="sm" variant="ghost" disabled={actionsDisabled} onClick={() => setEditing(false)}>
               取消
             </Button>
             <Button
@@ -154,6 +144,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           name={name}
           tag={message.is_system ? '已隐藏' : undefined}
         >
+          {reasoning ? <ReasoningPanel reasoning={reasoning} className="mb-2" /> : null}
           {segments ? (
             segments.map((segment, segmentIndex) =>
               segment.kind === 'statusbar' ? (
@@ -164,10 +155,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   renderHtmlBlock={renderHtmlBlock}
                 />
               ) : (
-                <div
+                <RenderedHtml
                   key={`html-${segmentIndex}`}
                   className="contents"
-                  dangerouslySetInnerHTML={{ __html: segment.content }}
+                  html={segment.content}
                 />
               ),
             )
@@ -192,6 +183,11 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           {message.is_system && message.is_user ? (
             <Pill size="xs" tone="rose">
               已隐藏
+            </Pill>
+          ) : null}
+          {typeof tokenCount === 'number' ? (
+            <Pill size="xs" tone="neutral">
+              {tokenCount} tokens
             </Pill>
           ) : null}
           <MessageActionsMenu

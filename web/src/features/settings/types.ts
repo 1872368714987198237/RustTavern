@@ -1,16 +1,16 @@
 import { z } from 'zod';
 import { isApiError } from '@/shared/api';
+import type {
+  SettingsResponse as GeneratedSettingsResponse,
+  VariablesResponse as GeneratedVariablesResponse,
+} from '@/generated';
 
-export interface SettingsResponse {
+export type SettingsResponse = Omit<GeneratedSettingsResponse, 'rusttavern' | 'sillytavern'> & {
   rusttavern: Record<string, unknown>;
-  sillytavern: Record<string, unknown>;
-  revision: { hash_algorithm: string; settings_hash: string };
-}
+  sillytavern: unknown;
+};
 
-export interface VariablesResponse {
-  local: Record<string, unknown>;
-  global: Record<string, unknown>;
-}
+export type VariablesResponse = GeneratedVariablesResponse;
 
 export const DEFAULT_CONTINUE_NUDGE_PROMPT =
   '[Continue your last message without repeating its original content.]';

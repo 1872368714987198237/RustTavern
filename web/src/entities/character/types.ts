@@ -1,57 +1,46 @@
 /**
- * Character card contracts mirroring `/api/v1/characters` (snake_case Rust DTOs).
+ * Character card contracts derived from the Rust `ts-rs` DTOs in
+ * `web/src/generated/` (`CharacterDto`, `UpdateCharacterDto`, …).
  *
- * List entries are shallow: they carry name, avatar, tags and creator notes but
- * omit the heavy description / greeting fields until the full card is fetched.
+ * List entries are shallow: the API still returns every DTO field, but the
+ * heavy description / greeting strings are empty until the full card is read.
  */
 
-export interface CharacterSummary {
-  name: string;
-  avatar: string;
-  tags: string[];
-  creator?: string;
-  creator_notes?: string;
-  first_mes?: string;
-  description?: string;
-  character_version?: string;
-  fav?: boolean;
-  shallow?: boolean;
-}
+import type {
+  CharacterDto,
+  DeletedCharacterResponse,
+  UpdateCharacterDto,
+} from '@/generated';
 
-export interface Character extends CharacterSummary {
-  description: string;
-  personality: string;
-  scenario: string;
-  first_mes: string;
-  mes_example: string;
-  creator_notes: string;
-  system_prompt: string;
-  post_history_instructions: string;
-  alternate_greetings: string[];
-  creator: string;
-  character_version: string;
-  extensions: Record<string, unknown> | null;
-}
+export type CharacterSummary = Pick<CharacterDto, 'name' | 'avatar' | 'tags'> &
+  Partial<Omit<CharacterDto, 'name' | 'avatar' | 'tags'>>;
+
+export type Character = CharacterSummary &
+  Pick<
+    CharacterDto,
+    | 'description'
+    | 'personality'
+    | 'scenario'
+    | 'first_mes'
+    | 'mes_example'
+    | 'creator_notes'
+    | 'system_prompt'
+    | 'post_history_instructions'
+    | 'alternate_greetings'
+    | 'creator'
+    | 'character_version'
+    | 'extensions'
+  >;
 
 /** Editable subset accepted by `PUT /api/v1/characters/{name}`. */
-export interface CharacterUpdate {
-  name?: string;
-  description?: string;
-  personality?: string;
-  scenario?: string;
-  first_mes?: string;
-  creator_notes?: string;
-  tags?: string[];
-}
+export type CharacterUpdate = UpdateCharacterDto;
 
 /** Body of `POST /api/v1/characters/import`. */
 export type CharacterImportPayload =
   | { format: 'json'; file_name: string; card: Record<string, unknown> }
   | { format: 'png'; file_name: string; data_base64: string };
 
-export interface CharacterDeleteResult {
-  deleted: boolean;
-}
+export type CharacterDeleteResult = DeletedCharacterResponse;
 
 /** Character artwork is served by the Rust host under `/characters/{avatar}`. */
 export function characterAvatarUrl(avatar: string | null | undefined): string | null {

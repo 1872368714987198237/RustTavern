@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, type ComponentType, type ReactNode } from 'react';
 import { Spinner } from '@/shared/ui/Button';
 import { useUiStore } from '@/shared/model/uiStore';
 import { AppProviders } from '@/app/providers/AppProviders';
-import { DEFAULT_ROUTE, matchRoute, useRoute, type PageProps, type Section } from '@/app/router';
+import { DEFAULT_ROUTE, matchRoute, useRoute, type Section } from '@/app/router';
 import { AppShell, type ShellList } from '@/app/layout/AppShell';
+import { installHostGlobals } from '@/features/statusbar';
 import { ChatListPanel } from '@/pages/chat/ChatListPanel';
-import { ChatPage } from '@/pages/ChatPage';
+import { ChatPage } from '@/pages/chat/ChatPage';
 
 const CharactersPage = lazy(() => import('@/pages/CharactersPage'));
 const StudioPage = lazy(() => import('@/pages/StudioPage'));
@@ -13,7 +14,7 @@ const ConnectionsPage = lazy(() => import('@/pages/ConnectionsPage'));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 
 /** Route-level pages. Only Chat is eager; it is the landing screen. */
-const PAGES: Record<Section, ComponentType<PageProps>> = {
+const PAGES: Record<Section, ComponentType> = {
   chat: ChatPage,
   characters: CharactersPage,
   studio: StudioPage,
@@ -21,9 +22,17 @@ const PAGES: Record<Section, ComponentType<PageProps>> = {
   settings: SettingsPage,
 };
 
+let hostGlobalsInstalled = false;
+
+function ensureHostGlobals(): void {
+  if (hostGlobalsInstalled) return;
+  hostGlobalsInstalled = true;
+  installHostGlobals();
+}
+
 /** The middle column of each section; `undefined` gives the page the full width. */
-function sectionList(section: Section): ShellList | undefined {
-  return section === 'chat' ? { title: '聊天', content: <ChatListPanel /> } : undefined;
+function sectionList(section: Section, list: ReactNode): ShellList | undefined {
+  return section === 'chat' ? { title: '聊天', content: list } : undefined;
 }
 
 function PageFallback() {
@@ -47,15 +56,16 @@ function Root() {
 
   const Page = PAGES[route.section];
   return (
-    <AppShell list={sectionList(route.section)}>
+    <AppShell list={sectionList(route.section, <ChatListPanel />)}>
       <Suspense fallback={<PageFallback />}>
-        <Page route={route} />
+        <Page />
       </Suspense>
     </AppShell>
   );
 }
 
 export function App() {
+  ensureHostGlobals();
   return (
     <AppProviders>
       <Root />

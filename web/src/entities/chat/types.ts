@@ -1,69 +1,62 @@
 /**
- * Chat domain types and `/api/v1` contract DTOs (snake_case, matching Rust).
+ * Chat domain types and `/api/v1` contract DTOs derived from the Rust
+ * `ts-rs` exports in `web/src/generated/`.
  * Rendering, Markdown and regex run on the Rust backend; these types only
  * describe what comes back over the wire and tiny pure helpers over it.
  */
 
-export interface MessageExtra {
-  api?: string;
-  model?: string;
-  reasoning?: string;
-  reasoning_duration?: number;
-  token_count?: number;
-  isSmallSys?: boolean;
-  gen_started?: string;
-  gen_finished?: string;
-  swipe_id?: number;
-  swipes?: string[];
-  swipe_info?: unknown[];
-  title?: string;
-  force_avatar?: string;
-  [key: string]: unknown;
-}
+import type {
+  AssembleBody,
+  AssembleResponse,
+  ChatDto,
+  ChatMessageDto,
+  ChatSearchResultDto,
+  Effect,
+  ExecuteResponse,
+  ExecutionResult,
+  GenerationAbortResponse,
+  GenerationBranchRequest as GeneratedGenerationBranchRequest,
+  GenerationBranchResponse,
+  GenerationStartRequest as GeneratedGenerationStartRequest,
+  GenerationStartResponse,
+  JsonValue,
+  MessageExtraDto,
+  Operation,
+  OutgoingMessage,
+  SlashExecuteRequest as GeneratedSlashExecuteRequest,
+} from '@/generated';
 
-export interface ChatMessage {
-  name: string;
-  is_user: boolean;
-  is_system: boolean;
-  send_date: string;
-  mes: string;
-  swipe_id?: number;
-  swipes?: string[];
-  swipe_info?: unknown[];
+export type MessageExtra = MessageExtraDto;
+
+export type ChatMessage = Pick<
+  ChatMessageDto,
+  'name' | 'is_user' | 'is_system' | 'send_date' | 'mes'
+> & {
   extra?: MessageExtra;
+  swipe_id?: number;
+  swipes?: string[];
+  swipe_info?: unknown[];
   [key: string]: unknown;
-}
+};
 
-export interface ChatMetadata {
-  variables?: Record<string, unknown>;
-  [key: string]: unknown;
-}
+export type ChatMetadata = JsonValue;
 
-export interface Chat {
-  user_name: string;
-  character_name: string;
-  create_date: string;
-  chat_metadata: ChatMetadata;
-  messages: ChatMessage[];
+export type Chat = Omit<ChatDto, 'messages' | 'file_name' | 'chat_id' | 'message_count'> & {
   file_name?: string;
   chat_id?: number;
   message_count?: number;
-  [key: string]: unknown;
-}
+  messages: ChatMessage[];
+};
 
 /** `ChatSearchResultDto`; alternates (`last_message*`) cover CharacterChatDto. */
-export interface ChatSummary {
-  character_name: string;
-  file_name: string;
-  message_count: number;
-  file_size?: number;
-  preview?: string;
-  date?: number;
-  last_message?: string;
-  last_message_date?: number;
-  chat_id?: string | null;
-  chat_metadata?: unknown;
-}
+export type ChatSummary = Pick<
+  ChatSearchResultDto,
+  'character_name' | 'file_name' | 'message_count'
+> &
+  Partial<Omit<ChatSearchResultDto, 'character_name' | 'file_name' | 'message_count'>> & {
+    last_message?: string;
+    last_message_date?: number;
+  };
 
 export function chatSummaryPreview(summary: ChatSummary): string {
   return summary.preview ?? summary.last_message ?? '';
@@ -131,44 +124,10 @@ export function isMessageHidden(message: ChatMessage): boolean {
 
 /* ── Slash commands ─────────────────────────────────────────────────────── */
 
-export interface SlashEffect {
-  kind: string;
-  severity?: string;
-  title?: string | null;
-  text?: string;
-  [key: string]: unknown;
-}
-
-export interface SlashExecutionResult {
-  pipe: string;
-  is_error: boolean;
-  error_message?: string | null;
-  is_aborted?: boolean;
-  abort_reason?: string | null;
-  commands?: string[];
-  skipped?: string[];
-  warnings?: string[];
-  effects?: SlashEffect[];
-}
-
-export interface SlashExecuteResponse {
-  result: SlashExecutionResult;
-  preview?: unknown;
-  chat?: Chat;
-}
-
-export interface SlashExecuteRequest {
-  character?: string;
-  chat?: string;
-  user_name?: string;
-  preset?: string;
-  command?: string;
-  name?: string;
-  args?: string;
-  source?: 'chat_input' | 'message';
-  message_index?: number;
-  dry_run?: boolean;
-}
+export type SlashEffect = Effect;
+export type SlashExecutionResult = ExecutionResult;
+export type SlashExecuteResponse = ExecuteResponse;
+export type SlashExecuteRequest = GeneratedSlashExecuteRequest;
 
 /* ── Prompt assembly ────────────────────────────────────────────────────── */
 
@@ -180,34 +139,30 @@ export type PromptGenerationType =
   | 'regenerate'
   | 'quiet';
 
-export interface PromptAssembleRequest {
-  character?: string;
-  chat?: string;
-  user_name?: string;
-  preset?: string;
-  generation_type?: PromptGenerationType;
-  messages?: { role: string; content: string; name?: string }[];
-  max_context?: number;
-  max_reply?: number;
-}
+export type PromptAssembleRequest = AssembleBody;
 
-export interface AssembledPromptMessage {
-  role: string;
-  content: string;
+export type AssembledPromptMessage = Omit<OutgoingMessage, 'name'> & {
   name?: string | null;
   source?: string;
-}
+};
 
-export interface PromptAssembleResult {
+export type PromptAssembleResult = Omit<AssembleResponse, 'messages'> & {
   messages: AssembledPromptMessage[];
-  total_tokens: number;
-  budget_left: number;
-  history_sent?: number;
-  history_dropped?: number;
-  token_counts?: Record<string, number>;
-  parts?: string[];
-  counting?: string;
-  preset?: string;
-  generation_type?: string;
-  calibration?: { ratio: number; samples: number };
-}
+};
+
+/* ── Generation ─────────────────────────────────────────────────────────── */
+
+export type GenerationOperation = Operation;
+
+export type GenerationStartRequest = GeneratedGenerationStartRequest & {
+  character: string;
+  operation?: GenerationOperation;
+};
+
+export type GenerationStartResult = GenerationStartResponse;
+
+export type GenerationAbortResult = GenerationAbortResponse;
+
+export type GenerationBranchRequest = GeneratedGenerationBranchRequest;
+
+export type GenerationBranchResult = GenerationBranchResponse;

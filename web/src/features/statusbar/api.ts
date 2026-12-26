@@ -8,12 +8,16 @@
  */
 
 import {
+  INVOKE_HEADER,
+  INVOKE_VALUE,
+  buildUrl,
   del,
   get,
   patch,
   pathSegment,
   post,
   put,
+  toApiError,
   type RequestOptions,
 } from '@/shared/api/client';
 import type { JsonObject } from './lib/types';
@@ -125,5 +129,43 @@ export const replaceCharacterApi = (name: string, payload: JsonObject): Promise<
 
 export const deleteCharacterApi = (name: string, deleteChats = false): Promise<void> =>
   del<void>(`/characters/${pathSegment(name)}`, { query: { delete_chats: deleteChats ? 1 : undefined } });
+
+/* ── Form uploads (raw character/chat/preset/worldbook/regex imports) ───── */
+
+async function postForm(path: string, form: FormData): Promise<Response> {
+  const response = await fetch(buildUrl(path), {
+    method: 'POST',
+    headers: { [INVOKE_HEADER]: INVOKE_VALUE },
+    body: form,
+  });
+  if (!response.ok) throw await toApiError(response);
+  return response;
+}
+
+function textForm(filename: string, content: string): FormData {
+  const form = new FormData();
+  form.set('filename', filename);
+  form.set('content', content);
+  return form;
+}
+
+export const importRawCharacterApi = (filename: string, content: Blob): Promise<Response> => {
+  const form = new FormData();
+  form.set('filename', filename);
+  form.set('file', content, filename);
+  return postForm('/import/character', form);
+};
+
+export const importRawChatApi = (filename: string, content: string): Promise<Response> =>
+  postForm('/import/chat', textForm(filename, content));
+
+export const importRawPresetApi = (filename: string, content: string): Promise<Response> =>
+  postForm('/import/preset', textForm(filename, content));
+
+export const importRawWorldbookApi = (filename: string, content: string): Promise<Response> =>
+  postForm('/import/worldbook', textForm(filename, content));
+
+export const importRawTavernRegexApi = (filename: string, content: string): Promise<Response> =>
+  postForm('/import/regex', textForm(filename, content));
 
 export type { RequestOptions, ChatMessageDto, ChatDto };

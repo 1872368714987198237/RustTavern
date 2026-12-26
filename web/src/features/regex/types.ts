@@ -1,50 +1,37 @@
 import { z } from 'zod';
 import { isApiError } from '@/shared/api';
+import type {
+  RegexApplyRequest as GeneratedRegexApplyRequest,
+  RegexApplyResponse as GeneratedRegexApplyResponse,
+  RegexPlacementName,
+  RegexSourceCounts,
+  RegexTargetName,
+  ScriptRun as GeneratedScriptRun,
+  SettingsResponse as GeneratedSettingsResponse,
+} from '@/generated';
 
-export type RegexPlacement = 'ai_output' | 'user_input' | 'slash_command' | 'world_info' | 'reasoning';
-export type RegexTarget = 'display' | 'prompt' | 'edit';
+export type RegexPlacement = RegexPlacementName;
+export type RegexTarget = RegexTargetName;
 
-export interface RegexApplyRequest {
-  text: string;
-  placement: RegexPlacement;
-  target: RegexTarget;
-  depth?: number;
-  streaming?: boolean;
-  character?: string;
-  user_name?: string;
-  preset?: string;
-}
-
-export interface RegexSourceCounts {
-  global: number;
-  preset: number;
-  character: number;
-}
-
-interface ScriptRunBase {
-  id?: string;
-  name: string;
-}
+export type RegexApplyRequest = GeneratedRegexApplyRequest;
+export type { RegexSourceCounts };
 
 export type ScriptRun =
-  | (ScriptRunBase & { state: 'applied'; detail: { replacements: number } })
-  | (ScriptRunBase & { state: 'unmatched' })
-  | (ScriptRunBase & { state: 'not_active'; detail: { reason: string } })
-  | (ScriptRunBase & { state: 'failed'; detail: { message: string } });
+  | Extract<GeneratedScriptRun, { state: 'applied' }>
+  | Extract<GeneratedScriptRun, { state: 'unmatched' }>
+  | (Omit<Extract<GeneratedScriptRun, { state: 'not_active' }>, 'detail'> & {
+      detail: { reason: string };
+    })
+  | Extract<GeneratedScriptRun, { state: 'failed' }>;
 
-export interface RegexApplyResponse {
-  text: string;
-  changed: boolean;
+export type RegexApplyResponse = Omit<GeneratedRegexApplyResponse, 'runs'> & {
   runs: ScriptRun[];
-  sources: RegexSourceCounts;
-  malformed: number;
-}
+};
 
-export interface SettingsResponse {
+export type SettingsResponse = Omit<GeneratedSettingsResponse, 'rusttavern' | 'sillytavern'> & {
   rusttavern: Record<string, unknown>;
-  sillytavern: Record<string, unknown>;
-  revision: { hash_algorithm: string; settings_hash: string };
-}
+  sillytavern: unknown;
+};
 
 /** Metadata of one stored global regex script; pattern and replacement text stay on the server. */
 export interface RegexRuleSummary {

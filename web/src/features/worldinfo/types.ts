@@ -1,8 +1,9 @@
+import type { WorldInfoSummary as GeneratedWorldInfoSummary } from '@/generated';
+
 /** World info summary as returned by `GET /api/v1/worldinfo`. */
-export interface WorldInfoSummary {
-  name: string;
+export type WorldInfoSummary = GeneratedWorldInfoSummary & {
   entryCount?: number;
-}
+};
 
 /** Editable fields of one lorebook entry; unknown stored fields live in `raw`. */
 export interface WorldInfoEntry {

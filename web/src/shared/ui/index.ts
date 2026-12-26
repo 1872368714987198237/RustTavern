@@ -17,6 +17,8 @@ export { MessageBubble } from './MessageBubble';
 export type { MessageBubbleProps, MessageSide } from './MessageBubble';
 export { Modal } from './Modal';
 export type { ModalProps } from './Modal';
+export { PageFrame } from './PageFrame';
+export type { PageFrameProps } from './PageFrame';
 export { Pill } from './Pill';
 export type { PillProps, PillSize, PillTone } from './Pill';
 export { PortraitArt } from './PortraitArt';

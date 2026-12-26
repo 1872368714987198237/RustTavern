@@ -1,47 +1,53 @@
 /**
  * Chat feature endpoint wrappers (`docs/api/v1.md`).
  * Every HTTP call goes through `@/shared/api`; no component touches fetch.
+ * Wire types come from the Rust `ts-rs` exports (`@/generated`).
  */
 
 import { buildUrl, del, get, pathSegment, post, put } from '@/shared/api';
 import type {
   Chat,
+  ChatMessage,
   ChatSummary,
+  GenerationAbortResult,
+  GenerationBranchRequest,
+  GenerationBranchResult,
+  GenerationOperation,
+  GenerationStartRequest,
+  GenerationStartResult,
   PromptAssembleRequest,
   PromptAssembleResult,
   SlashExecuteRequest,
   SlashExecuteResponse,
 } from '@/entities/chat';
+import type {
+  Calibration,
+  CreateChatRequest as GeneratedCreateChatRequest,
+  CreateChatResponse,
+  DeletedChatResponse,
+  RegexPlacementName,
+  RenderRequestDto,
+  RenderResponse,
+  SaveChatRequest as GeneratedSaveChatRequest,
+  SavedChatResponse,
+  ScriptRun,
+} from '@/generated';
 
 /* ── Chats ──────────────────────────────────────────────────────────────── */
 
-export interface CreateChatRequest {
-  file_name?: string;
-  user_name?: string;
-  greeting?: string;
-  messages?: Chat['messages'];
-}
+export type CreateChatRequest = Omit<GeneratedCreateChatRequest, 'messages'> & {
+  messages?: ChatMessage[] | null;
+};
 
-export interface CreateChatResult {
-  file_name: string;
-  chat: Chat;
-}
+export type CreateChatResult = Omit<CreateChatResponse, 'chat'> & { chat: Chat };
 
-export interface SaveChatRequest {
-  user_name?: string;
-  create_date?: string;
+export type SaveChatRequest = Omit<GeneratedSaveChatRequest, 'messages' | 'chat_metadata'> & {
   chat_metadata?: Chat['chat_metadata'];
-  messages?: Chat['messages'];
-}
+  messages?: ChatMessage[] | null;
+};
 
-export interface SaveChatResult {
-  saved: boolean;
-  file_name: string;
-}
-
-export interface DeleteChatResult {
-  deleted: boolean;
-}
+export type SaveChatResult = SavedChatResponse;
+export type DeleteChatResult = DeletedChatResponse;
 
 export function listChats(character?: string, signal?: AbortSignal): Promise<ChatSummary[]> {
   return get<ChatSummary[]>('/chats', { query: { character }, signal });
@@ -65,39 +71,10 @@ export function deleteChat(character: string, fileName: string): Promise<DeleteC
 
 /* ── Render ─────────────────────────────────────────────────────────────── */
 
-export type RenderPlacement = 'user_input' | 'ai_output' | 'slash_command' | 'world_info' | 'reasoning';
-
-export interface RenderRequest {
-  text: string;
-  placement: RenderPlacement;
-  depth?: number;
-  streaming?: boolean;
-  character?: string;
-  chat?: string;
-  user_name?: string;
-  preset?: string;
-  author_name?: string;
-  is_first?: boolean;
-  is_system?: boolean;
-}
-
-export interface RenderScriptRun {
-  id?: string;
-  name?: string;
-  state: string;
-  detail?: Record<string, unknown>;
-  message?: string;
-}
-
-export interface RenderResult {
-  html: string;
-  text: string;
-  changed: boolean;
-  runs: RenderScriptRun[];
-  sources?: { global?: number; preset?: number; character?: number };
-  malformed: number;
-  rules_applied: boolean;
-}
+export type RenderPlacement = RegexPlacementName;
+export type RenderRequest = RenderRequestDto;
+export type RenderScriptRun = ScriptRun;
+export type RenderResult = RenderResponse;
 
 export function renderMessage(request: RenderRequest, signal?: AbortSignal): Promise<RenderResult> {
   return post<RenderResult>('/render', request, { signal });
@@ -105,51 +82,15 @@ export function renderMessage(request: RenderRequest, signal?: AbortSignal): Pro
 
 /* ── Generation ─────────────────────────────────────────────────────────── */
 
-export type GenerationOperation = 'normal' | 'swipe' | 'continue' | 'impersonate' | 'regenerate';
-
-export interface GenerationStartRequest {
-  character: string;
-  chat?: string;
-  user_name?: string;
-  preset?: string;
-  operation?: GenerationOperation;
-  text?: string;
-  quiet_prompt?: string;
-  max_context?: number;
-  max_reply?: number;
-  stream_id?: string;
-}
-
-export interface Calibration {
-  ratio: number;
-  samples: number;
-}
-
-export interface GenerationStartResult {
-  generation_id: string;
-  stream_id: string;
-  operation: GenerationOperation;
-  status: string;
-  estimated_prompt_tokens: number;
-  calibration: Calibration;
-}
-
-export interface GenerationAbortResult {
-  aborted: boolean;
-  generation_id: string | null;
-}
-
-export interface GenerationBranchRequest {
-  character: string;
-  chat: string;
-  upto?: number;
-  swipe_id?: number;
-}
-
-export interface GenerationBranchResult {
-  /** File name of the newly created branch chat. */
-  chat: string;
-}
+export type {
+  Calibration,
+  GenerationAbortResult,
+  GenerationBranchRequest,
+  GenerationBranchResult,
+  GenerationOperation,
+  GenerationStartRequest,
+  GenerationStartResult,
+};
 
 export function startGeneration(
   request: GenerationStartRequest,
@@ -187,4 +128,3 @@ export function assemblePrompt(
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '未知错误';
 }
-
