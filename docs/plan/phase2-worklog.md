@@ -194,3 +194,17 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
 - **Wave D（`3d72bab`）**：GLM-5.4 升级 Windows 纯 Rust `egui` 桌面客户端（快切模型、原生骰子/状态回滚/工具环侧栏、待回应事件栏、工具卡、语法高亮与本地 `rusttavern` 一键拉起，46 项单测全绿、0 clippy 警告）；同步升级 Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端（快切底栏、原生骰子/状态底栏、待回应事件栏、工具卡与 `NsdManager` + `/24` 局域网自动发现，核验零 `android.webkit` 导入）。
 - **最终真机与视觉收官（`8d99e1e`）**：真服务器 `/api/v1` 实机冒烟 **98 / 98 全绿**；内置浏览器全流程实机验收 **0 控制台报错 / 0 页面报错 / 0 `unload` 警告**，验证 21 点结算实时入队「让 TA 回应」与 D&D 骰子盘 + 实时状态同步，并由 GLM-5.4 视觉架构师修复 1280×712 下的顶栏与底部停靠栏排版重叠后二次截图确认零遮挡。
 
+### Phase 5（B/S + Thin-Client 收官，`v2.2.0`）✅
+
+- **数据兼容与导入**：保持 100% SillyTavern 数据兼容；新增 `POST /api/v1/import/cherry-studio`，支持 Cherry Studio v1.x / v0.x / 单文件 / Markdown 导入并保留推理内容，WebUI 提供 dry-run 预览模态框。
+- **多端无冲突同步**：引入 `X-RT-Client-Id` 客户端标识与无冲突 `PATCH /api/v1/settings`；`/api/v1/events` SSE 以 `id: <revision>` 推送 `resource_changed`，支持 `resync`，前端展示克制的远端更新横幅。旧版自动更新器错误弹窗已移除。
+- **冷备份与可视化回滚**：`/api/v1/backups*` 提供冷备份列表/创建/恢复，恢复采用原子替换并在恢复前生成安全快照；WebUI、GPUI 桌面端与 Android 端均提供「冷备份」抽屉。
+- **稳定性修复**：修复移动端输入法全选删除导致的输入锁死，并补充回归测试。
+- **可控自动重试**：`rusttavern_auto_retry` 支持 CJK 感知 `min_tokens`、`max_retries`、延迟/退避；`retry_scheduled` SSE 帧驱动可中止的倒计时。
+- **2-Pane 自动保存预设工坊**：600ms 防抖整预设自动保存，切换/卸载时强制 flush；支持拖拽与上下重排、快捷宏胶囊与采样标签页。
+- **5 标签 Prompt & Payload 检查器**：`编排时间线` / `预设条目激活` / `世界书命中` / `宏与正则效果` / `原始 API Payload`（脱敏线上 payload）；全新安装回退默认 prompt 顺序。
+- **原生薄客户端**：
+  - `clients/desktop/` 升级为 **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**：Windows 使用 DirectX 11（非 Vulkan）、严格 60Hz 零过度重绘、空闲 0% CPU、33ms 合流流式刷新、O(1) 存储消息高度缓存、Win32 DirectWrite + IME。
+  - `clients/android/` 零 WebView Jetpack Compose 客户端面向 Android 与 HarmonyOS 4.2，接入 Phase 5 实时 SSE 同步、自动重试倒计时与冷备份 sheet，并完成 Gradle APK 构建验证。
+- **验证与发布**：84 条 `/api/v1` 路由、200 个 `ts-rs` 生成类型、1,222+ Rust 测试、620 契约测试、346 Vitest 前端测试、107/107 实机 `/api/v1` 冒烟、0 浏览器控制台/页面错误；实测 OpenKodo DeepSeek V4.1 Flash 流式对话与 Cherry Studio 导入；全部 5 个平台二进制/APK 云端编译并发布于 GitHub Release `v2.2.0`。
+

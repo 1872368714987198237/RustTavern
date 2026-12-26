@@ -66,6 +66,7 @@
 | **BS BioTracker 直接放弃**，以后也不做原生等价物 | 12-17 |
 | **token 计数**：不引入任何新词表；API 回报的 usage 为准；发送前的预算用 Claude 分词器近似 × 按连接校准（§11.7） | 12-17 |
 | **零 WebView 原生客户端路线**：Windows 采用纯 Rust `egui`（`clients/desktop/`），Android / 鸿蒙 4.2 采用 Kotlin Jetpack Compose + OkHttp SSE（`clients/android/`），彻底避开系统 WebView 卡顿与发热；架构设计见 `docs/plan/native-clients.md` | 12-26 |
+| **Windows 原生客户端升级为 Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**：DirectX 11（非 Vulkan）、严格 60Hz 零过度重绘、空闲 0% CPU、33ms 合流流式刷新、O(1) 存储消息高度缓存、Win32 DirectWrite + IME | 12-26 |
 
 ### 1.4 变更记录
 
@@ -86,6 +87,7 @@
 | 12-18 下午 | **前端框架 Vue 3 → React**（用户决定，工作迁移到电脑上时提出）。`web/` 尚不存在，没有代码要改；要改的是 `docs/frontend/handbook/CONVENTIONS.md`（改成 React 约定）、`scripts/check-frontend-guardrails.mjs`（改成 React 规则）、§5/§6 的文字。硬边界（五层依赖、≤ 250 行、请求只经 `api.ts`、状态栏运行时设计、类型由 Rust 导出）不变。技术栈待给用户一页设计确认（§9） |
 | 12-18 下午 | **工作迁移到电脑上的另一个 agent**。交接总入口 `docs/plan/HANDOFF.md`；手机时期"不跑 cargo"的规则作废，改为"本地 clippy + test 全绿再推"。G/H/I 由 swarm 留下半成品在 `agent/g` `agent/h` `agent/i` 分支（未编译） |
 | 12-26 | **Phase 2（G / H / I）与 Phase 3（React 19 + 状态栏运行时）全部完成并完成真机实测验收**：云端环境补齐 Phase 2 G/H/I（含 GLM-5.4 异构二审与 `ts-rs` 12 导出 111 个 DTO），在用户明确免确认授权下落地 `web/` React 19 新前端与状态栏同源无沙箱运行时，融合 Cherry Studio / RikkaHub 对话细节，并新增零 WebView 原生客户端方案与起步工程（`docs/plan/native-clients.md`、`clients/desktop/`、`clients/android/`）；真服务器 `/api/v1` 冒烟 49/49 全绿，内置浏览器实测 `黑杰克.json` 21 点可玩且宿主自检 15/15 全绿 |
+| 12-26 | **Phase 5（B/S + Thin-Client）完成并发布 `v2.2.0`**：Cherry Studio v1.x/v0.x/单文件/Markdown 导入（`POST /api/v1/import/cherry-studio` + dry-run 模态框，保留推理）、多端无冲突同步（`X-RT-Client-Id`、无冲突 `PATCH /api/v1/settings`、`/api/v1/events` SSE `resource_changed` 带 `id: <revision>` + `resync` + 远端更新横幅）、移除旧版自动更新器错误弹窗、冷备份与一键可视化回滚（`/api/v1/backups*` 原子恢复 + 安全快照 + 三端「冷备份」抽屉）、移动端 IME 全选删除锁死修复与回归测试、可控自动重试（`rusttavern_auto_retry`、CJK 感知 `min_tokens`、`max_retries`、延迟/退避、可中止 `retry_scheduled` SSE 倒计时）、2-Pane 自动保存预设工坊（600ms 防抖整预设保存 + 切换/卸载 flush、拖拽与上下重排、快捷宏胶囊、采样标签）、5 标签 Prompt & Payload 检查器（`编排时间线` / `预设条目激活` / `世界书命中` / `宏与正则效果` / `原始 API Payload`，脱敏 payload，全新安装回退默认 prompt 顺序）、桌面端升级 Zed GPUI 0.3.0 + `gpui-kit 1.1.0`、Android 端 Phase 5 实时 SSE 同步/自动重试倒计时/冷备份 sheet 并完成 Gradle APK 构建。验证：84 条 `/api/v1` 路由、200 个 `ts-rs` 类型、1,222+ Rust 测试、620 契约测试、346 Vitest、107/107 实机冒烟、0 控制台/页面错误，5 平台产物云端编译并发布于 `v2.2.0` |
 
 ---
 
@@ -303,6 +305,7 @@ web/src/
 | 2 **✅ 已完成（12-26）** | `/api/v1` 门面；消息渲染管线（§3.4）；Prompt 组装（宏 / 变量 / 世界书 / 模板 / 预算）；生成状态机；SSE 重放协议；首批 19 个 Slash 命令；`ts-rs` 12 导出全部 111 个类型至 `web/src/generated/`；全部 6 个历史 `#[ignore]` 测试解开修复。设计见 §11 | `cargo clippy` + `cargo test` 全绿；真服务器 `scripts/api-v1-smoke.mjs` 49/49 通过 |
 | 3 **✅ 已完成（12-26）** | React 19 + TypeScript 新前端（`web/`）全屏落地；**状态栏运行时**（同源无沙箱 iframe + 兼容酒馆助手非 MVU 169 项 API，`docs/frontend/statusbar-runtime/`）；根路径 `/` 托管 `web/dist`，过渡期保留旧 `src/` 于 `/legacy` 与 `/__tt/invoke`（契约测试全绿）；同步交付零 WebView 原生客户端方案与起步工程（`clients/desktop/` + `clients/android/`） | 真服务器 + 内置浏览器实测 0 React 报错，导入 `黑杰克.json` 21 点可玩且宿主自检 15/15 全绿，`/echo` 正常响应 |
 | 4 **✅ 已完成（12-26）** | **Wave A–D 全量能力升级**：Wave A（多连接档案/密钥库/模型拉取/顶栏快切 Popover、多模态图片与文本附件、纯助手话题模式、代码高亮/懒加载 Mermaid/KaTeX 修复/状态栏拆包、Slash 补全与 `Ctrl+K` 面板）；Wave B（**Pi 式轻量反应式对话内核**：多轮流式工具环 + 宿主委托工具、D&D/COC 骰子引擎、RFC 7396 聊天状态/版本回滚、BM25 长对话检索、单文件 JS 扩展运行时与 `/api/v1/extensions`、状态栏双向事件桥与队列/自动/静默回应模式、升级版 `黑杰克.json`）；Wave C（群聊 CRUD、快捷回复、跨聊天全文检索、多模型并排对比、角色新建与 JSON/PNG 导出、Token 占比条 + TTFT/tok/s、作者注与分支树）；Wave D（Windows 纯 Rust `egui` 46 测全绿 + 鸿蒙 4.2/Android 零 WebView Compose 全量接入） | `ts-rs` 179 类型零漂移；真服务器 `/api/v1` 冒烟 98/98 全绿；内置浏览器 0 报错验证 21 点结算实时入队「让 TA 回应」、D&D 骰子盘、实时状态同步与无遮挡排版 |
+| 5 **✅ 已完成（12-26，`v2.2.0`）** | **B/S + Thin-Client 收官**：100% SillyTavern 数据兼容 + Cherry Studio v1.x/v0.x/单文件/Markdown 导入（`POST /api/v1/import/cherry-studio` + dry-run 模态框，保留推理）；多端无冲突同步（`X-RT-Client-Id`、无冲突 `PATCH /api/v1/settings`、`/api/v1/events` SSE `resource_changed` 带 `id: <revision>` + `resync` + 克制的远端更新横幅）；移除旧版自动更新器错误弹窗；冷备份与一键可视化回滚（`/api/v1/backups*` 原子恢复 + 安全快照 + WebUI/GPUI/Android「冷备份」抽屉）；移动端 IME 全选删除输入锁死修复 + 回归测试；可控自动重试（`rusttavern_auto_retry`、CJK 感知 `min_tokens`、`max_retries`、延迟/退避、可中止 `retry_scheduled` SSE 倒计时）；2-Pane 自动保存预设工坊（600ms 防抖整预设保存 + 切换/卸载 flush、拖拽与上下重排、快捷宏胶囊、采样标签）；5 标签 Prompt & Payload 检查器（`编排时间线` / `预设条目激活` / `世界书命中` / `宏与正则效果` / `原始 API Payload`，脱敏线上 payload，全新安装回退默认 prompt 顺序）；桌面端升级 Zed GPUI 0.3.0 + `gpui-kit 1.1.0`（DirectX 11 非 Vulkan、60Hz 零过度重绘、空闲 0% CPU、33ms 合流刷新、O(1) 高度缓存、DirectWrite + IME）；Android 端 Phase 5 实时 SSE 同步、自动重试倒计时、冷备份 sheet 与 Gradle APK 构建 | 84 条 `/api/v1` 路由；200 个 `ts-rs` 类型；1,222+ Rust 测试；620 契约测试；346 Vitest；107/107 实机冒烟；0 控制台/页面错误；OpenKodo DeepSeek V4.1 Flash 流式对话与 Cherry Studio 导入实测通过；全部 5 平台二进制/APK 云端编译并发布于 GitHub Release `v2.2.0` |
 
 ---
 
