@@ -14,10 +14,12 @@
 use std::time::Instant;
 
 use serde::Serialize;
+use serde_json::Value;
 use ts_rs::TS;
 use tt_domain::models::chat::message_date_format;
 
 use super::cleanup::{StoppingStrings, strip_trailing_partial};
+use super::tools::ToolRunRecord;
 use crate::services::prompt_assembly::GenerationType;
 
 /// Which chat operation a generation is part of; decides how the chat is
@@ -166,7 +168,7 @@ pub enum StreamItem {
 }
 
 /// What the machine has collected, for `done` and for persisting.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GenerationResult {
     /// The text, cut at the first stopping string.
     pub text: String,
@@ -180,6 +182,9 @@ pub struct GenerationResult {
     /// What the reply was made with, for `extra.api` / `extra.model`.
     pub api: String,
     pub model: String,
+    /// The tool calls executed during this generation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_runs: Vec<ToolRunRecord>,
 }
 
 /// What the state machine needs to know about the outside.
@@ -233,6 +238,24 @@ pub enum GenerationEvent {
         #[serde(flatten)]
         call: ToolCall,
     },
+    /// A tool call about to be executed by the local or delegated runner.
+    ToolCallRequest {
+        call_id: String,
+        name: String,
+        arguments: String,
+        delegated: bool,
+    },
+    /// The outcome of one executed tool call.
+    ToolResult {
+        call_id: String,
+        name: String,
+        ok: bool,
+        content: String,
+        data: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        card_kind: Option<String>,
+    },
     Usage {
         #[serde(flatten)]
         usage: TokenUsage,
@@ -266,16 +289,23 @@ pub enum GenerationEvent {
 }
 
 impl GenerationEvent {
-    pub fn kind(&self) -> &'static str {
+    /// The wire `type` of the frame.
+    pub fn event_name(&self) -> &'static str {
         match self {
             Self::Started { .. } => "started",
             Self::Delta { .. } => "delta",
             Self::Html { .. } => "html",
             Self::ToolCall { .. } => "tool_call",
+            Self::ToolCallRequest { .. } => "tool_call_request",
+            Self::ToolResult { .. } => "tool_result",
             Self::Usage { .. } => "usage",
             Self::Done { .. } => "done",
             Self::Error { .. } => "error",
         }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        self.event_name()
     }
 }
 
@@ -324,6 +354,10 @@ pub struct GenerationMachine {
     reasoning: String,
     tool_calls: Vec<ToolCall>,
     usage: Option<TokenUsage>,
+    /// Usage of the rounds that already finished, kept across a tool loop.
+    completed_usage: Option<TokenUsage>,
+    /// Usage of the round currently streaming.
+    round_usage: Option<TokenUsage>,
     finish_reason: Option<String>,
     error: Option<GenerationError>,
     started: chrono::DateTime<chrono::Utc>,
@@ -332,6 +366,7 @@ pub struct GenerationMachine {
     stopped: bool,
     message: Option<PersistedMessage>,
     calibration: Option<CalibrationReport>,
+    tool_runs: Vec<ToolRunRecord>,
 }
 
 impl GenerationMachine {
@@ -346,6 +381,8 @@ impl GenerationMachine {
             reasoning: String::new(),
             tool_calls: Vec::new(),
             usage: None,
+            completed_usage: None,
+            round_usage: None,
             finish_reason: None,
             error: None,
             started,
@@ -353,6 +390,7 @@ impl GenerationMachine {
             stopped: false,
             message: None,
             calibration: None,
+            tool_runs: Vec::new(),
         }
     }
 
@@ -437,6 +475,7 @@ impl GenerationMachine {
             finished,
             api: self.options.api.clone(),
             model: self.options.model.clone(),
+            tool_runs: self.tool_runs.clone(),
         })
     }
 
@@ -477,13 +516,13 @@ impl GenerationMachine {
             }
             StreamItem::ToolCallArguments { index, fragment } => self.tool_call_mut(index).arguments.push_str(&fragment),
             StreamItem::Usage(usage) => {
-                let before = self.usage.unwrap_or_default();
-                let first = self.usage.is_none();
-                self.usage.get_or_insert_with(TokenUsage::default).merge(usage);
-                let current = self.usage.unwrap_or_default();
+                let before = self.usage;
+                self.round_usage.get_or_insert_with(TokenUsage::default).merge(usage);
+                let current = accumulate_usage(self.completed_usage, self.round_usage).unwrap_or_default();
+                self.usage = Some(current);
                 // The API reports the usage once at the end, or twice (the
                 // prompt at the start for Claude, the totals at the end).
-                if first || current != before {
+                if before != Some(current) {
                     return vec![GenerationEvent::Usage { usage: current }];
                 }
             }
@@ -491,6 +530,27 @@ impl GenerationMachine {
             StreamItem::End => {}
         }
         Vec::new()
+    }
+
+    /// Starts collecting the next round of a tool loop: the finished round's
+    /// usage joins the total, and the text, reasoning and calls reset.
+    pub fn start_next_round(&mut self) {
+        if self.phase != Phase::Streaming {
+            return;
+        }
+        self.completed_usage = accumulate_usage(self.completed_usage, self.round_usage.take());
+        self.usage = self.completed_usage;
+        self.raw.clear();
+        self.text.clear();
+        self.reasoning.clear();
+        self.tool_calls.clear();
+        self.finish_reason = None;
+        self.stopped = false;
+    }
+
+    /// Records the tool calls executed during the generation.
+    pub fn set_tool_runs(&mut self, runs: Vec<ToolRunRecord>) {
+        self.tool_runs = runs;
     }
 
     /// Streaming → Finished; Aborted stays Aborted. Emits the tool calls with
@@ -599,6 +659,22 @@ impl GenerationMachine {
             self.stopped = true;
         }
         delta.map_or_else(Vec::new, |text| vec![GenerationEvent::Delta { text, reasoning: String::new() }])
+    }
+}
+
+/// Adds the prompt, completion and cache counts of two rounds.
+fn accumulate_usage(completed: Option<TokenUsage>, round: Option<TokenUsage>) -> Option<TokenUsage> {
+    match (completed, round) {
+        (None, None) => None,
+        (Some(usage), None) | (None, Some(usage)) => Some(usage),
+        (Some(left), Some(right)) => Some(TokenUsage {
+            prompt_tokens: left.prompt_tokens.saturating_add(right.prompt_tokens),
+            completion_tokens: left.completion_tokens.saturating_add(right.completion_tokens),
+            cached_tokens: match (left.cached_tokens, right.cached_tokens) {
+                (None, None) => None,
+                (left, right) => Some(left.unwrap_or(0).saturating_add(right.unwrap_or(0))),
+            },
+        }),
     }
 }
 
@@ -870,6 +946,83 @@ mod tests {
         machine.record_error("internal", "could not save");
         assert_eq!(machine.phase(), Phase::Finished, "the generation itself did end");
         assert_eq!(machine.snapshot().error.unwrap().code, "internal");
+    }
+
+    #[test]
+    fn starting_the_next_round_accumulates_usage_and_clears_the_round() {
+        let mut machine = streaming("g1", Operation::Normal, MachineOptions::default());
+        machine.apply(text("first"));
+        machine.apply(StreamItem::ToolCallStart { index: 0, id: Some("call_1".into()), name: Some("roll".into()) });
+        machine.apply(StreamItem::Usage(TokenUsage { prompt_tokens: 100, completion_tokens: 10, cached_tokens: None }));
+        machine.start_next_round();
+        assert_eq!(machine.usage(), Some(TokenUsage { prompt_tokens: 100, completion_tokens: 10, cached_tokens: None }));
+        assert_eq!(machine.text(), "");
+        assert!(machine.tool_calls().is_empty());
+
+        machine.apply(text("second"));
+        machine.apply(StreamItem::Usage(TokenUsage { prompt_tokens: 150, completion_tokens: 5, cached_tokens: Some(20) }));
+        assert_eq!(machine.text(), "second");
+        assert_eq!(
+            machine.usage(),
+            Some(TokenUsage { prompt_tokens: 250, completion_tokens: 15, cached_tokens: Some(20) })
+        );
+        machine.finish(started());
+        assert_eq!(
+            machine.result().expect("result").usage,
+            Some(TokenUsage { prompt_tokens: 250, completion_tokens: 15, cached_tokens: Some(20) })
+        );
+    }
+
+    #[test]
+    fn tool_loop_events_carry_their_wire_names_and_card_kind() {
+        let request = GenerationEvent::ToolCallRequest {
+            call_id: "call_1".into(),
+            name: "roll_dice".into(),
+            arguments: "{\"sides\":20}".into(),
+            delegated: true,
+        };
+        assert_eq!(request.event_name(), "tool_call_request");
+        assert_eq!(request.kind(), "tool_call_request");
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({
+                "type": "tool_call_request",
+                "call_id": "call_1",
+                "name": "roll_dice",
+                "arguments": "{\"sides\":20}",
+                "delegated": true
+            })
+        );
+
+        let without_card = GenerationEvent::ToolResult {
+            call_id: "call_1".into(),
+            name: "roll_dice".into(),
+            ok: false,
+            content: "timed out".into(),
+            data: Value::Null,
+            card_kind: None,
+        };
+        assert_eq!(without_card.event_name(), "tool_result");
+        assert_eq!(
+            serde_json::to_value(&without_card).unwrap(),
+            json!({
+                "type": "tool_result",
+                "call_id": "call_1",
+                "name": "roll_dice",
+                "ok": false,
+                "content": "timed out",
+                "data": null
+            })
+        );
+        let with_card = GenerationEvent::ToolResult {
+            call_id: "call_1".into(),
+            name: "roll_dice".into(),
+            ok: true,
+            content: "15".into(),
+            data: json!({ "total": 15 }),
+            card_kind: Some("dice".into()),
+        };
+        assert_eq!(serde_json::to_value(&with_card).unwrap()["card_kind"], "dice");
     }
 
     #[test]

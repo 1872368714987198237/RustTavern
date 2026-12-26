@@ -148,6 +148,24 @@ fn stamp_reply(extra: &mut MessageExtra, result: &GenerationResult, settings: &P
     if settings.token_count.is_some() {
         extra.token_count = settings.token_count;
     }
+    if !result.tool_runs.is_empty() {
+        let runs: Vec<Value> = result
+            .tool_runs
+            .iter()
+            .map(|run| {
+                json!({
+                    "call_id": run.call_id,
+                    "name": run.name,
+                    "arguments": run.arguments,
+                    "ok": run.ok,
+                    "content": run.content,
+                    "data": run.data,
+                    "card_kind": run.card_kind,
+                })
+            })
+            .collect();
+        extra.additional.insert("tool_runs".to_string(), Value::Array(runs));
+    }
 }
 
 /// `swipe_info[swipe_id]` describes the current swipe; the list covers
@@ -243,6 +261,7 @@ mod tests {
             finished: at("2026-01-01T00:00:05.000Z"),
             api: "custom".to_string(),
             model: "gpt".to_string(),
+            tool_runs: Vec::new(),
         }
     }
 
@@ -396,6 +415,41 @@ mod tests {
         without_count.token_count = None;
         apply(&mut chat, Operation::Continue, &result("More.", ""), &without_count).unwrap();
         assert_eq!(chat.messages[1].extra.token_count, Some(7), "not counted: the old value stays");
+    }
+
+    #[test]
+    fn tool_runs_are_stored_in_the_reply_extra_when_present() {
+        use super::super::tools::ToolRunRecord;
+
+        let mut with_runs = result("Rolled.", "");
+        with_runs.tool_runs.push(ToolRunRecord {
+            call_id: "call_1".to_string(),
+            name: "roll_dice".to_string(),
+            arguments: "{\"sides\":20}".to_string(),
+            ok: true,
+            content: "15".to_string(),
+            data: json!({ "total": 15 }),
+            card_kind: Some("dice".to_string()),
+        });
+        let mut chat = sample();
+        apply(&mut chat, Operation::Normal, &with_runs, &settings(&plain())).unwrap();
+        let runs = chat.messages[2].extra.additional.get("tool_runs").expect("tool_runs stored");
+        assert_eq!(
+            runs,
+            &json!([{
+                "call_id": "call_1",
+                "name": "roll_dice",
+                "arguments": "{\"sides\":20}",
+                "ok": true,
+                "content": "15",
+                "data": { "total": 15 },
+                "card_kind": "dice"
+            }])
+        );
+
+        let mut without_runs = sample();
+        apply(&mut without_runs, Operation::Normal, &result("Plain.", ""), &settings(&plain())).unwrap();
+        assert!(!without_runs.messages[2].extra.additional.contains_key("tool_runs"), "no runs: no extra key");
     }
 
     #[test]

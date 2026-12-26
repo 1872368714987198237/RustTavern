@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use tt_ports::repositories::chat_completion_repository::ChatCompletionSource;
 
 use super::cleanup::StoppingStrings;
-use super::machine::Operation;
+use super::machine::{Operation, ToolCall};
 use super::stream::WireFormat;
 use crate::errors::ApplicationError;
 use crate::services::prompt_assembly::{
@@ -201,6 +201,65 @@ pub fn prepare(
         api: source,
         stop_strings,
     })
+}
+
+/// Attaches OpenAI-format tool definitions when there are any.
+pub fn attach_tools(payload: &mut Map<String, Value>, tools: Vec<Value>) {
+    if !tools.is_empty() {
+        payload.insert("tools".to_string(), Value::Array(tools));
+    }
+}
+
+/// Appends one assistant tool-call turn and its tool results to the payload's
+/// OpenAI-format `messages`.
+pub fn append_tool_round_messages(
+    payload: &mut Map<String, Value>,
+    assistant_text: &str,
+    calls: &[ToolCall],
+    results: &[(String, String, String)],
+) {
+    let tool_calls: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, call)| {
+            let call_id = call
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|call_id| !call_id.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("call_{index}"));
+            let name = call.name.as_deref().unwrap_or_default();
+            json!({
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": call.arguments,
+                },
+            })
+        })
+        .collect();
+
+    if !payload.get("messages").is_some_and(Value::is_array) {
+        payload.insert("messages".to_string(), Value::Array(Vec::new()));
+    }
+    let Some(messages) = payload.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    messages.push(json!({
+        "role": "assistant",
+        "content": assistant_text,
+        "tool_calls": tool_calls,
+    }));
+    for (call_id, name, content) in results {
+        messages.push(json!({
+            "role": "tool",
+            "tool_call_id": call_id,
+            "name": name,
+            "content": content,
+        }));
+    }
 }
 
 /// One outgoing message in the OpenAI chat shape. Image attachments turn the
@@ -487,6 +546,68 @@ mod tests {
             assert_eq!(prepared.payload["model"], "gpt-4.1-mini");
             assert_eq!(prepared.payload["messages"].as_array().unwrap().len(), 2);
         }
+    }
+
+    #[test]
+    fn attach_tools_sets_tools_only_when_there_are_any() {
+        let mut payload = Map::new();
+        attach_tools(&mut payload, Vec::new());
+        assert!(payload.get("tools").is_none(), "no tools: the payload is untouched");
+        let tool = json!({ "type": "function", "function": { "name": "roll_dice" } });
+        attach_tools(&mut payload, vec![tool.clone()]);
+        assert_eq!(payload["tools"], json!([tool]));
+    }
+
+    #[test]
+    fn append_tool_round_messages_appends_the_assistant_call_and_tool_result() {
+        let mut payload = Map::new();
+        payload.insert("messages".to_string(), json!([{ "role": "user", "content": "roll" }]));
+        let calls = vec![
+            ToolCall { index: 0, id: Some("call_1".to_string()), name: Some("roll_dice".to_string()), arguments: "{\"sides\":20}".to_string() },
+            ToolCall { index: 1, id: Some("call_2".to_string()), name: Some("flip".to_string()), arguments: "{}".to_string() },
+        ];
+        let results = vec![
+            ("call_1".to_string(), "roll_dice".to_string(), "15".to_string()),
+            ("call_2".to_string(), "flip".to_string(), "heads".to_string()),
+        ];
+        append_tool_round_messages(&mut payload, "Let me roll.", &calls, &results);
+        assert_eq!(
+            payload["messages"],
+            json!([
+                { "role": "user", "content": "roll" },
+                {
+                    "role": "assistant",
+                    "content": "Let me roll.",
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": { "name": "roll_dice", "arguments": "{\"sides\":20}" }
+                        },
+                        {
+                            "id": "call_2",
+                            "type": "function",
+                            "function": { "name": "flip", "arguments": "{}" }
+                        }
+                    ]
+                },
+                { "role": "tool", "tool_call_id": "call_1", "name": "roll_dice", "content": "15" },
+                { "role": "tool", "tool_call_id": "call_2", "name": "flip", "content": "heads" }
+            ])
+        );
+    }
+
+    #[test]
+    fn append_tool_round_messages_creates_messages_when_absent_and_keeps_empty_text() {
+        let mut payload = Map::new();
+        let calls = vec![ToolCall { index: 0, id: None, name: Some("roll".to_string()), arguments: "{}".to_string() }];
+        let results = vec![("call_0".to_string(), "roll".to_string(), "4".to_string())];
+        append_tool_round_messages(&mut payload, "", &calls, &results);
+        assert_eq!(payload["messages"][0]["role"], "assistant");
+        assert_eq!(payload["messages"][0]["content"], "");
+        assert_eq!(payload["messages"][0]["tool_calls"][0]["id"], "call_0", "a missing call id gets a stable fallback");
+        assert_eq!(payload["messages"][0]["tool_calls"][0]["function"]["name"], "roll");
+        assert_eq!(payload["messages"][1]["role"], "tool");
     }
 
     #[test]

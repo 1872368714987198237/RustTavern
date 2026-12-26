@@ -165,6 +165,109 @@ mod tests {
     }
 
     #[test]
+    fn tool_loop_messages_translate_for_openai_claude_and_gemini() {
+        use crate::services::generation::machine::{Operation, ToolCall};
+        use crate::services::generation::request;
+        use crate::services::prompt_assembly::{ChatCompletionSettings, OutgoingMessage};
+
+        let calls = vec![ToolCall {
+            index: 0,
+            id: Some("call_1".to_string()),
+            name: Some("roll_dice".to_string()),
+            arguments: "{\"sides\":20}".to_string(),
+        }];
+        let results = vec![("call_1".to_string(), "roll_dice".to_string(), "15".to_string())];
+        let tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "roll_dice",
+                "description": "Roll a die",
+                "parameters": { "type": "object", "properties": { "sides": { "type": "integer" } } }
+            }
+        })];
+        let messages = vec![OutgoingMessage {
+            role: "user".to_string(),
+            content: "roll a d20".to_string(),
+            name: None,
+            attachments: Vec::new(),
+            source: String::new(),
+        }];
+
+        for (format, endpoint) in [
+            ("openai_compat", "/chat/completions"),
+            ("claude_messages", "/messages"),
+            ("gemini_interactions", "/interactions"),
+        ] {
+            let document = json!({
+                "custom_model": "test-model",
+                "custom_url": "http://localhost:1234/v1",
+                "custom_api_format": format,
+                "openai_max_tokens": 300,
+                "power_user": { "custom_stopping_strings": "[]" }
+            });
+            let settings = ChatCompletionSettings::from_documents(None, &document);
+            let prepared = request::prepare(&document, &settings, Operation::Normal, messages.clone(), &|text| text.to_string())
+                .unwrap_or_else(|error| panic!("{format} prepare failed: {error}"));
+            let mut payload = prepared.payload;
+            request::attach_tools(&mut payload, tools.clone());
+            request::append_tool_round_messages(&mut payload, "Let me roll.", &calls, &results);
+
+            let (built_endpoint, upstream) = build_payload(ChatCompletionSource::Custom, payload)
+                .unwrap_or_else(|error| panic!("{format} payload build failed: {error}"));
+            assert_eq!(built_endpoint, endpoint, "{format}");
+
+            match format {
+                "openai_compat" => {
+                    let sent = upstream["messages"].as_array().expect("openai messages");
+                    assert_eq!(sent[1]["role"], "assistant");
+                    assert_eq!(sent[1]["content"], "Let me roll.");
+                    assert_eq!(sent[1]["tool_calls"][0]["id"], "call_1");
+                    assert_eq!(sent[1]["tool_calls"][0]["function"]["name"], "roll_dice");
+                    assert_eq!(sent[2]["role"], "tool");
+                    assert_eq!(sent[2]["tool_call_id"], "call_1");
+                    assert_eq!(sent[2]["content"], "15");
+                    assert_eq!(upstream["tools"][0]["function"]["name"], "roll_dice");
+                }
+                "claude_messages" => {
+                    let sent = upstream["messages"].as_array().expect("claude messages");
+                    let assistant = sent.iter().find(|message| message["role"] == "assistant").expect("assistant turn");
+                    assert!(
+                        assistant["content"]
+                            .as_array()
+                            .expect("claude blocks")
+                            .iter()
+                            .any(|block| block["type"] == "tool_use" && block["id"] == "call_1" && block["name"] == "roll_dice"),
+                        "{format}: assistant tool_use block missing: {assistant}"
+                    );
+                    let tool_result = sent
+                        .iter()
+                        .flat_map(|message| message["content"].as_array().into_iter().flatten())
+                        .find(|block| block["type"] == "tool_result")
+                        .expect("tool_result block");
+                    assert_eq!(tool_result["tool_use_id"], "call_1");
+                    assert_eq!(tool_result["content"], "15");
+                    assert_eq!(upstream["tools"][0]["name"], "roll_dice");
+                }
+                "gemini_interactions" => {
+                    let input = upstream["input"].as_array().expect("gemini steps");
+                    assert!(
+                        input
+                            .iter()
+                            .any(|step| step["type"] == "function_call" && step["id"] == "call_1" && step["name"] == "roll_dice"),
+                        "{format}: function_call step missing: {input:?}"
+                    );
+                    let tool_result = input.iter().find(|step| step["type"] == "function_result").expect("function_result step");
+                    assert_eq!(tool_result["call_id"], "call_1");
+                    assert_eq!(tool_result["name"], "roll_dice");
+                    assert_eq!(upstream["tools"][0]["type"], "function");
+                    assert_eq!(upstream["tools"][0]["name"], "roll_dice");
+                }
+                other => panic!("unexpected format {other}"),
+            }
+        }
+    }
+
+    #[test]
     fn custom_openai_responses_rejects_orphan_tool_output_through_payload_boundary() {
         let payload = json!({
             "chat_completion_source": "custom",
