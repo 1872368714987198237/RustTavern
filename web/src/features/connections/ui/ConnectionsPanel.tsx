@@ -1,68 +1,112 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { Button, GlassCard, Pill, Spinner } from '@/shared/ui';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, Plus, RefreshCw } from 'lucide-react';
+import type { ConnectionProfile, ConnectionProfileUpsertRequest, SecretCreateRequest } from '@/generated';
+import { Button, GlassCard, Spinner } from '@/shared/ui';
 import { toast } from '@/shared/model/uiStore';
-import { getSettings, patchSettings } from '../api';
+import { errorMessage, parseCalibrations } from '../types';
+import { snapshotFromActive } from '../lib/profileModel';
 import {
-  API_FORMATS,
-  buildConnectionPatch,
-  errorMessage,
-  parseCalibrations,
-  parseConnectionSnapshot,
-  type ApiFormat,
-  type ConnectionDraft,
-  type SettingsResponse,
-} from '../types';
+  useActivateConnectionProfile,
+  useConnectionCalibrationSettings,
+  useConnectionsOverview,
+  useCreateSecret,
+  useDeleteConnectionProfile,
+  useDeleteSecret,
+  useSaveConnectionProfile,
+} from '../model/useConnectionsQueries';
 import { CalibrationCard } from './CalibrationCard';
 import { ConnectionEditDrawer } from './ConnectionEditDrawer';
-import { ConnectionFormatCard } from './ConnectionFormatCard';
+import { ProfileCard } from './ProfileCard';
+import { SecretManagerCard } from './SecretManagerCard';
 
+/** API connections page panel: multi-provider profiles, secret vault, calibration. */
 export function ConnectionsPanel() {
-  const [settings, setSettings] = useState<SettingsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [editing, setEditing] = useState<ApiFormat | null>(null);
-  const [saving, setSaving] = useState(false);
+  const overviewQuery = useConnectionsOverview();
+  const calibrationSettings = useConnectionCalibrationSettings();
+  const saveProfile = useSaveConnectionProfile();
+  const activateProfile = useActivateConnectionProfile();
+  const deleteProfile = useDeleteConnectionProfile();
+  const createSecret = useCreateSecret();
+  const deleteSecret = useDeleteSecret();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError(null);
-    getSettings({ signal: controller.signal })
-      .then((response) => {
-        if (!controller.signal.aborted) setSettings(response);
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setLoadError(errorMessage(cause));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [reloadKey]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const overview = overviewQuery.data;
+  const profiles = overview?.profiles ?? [];
+  const secrets = overview?.secrets ?? [];
+  const editingProfile = editingId ? (profiles.find((profile) => profile.id === editingId) ?? null) : null;
 
   const snapshot = useMemo(
-    () => (settings ? parseConnectionSnapshot(settings.sillytavern) : null),
-    [settings],
+    () => (overview ? snapshotFromActive(overview.active) : null),
+    [overview],
   );
   const calibrations = useMemo(
-    () => (settings && snapshot ? parseCalibrations(settings.sillytavern, snapshot) : []),
-    [settings, snapshot],
+    () =>
+      snapshot
+        ? parseCalibrations(calibrationSettings.data?.sillytavern, snapshot)
+        : [],
+    [calibrationSettings.data, snapshot],
   );
 
-  async function handleSave(draft: ConnectionDraft) {
-    if (saving) return;
-    setSaving(true);
+  const profileBusy = saveProfile.isPending || activateProfile.isPending || deleteProfile.isPending;
+  const secretBusy = createSecret.isPending || deleteSecret.isPending;
+
+  function openCreate() {
+    setEditingId(null);
+    setDrawerOpen(true);
+  }
+
+  function openEdit(profile: ConnectionProfile) {
+    setEditingId(profile.id);
+    setDrawerOpen(true);
+  }
+
+  async function handleSave(request: ConnectionProfileUpsertRequest, activate: boolean) {
     try {
-      const updated = await patchSettings(buildConnectionPatch(draft));
-      setSettings(updated);
-      setEditing(null);
-      toast.success('连接已保存');
+      await saveProfile.mutateAsync({ id: editingId, request });
+      setDrawerOpen(false);
+      toast.success(activate ? '连接档案已保存并启用' : '连接档案已保存');
     } catch (cause) {
-      toast.error('保存连接失败', { description: errorMessage(cause) });
-    } finally {
-      setSaving(false);
+      toast.error('保存连接档案失败', { description: errorMessage(cause) });
+    }
+  }
+
+  async function handleActivate(profile: ConnectionProfile) {
+    try {
+      await activateProfile.mutateAsync(profile.id);
+      toast.success('已启用连接档案', { description: profile.name });
+    } catch (cause) {
+      toast.error('启用连接档案失败', { description: errorMessage(cause) });
+    }
+  }
+
+  async function handleDelete(profile: ConnectionProfile) {
+    try {
+      await deleteProfile.mutateAsync(profile.id);
+      toast.success('已删除连接档案', { description: profile.name });
+    } catch (cause) {
+      toast.error('删除连接档案失败', { description: errorMessage(cause) });
+    }
+  }
+
+  async function handleCreateSecret(request: SecretCreateRequest): Promise<boolean> {
+    try {
+      await createSecret.mutateAsync(request);
+      toast.success('已保存 API 密钥');
+      return true;
+    } catch (cause) {
+      toast.error('保存 API 密钥失败', { description: errorMessage(cause) });
+      return false;
+    }
+  }
+
+  async function handleDeleteSecret(id: string) {
+    try {
+      await deleteSecret.mutateAsync(id);
+      toast.success('已删除 API 密钥');
+    } catch (cause) {
+      toast.error('删除 API 密钥失败', { description: errorMessage(cause) });
     }
   }
 
@@ -70,78 +114,91 @@ export function ConnectionsPanel() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-fg">Custom 连接（4 种锁定格式）</h2>
+          <h2 className="text-sm font-semibold text-fg">连接档案</h2>
           <p className="mt-0.5 text-xs text-fg-muted">
-            所有请求统一走 Custom；API 密钥只保存在后端 secrets，不会写入设置或发送到浏览器。
+            管理多个服务商连接档案；API 密钥只保存在后端 secrets，不会发送到浏览器。
           </p>
         </div>
         <div className="flex items-center gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setReloadKey((value) => value + 1)}>
+          <Button variant="ghost" size="sm" onClick={() => void overviewQuery.refetch()}>
             <RefreshCw size={14} aria-hidden="true" />
             刷新
           </Button>
-          <Button
-            size="sm"
-            disabled={!snapshot || saving}
-            onClick={() => setEditing(snapshot?.format ?? 'openai_compat')}
-          >
-            编辑当前连接
+          <Button size="sm" onClick={openCreate}>
+            <Plus size={14} aria-hidden="true" />+ 新建连接档案
           </Button>
         </div>
       </div>
 
-      {loading && !settings ? (
+      {overviewQuery.isPending ? (
         <GlassCard className="flex items-center gap-2 p-4 text-sm text-fg-muted">
           <Spinner />
-          正在读取连接设置…
+          正在读取连接档案…
         </GlassCard>
-      ) : loadError ? (
+      ) : overviewQuery.isError ? (
         <GlassCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <p role="alert" className="text-sm text-danger">
-            读取连接设置失败：{loadError}
+            读取连接档案失败：{errorMessage(overviewQuery.error)}
           </p>
-          <Button size="sm" variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
+          <Button size="sm" variant="secondary" onClick={() => void overviewQuery.refetch()}>
             重试
           </Button>
         </GlassCard>
-      ) : snapshot ? (
+      ) : overview && snapshot ? (
         <>
-          {snapshot.source !== 'custom' ? (
+          {overview.active.source !== 'custom' ? (
             <GlassCard className="flex items-start gap-2 border-warning/30 bg-warning-soft p-3 text-xs text-warning">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
               <p>
-                当前 API 源为 <code className="font-mono">{snapshot.source || '未设置'}</code>；保存任意 Custom
-                连接后会切换为 <code className="font-mono">custom</code>。
+                当前 API 源为 <code className="font-mono">{overview.active.source || '未设置'}</code>；
+                启用任意连接档案后会切换为 <code className="font-mono">custom</code>。
               </p>
             </GlassCard>
           ) : null}
 
-          <ul className="grid gap-3 xl:grid-cols-2" aria-label="自定义 API 格式连接">
-            {API_FORMATS.map((format) => (
-              <li key={format}>
-                <ConnectionFormatCard format={format} snapshot={snapshot} onEdit={setEditing} />
-              </li>
-            ))}
-          </ul>
+          {profiles.length === 0 ? (
+            <GlassCard className="p-4 text-sm text-fg-muted">
+              <p>还没有连接档案。点击“+ 新建连接档案”添加第一个服务商连接。</p>
+            </GlassCard>
+          ) : (
+            <ul className="grid gap-3 xl:grid-cols-2" aria-label="连接档案列表">
+              {profiles.map((profile) => (
+                <li key={profile.id}>
+                  <ProfileCard
+                    profile={profile}
+                    active={profile.id === overview.active_profile_id}
+                    secret={secrets.find((secret) => secret.id === profile.secret_id) ?? null}
+                    busy={profileBusy}
+                    onActivate={(next) => void handleActivate(next)}
+                    onEdit={openEdit}
+                    onDelete={(next) => void handleDelete(next)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
 
           <CalibrationCard entries={calibrations} snapshot={snapshot} />
 
+          <SecretManagerCard
+            secrets={secrets}
+            pending={secretBusy}
+            onCreate={handleCreateSecret}
+            onDelete={handleDeleteSecret}
+          />
+
           <ConnectionEditDrawer
-            open={editing !== null}
-            initialFormat={editing ?? snapshot.format}
-            snapshot={snapshot}
-            saving={saving}
+            open={drawerOpen}
+            profile={editingProfile}
+            secrets={secrets}
+            saving={saveProfile.isPending}
             onClose={() => {
-              if (!saving) setEditing(null);
+              if (!saveProfile.isPending) setDrawerOpen(false);
             }}
-            onSave={(draft) => void handleSave(draft)}
+            onSave={(request, activate) => void handleSave(request, activate)}
           />
         </>
-      ) : (
-        <GlassCard className="p-4 text-sm text-fg-muted">
-          <Pill size="sm">连接设置不可用</Pill>
-        </GlassCard>
-      )}
+      ) : null}
     </div>
   );
 }
