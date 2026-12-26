@@ -1,7 +1,5 @@
-import { DOMPurify } from '../../../lib.js';
-import { CLIENT_VERSION, converter, displayVersion, eventSource, event_types, reloadMarkdownProcessor } from '../../../script.js';
+import { CLIENT_VERSION, displayVersion } from '../../../script.js';
 import {
-    checkForUpdate,
     getClientVersion as getBridgeClientVersion,
     getRustTavernSettings,
     openExternalUrl,
@@ -9,10 +7,7 @@ import {
 } from '../../../host-bridge.js';
 import { renderExtensionTemplateAsync } from '../../extensions.js';
 import { translate } from '../../i18n.js';
-import { POPUP_RESULT, POPUP_TYPE, Popup } from '../../popup.js';
-import { stripCommandErrorPrefixes } from '../../util/command-error-utils.js';
-import { isGitHubRateLimitMessage } from '../../util/github-rate-limit.js';
-import { githubRateLimitStopper } from '../../util/github-rate-limit-stopper.js';
+import { POPUP_TYPE, Popup } from '../../popup.js';
 import { extractErrorText, toUserFacingErrorText } from '../../util/user-facing-error.js';
 import { getActiveIosPolicyCapabilities } from '../../rusttavern/ios-policy.js';
 
@@ -23,10 +18,8 @@ const LINKS = Object.freeze({
 });
 
 const UNKNOWN_VALUE = 'UNKNOWN';
+const UPDATE_DISABLED_MESSAGE = '云端自动更新检查已禁用，请从 GitHub Releases 手动下载更新。';
 
-let latestUpdateResult = null;
-let startupUpdateCheckPromise = null;
-let startupUpdatePopupShown = false;
 let rustTavernSettingsCache = null;
 let rustTavernSettingsPromise = null;
 let versionInfoCache = null;
@@ -47,16 +40,6 @@ function localize(key, fallback) {
 function localizeTemplate(key, fallback, ...values) {
     const template = localize(key, fallback);
     return template.replace(/\$\{(\d+)\}/g, (_, index) => String(values[Number(index)] ?? ''));
-}
-
-function tripGitHubRateLimitIfNeeded(error) {
-    const normalized = stripCommandErrorPrefixes(extractErrorText(error));
-    if (!isGitHubRateLimitMessage(normalized)) {
-        return false;
-    }
-
-    githubRateLimitStopper.trip();
-    return true;
 }
 
 function extractCompatVersion(agent) {
@@ -215,120 +198,15 @@ function onExternalLinkClick(event) {
     void openVersionUrl(href);
 }
 
-function ensureMarkdownConverter() {
-    return converter || reloadMarkdownProcessor();
-}
-
-function renderChangelogHtml(markdown) {
-    const normalized = String(markdown || '').trim();
-    if (!normalized) {
-        return `<p>${localize('ttv_version.no_changelog', 'No changelog available.')}</p>`;
-    }
-
-    const html = ensureMarkdownConverter().makeHtml(normalized);
-    return DOMPurify.sanitize(html);
-}
-
-function showUpdateResult(result) {
-    const release = result?.latest_release;
-    if (!release) {
-        return;
-    }
-
-    latestUpdateResult = result;
-
-    const $result = $('#rusttavern_update_result');
-    if (!$result.length) {
-        return;
-    }
-
-    $('#rusttavern_update_version').text(getReleaseLabel(result));
-    $('#rusttavern_update_changelog').html(renderChangelogHtml(release.body));
-    $('#rusttavern_update_download').attr('href', release.html_url);
-
-    if ($result.is(':hidden')) {
-        $result.slideDown(200);
-    }
-}
-
-function getReleaseLabel(result) {
-    const release = result?.latest_release;
-    if (!release) {
-        return UNKNOWN_VALUE;
-    }
-
-    return result.channel === 'canary'
-        ? (release.name || release.tag_name || UNKNOWN_VALUE)
-        : (release.version || release.name || release.tag_name || UNKNOWN_VALUE);
-}
-
-async function getEffectiveUpdateChannel() {
-    const [settings, versionInfo] = await Promise.all([
-        getRustTavernSettingsState(),
-        resolveVersionInfo(),
-    ]);
-    return settings?.updates?.channel || versionInfo.defaultUpdateChannel;
-}
-
-function hideUpdateResult() {
-    const $result = $('#rusttavern_update_result');
-    if ($result.length && $result.is(':visible')) {
-        $result.slideUp(200);
-    }
-}
-
-async function onCheckUpdateClick() {
-    if (githubRateLimitStopper.isTripped()) {
-        return;
-    }
-
-    const updateCaps = resolveIosUpdateCapabilities();
-    if (updateCaps && updateCaps.manual_check === false) {
-        globalThis.toastr?.error?.(
-            localize(
-                'ttv_version.check_update_disabled',
-                'Manual update checking is disabled by your iOS policy.',
-            ),
-        );
-        return;
-    }
-
-    const $btn = $('#rusttavern_check_update');
-    const $icon = $btn.find('i');
-    const $text = $btn.find('span');
-    const defaultText = String($text.data('defaultLabel') || $text.text()).trim();
-
-    $text.data('defaultLabel', defaultText);
-    $icon.addClass('fa-spin');
-    $text.text(localize('ttv_version.checking_updates', 'Checking for updates...'));
-    $btn.prop('disabled', true);
-
-    try {
-        const result = await checkForUpdate(await getEffectiveUpdateChannel());
-        if (result?.has_update && result?.latest_release) {
-            showUpdateResult(result);
-        } else {
-            latestUpdateResult = null;
-            globalThis.toastr?.info?.(localize('ttv_version.no_update', 'You are already on the latest version.'));
-            hideUpdateResult();
-        }
-    } catch (error) {
-        if (tripGitHubRateLimitIfNeeded(error)) {
-            return;
-        }
-
-        globalThis.toastr?.error?.(
-            localizeTemplate(
-                'ttv_version.check_update_failed',
-                'Failed to check for updates: ${0}',
-                toUserFacingErrorText(error) || extractErrorText(error),
-            ),
-        );
-    } finally {
-        $icon.removeClass('fa-spin');
-        $text.text(defaultText);
-        $btn.prop('disabled', false);
-    }
+/**
+ * Legacy cloud auto-update checking is intentionally disabled: the desktop and
+ * mobile packages are distributed via GitHub Releases. Clicking the button
+ * only shows a calm local hint and never performs an outbound request.
+ */
+function onCheckUpdateClick() {
+    globalThis.toastr?.info?.(
+        localize('ttv_version.check_update_disabled', UPDATE_DISABLED_MESSAGE),
+    );
 }
 
 async function getRustTavernSettingsState() {
@@ -349,149 +227,6 @@ async function getRustTavernSettingsState() {
 
     return rustTavernSettingsPromise;
 }
-
-function getStartupUpdatePopupToken(result) {
-    return String(result?.release_token || '').trim();
-}
-
-async function hasSeenStartupUpdate(result) {
-    const token = getStartupUpdatePopupToken(result);
-    if (token === '') {
-        return false;
-    }
-
-    const settings = await getRustTavernSettingsState();
-    return settings.updates.startup_popup.dismissed_release_token === token;
-}
-
-async function rememberStartupUpdate(result) {
-    const token = getStartupUpdatePopupToken(result);
-    if (token === '') {
-        return;
-    }
-
-    rustTavernSettingsCache = await updateRustTavernSettings({
-        updates: {
-            startup_popup: {
-                dismissed_release_token: token,
-            },
-        },
-    });
-}
-
-function buildStartupUpdatePopupContent(result) {
-    const release = result.latest_release;
-    const releaseLabel = getReleaseLabel(result);
-    const root = document.createElement('div');
-    root.className = 'ttv-update-popup';
-
-    const header = document.createElement('div');
-    header.className = 'ttv-update-popup-header';
-
-    const title = document.createElement('h3');
-    title.className = 'ttv-update-popup-title';
-    title.textContent = localizeTemplate(
-        'ttv_version.popup_title',
-        'RustTavern update available: ${0}',
-        releaseLabel,
-    );
-    header.appendChild(title);
-
-    const meta = document.createElement('p');
-    meta.className = 'ttv-update-popup-meta';
-    meta.textContent = result.channel === 'canary'
-        ? localize('ttv_version.canary_channel', 'Canary channel')
-        : `RustTavern ${result.current_version}  \u2192  ${release.version}`;
-    header.appendChild(meta);
-
-    const note = document.createElement('p');
-    note.className = 'ttv-update-popup-note';
-    note.textContent = localize(
-        'ttv_version.popup_note',
-        'You can update later. Manual update checking remains available.',
-    );
-    header.appendChild(note);
-
-    root.appendChild(header);
-
-    const body = document.createElement('div');
-    body.className = 'ttv-update-popup-body';
-    body.innerHTML = renderChangelogHtml(release.body);
-    root.appendChild(body);
-
-    return root;
-}
-
-async function showStartupUpdatePopup(result) {
-    const popup = new Popup(buildStartupUpdatePopupContent(result), POPUP_TYPE.CONFIRM, '', {
-        okButton: localize('ttv_version.popup_download', 'Download'),
-        cancelButton: localize('ttv_version.popup_later', 'Later'),
-        allowVerticalScrolling: true,
-        wide: true,
-        wider: true,
-    });
-
-    const popupResult = await popup.show();
-    await rememberStartupUpdate(result);
-
-    if (popupResult === POPUP_RESULT.AFFIRMATIVE) {
-        await openVersionUrl(result.latest_release.html_url);
-    }
-}
-
-async function runStartupUpdateCheck() {
-    if (githubRateLimitStopper.isTripped()) {
-        return;
-    }
-
-    if (startupUpdateCheckPromise) {
-        return startupUpdateCheckPromise;
-    }
-
-    startupUpdateCheckPromise = (async () => {
-        let result;
-
-        try {
-            result = await checkForUpdate(await getEffectiveUpdateChannel());
-        } catch (error) {
-            if (tripGitHubRateLimitIfNeeded(error)) {
-                return;
-            }
-
-            console.warn('Startup update check failed:', error);
-            return;
-        }
-
-        if (!result?.has_update || !result?.latest_release) {
-            return;
-        }
-
-        showUpdateResult(result);
-
-        if (startupUpdatePopupShown || await hasSeenStartupUpdate(result)) {
-            return;
-        }
-
-        startupUpdatePopupShown = true;
-        await showStartupUpdatePopup(result);
-    })();
-
-    try {
-        await startupUpdateCheckPromise;
-    } finally {
-        startupUpdateCheckPromise = null;
-    }
-}
-
-eventSource.once(event_types.APP_READY, () => {
-    const updateCaps = resolveIosUpdateCapabilities();
-    if (updateCaps && updateCaps.startup_check === false) {
-        console.debug('Startup update check skipped: disabled by iOS policy');
-        return;
-    }
-
-    void runStartupUpdateCheck();
-});
 
 function renderChannelHint(channel) {
     const hint = document.getElementById('ttv-channel-hint');
@@ -568,8 +303,6 @@ async function onUpdateChannelChange(event) {
                 startup_popup: settings.updates.startup_popup,
             },
         });
-        latestUpdateResult = null;
-        hideUpdateResult();
         renderChannel(nextChannel);
         setChannelBodyOpen(false);
     } catch (error) {
@@ -623,7 +356,6 @@ jQuery(async () => {
     } else {
         $('#rusttavern_check_update').on('click', onCheckUpdateClick);
     }
-    $('#rusttavern_update_dismiss').on('click', hideUpdateResult);
     container.on('click', 'a[target="_blank"]', onExternalLinkClick);
 
     const [versionInfo, settings] = await Promise.all([
@@ -634,8 +366,4 @@ jQuery(async () => {
     renderChannel(settings?.updates?.channel || versionInfo.defaultUpdateChannel);
     $('#ttv-channel-toggle').on('click', onChannelToggleClick);
     container.find('input[name="rusttavern_update_channel"]').on('change', onUpdateChannelChange);
-
-    if (latestUpdateResult?.has_update && latestUpdateResult?.latest_release) {
-        showUpdateResult(latestUpdateResult);
-    }
 });

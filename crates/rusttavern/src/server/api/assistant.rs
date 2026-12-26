@@ -194,7 +194,7 @@ async fn ensure_in(
     })
 }
 
-async fn ensure_assistant_character(
+pub(crate) async fn ensure_assistant_character(
     character_service: &CharacterService,
 ) -> Result<CharacterDto, ApiError> {
     match character_service.get_character(ASSISTANT_AVATAR).await {

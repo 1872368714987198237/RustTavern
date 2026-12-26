@@ -13,8 +13,10 @@
 //! (`x-tt-invoke`), enforced in `server::security`.
 
 pub mod assistant;
+pub mod backups;
 pub mod characters;
 pub mod chats;
+pub mod cherry_import;
 pub mod compare;
 pub mod connections;
 pub mod error;
@@ -310,6 +312,23 @@ pub fn routes() -> Router<Arc<ServerState>> {
             "/api/v1/interactive/recall",
             axum::routing::post(interactive::recall),
         )
+        .route("/api/v1/backups", axum::routing::get(backups::list))
+        .route(
+            "/api/v1/backups/create",
+            axum::routing::post(backups::create),
+        )
+        .route(
+            "/api/v1/backups/restore",
+            axum::routing::post(backups::restore),
+        )
+        .route(
+            "/api/v1/backups/{backup_id}",
+            axum::routing::delete(backups::delete),
+        )
+        .route(
+            "/api/v1/import/cherry-studio",
+            axum::routing::post(cherry_import::import),
+        )
         .route("/api/v1/health", axum::routing::get(health))
 }
 
@@ -386,7 +405,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 76] = [
+    const DATA_ROUTES: [(&Method, &str); 81] = [
         (&Method::POST, "/api/v1/assistant/ensure"),
         (&Method::PATCH, "/api/v1/assistant/topic"),
         (&Method::GET, "/api/v1/characters"),
@@ -462,6 +481,11 @@ mod tests {
         (&Method::POST, "/api/v1/interactive/events/consume"),
         (&Method::POST, "/api/v1/interactive/recall"),
         (&Method::POST, "/api/v1/generation/gen-1/tool-result"),
+        (&Method::GET, "/api/v1/backups"),
+        (&Method::POST, "/api/v1/backups/create"),
+        (&Method::POST, "/api/v1/backups/restore"),
+        (&Method::DELETE, "/api/v1/backups/settings_20260101-000000.json"),
+        (&Method::POST, "/api/v1/import/cherry-studio"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -499,6 +523,13 @@ mod tests {
                     Body::from(r#"{"command":"/echo hi","dry_run":true}"#)
                 }
                 _ if path == "/api/v1/assistant/ensure" => Body::from("{}"),
+                _ if path == "/api/v1/backups/create" => Body::from(r#"{"scope":"settings"}"#),
+                _ if path == "/api/v1/backups/restore" => {
+                    Body::from(r#"{"backup_id":"settings_20260101-000000.json"}"#)
+                }
+                _ if path == "/api/v1/import/cherry-studio" => {
+                    Body::from(r#"{"data":{"topics":[]}}"#)
+                }
                 _ if path.starts_with("/api/v1/extensions") => {
                     if *method == Method::PATCH {
                         Body::from(r#"{"enabled":false}"#)
