@@ -1,28 +1,29 @@
 /**
  * Chat mutations and command orchestration: message edits/deletes/hide,
- * swipes, branching, slash commands and new chats. Kept separate from
- * `ChatWorkspace` so the component stays a thin composition layer.
+ * swipes, branching, checkpoints, slash commands and new chats. Kept separate
+ * from `ChatWorkspace` so the component stays a thin composition layer.
  */
 import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   withMessageSwipe,
   withMessageText,
-  type Chat,
   type ChatMessage,
+  type ChatMetadata,
 } from '@/entities/chat';
 import type { ChatAttachment } from '@/generated';
 import { toast } from '@/shared/model/uiStore';
-import { branchChat, errorMessage, executeSlash } from '../api';
-import { applySlashEffects } from '../lib/slashEffects';
+import { branchChat, checkpointChat, errorMessage, type ChatDetail } from '../api';
 import { useChatStore } from './chatStore';
-import { useCreateChat, useSaveChat, chatKeys } from './useChatQueries';
+import { useChatSave, type ChatConflictState, type ConflictResolution } from './useChatSave';
+import { useChatSend } from './useChatSend';
+import { chatKeys, useCreateChat } from './useChatQueries';
 import type { StartGenerationInput } from './useGenerationStream';
 
 export interface UseChatActionsOptions {
   character: string | null;
   fileName: string | null;
-  chat: Chat | null;
+  chat: ChatDetail | null;
   userName?: string | null;
   preset?: string | null;
   onChatSelected?: (fileName: string) => void;
@@ -32,12 +33,17 @@ export interface UseChatActionsOptions {
 
 export interface ChatActions {
   isSaving: boolean;
+  conflict: ChatConflictState | null;
+  resolveConflict: (action: ConflictResolution) => Promise<void>;
+  dismissConflict: () => void;
   saveMessage: (index: number, message: ChatMessage) => Promise<void>;
   deleteMessage: (index: number) => Promise<void>;
   toggleHidden: (index: number, message: ChatMessage) => Promise<void>;
   selectSwipe: (index: number, swipeId: number) => Promise<void>;
   generateSwipe: () => Promise<void>;
   branchAt: (upto?: number, swipeId?: number) => Promise<void>;
+  checkpointAt: (index: number) => Promise<void>;
+  saveMetadata: (metadata: ChatMetadata) => Promise<boolean>;
   sendText: (text: string, attachments?: readonly ChatAttachment[]) => Promise<void>;
   newChat: () => Promise<void>;
 }
@@ -54,25 +60,18 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
     startGeneration,
   } = options;
   const queryClient = useQueryClient();
-  const saveMutation = useSaveChat();
+  const saver = useChatSave({ character, fileName, chat, onChatSelected });
   const createMutation = useCreateChat();
-  const saveChatAsync = saveMutation.mutateAsync;
+  const save = saver.save;
   const createChatAsync = createMutation.mutateAsync;
 
   const saveMessages = useCallback(
-    async (messages: ChatMessage[]) => {
-      if (!character || !fileName || !chat) {
-        toast.error('保存失败', { description: '尚未选择聊天。' });
-        return;
-      }
-      try {
-        await saveChatAsync({ character, fileName, chat, messages });
-        void queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] });
-      } catch (error) {
-        toast.error('保存失败', { description: errorMessage(error) });
-      }
+    async (messages: ChatMessage[]): Promise<boolean> => {
+      const saved = await save({ messages });
+      if (saved) void queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] });
+      return saved;
     },
-    [character, fileName, chat, saveChatAsync, queryClient],
+    [save, queryClient],
   );
 
   const saveMessage = useCallback(
@@ -89,8 +88,10 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
   const deleteMessage = useCallback(
     async (index: number) => {
       if (!chat) return;
-      await saveMessages(chat.messages.filter((_item, itemIndex) => itemIndex !== index));
-      toast.info('已删除消息');
+      const saved = await saveMessages(
+        chat.messages.filter((_item, itemIndex) => itemIndex !== index),
+      );
+      if (saved) toast.info('已删除消息');
     },
     [chat, saveMessages],
   );
@@ -146,69 +147,54 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
     [character, fileName, onChatSelected, queryClient],
   );
 
-  const sendText = useCallback(
-    async (text: string, attachments: readonly ChatAttachment[] = []) => {
-      const trimmed = text.trim();
-      if ((!trimmed && attachments.length === 0) || !character) return;
-      if (trimmed.startsWith('/')) {
-        if (attachments.length > 0) {
-          toast.warning('斜杠命令不支持附件', { description: '请先移除附件再执行命令。' });
-          return;
-        }
-        if (onCustomSlashCommand) {
-          try {
-            if (await onCustomSlashCommand(trimmed)) return;
-          } catch (error) {
-            toast.error('命令执行失败', { description: errorMessage(error) });
-            return;
-          }
-        }
-        try {
-          const response = await executeSlash({
-            character,
-            ...(fileName ? { chat: fileName } : {}),
-            ...(userName ? { user_name: userName } : {}),
-            ...(preset ? { preset } : {}),
-            command: trimmed,
-            source: 'chat_input',
-          });
-          const { result, chat: updatedChat } = response;
-          if (updatedChat && fileName) {
-            queryClient.setQueryData(chatKeys.detail(character, fileName), updatedChat);
-          }
-          applySlashEffects(result.effects ?? []);
-          if (result.is_error) {
-            toast.error('命令执行失败', {
-              description: result.error_message ?? '未知错误',
-            });
-          } else if (result.is_aborted) {
-            toast.info('命令已中止', { description: result.abort_reason ?? undefined });
-          }
-          const detailKey = fileName
-            ? chatKeys.detail(character, fileName)
-            : ([...chatKeys.details(), character] as const);
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: detailKey }),
-            queryClient.invalidateQueries({ queryKey: chatKeys.lists() }),
-            queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] }),
-          ]);
-        } catch (error) {
-          toast.error('命令执行失败', { description: errorMessage(error) });
-        }
+  const checkpointAt = useCallback(
+    async (index: number) => {
+      if (!character || !fileName) {
+        toast.error('无法回档', { description: '尚未选择聊天。' });
         return;
       }
-      if (!fileName) {
-        toast.warning('尚未选择对话', { description: '请先新建或选择一个对话。' });
-        return;
+      try {
+        const result = await checkpointChat({
+          character,
+          chat_file: fileName,
+          keep_until_index: index,
+          save_branch: true,
+        });
+        toast.success(
+          '已回档到此并存分支',
+          result.branch_file
+            ? { description: `后续历史已保存为 ${result.branch_file}` }
+            : undefined,
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: chatKeys.detail(character, fileName) }),
+          queryClient.invalidateQueries({ queryKey: chatKeys.lists() }),
+          queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] }),
+        ]);
+      } catch (error) {
+        toast.error('回档失败', { description: errorMessage(error) });
       }
-      await startGeneration({
-        operation: 'normal',
-        ...(trimmed ? { text: trimmed } : {}),
-        ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
-      });
     },
-    [character, fileName, userName, preset, onCustomSlashCommand, queryClient, startGeneration],
+    [character, fileName, queryClient],
   );
+
+  const saveMetadata = useCallback(
+    async (metadata: ChatMetadata) => {
+      const saved = await save({ chatMetadata: metadata });
+      if (saved) void queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] });
+      return saved;
+    },
+    [save, queryClient],
+  );
+
+  const sendText = useChatSend({
+    character,
+    fileName,
+    userName,
+    preset,
+    onCustomSlashCommand,
+    startGeneration,
+  });
 
   const newChat = useCallback(async () => {
     if (!character) {
@@ -227,13 +213,18 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
   }, [character, createChatAsync, onChatSelected, queryClient]);
 
   return {
-    isSaving: saveMutation.isPending || createMutation.isPending,
+    isSaving: saver.isSaving || createMutation.isPending,
+    conflict: saver.conflict,
+    resolveConflict: saver.resolveConflict,
+    dismissConflict: saver.dismissConflict,
     saveMessage,
     deleteMessage,
     toggleHidden,
     selectSwipe,
     generateSwipe,
     branchAt,
+    checkpointAt,
+    saveMetadata,
     sendText,
     newChat,
   };

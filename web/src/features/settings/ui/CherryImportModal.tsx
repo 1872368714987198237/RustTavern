@@ -3,12 +3,15 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { toast } from '@/shared/model/uiStore';
 import { Button, Modal } from '@/shared/ui';
-import { importCherryStudio, type CherryImportResponse } from '../api';
 import {
   CHERRY_ASSISTANT_NAME,
   cherryAssistantCount,
+  cherryImportSummary,
+  importCherryStudio,
   parseCherryBackupText,
   type CherryBusyState,
+  type CherryDuplicatePolicy,
+  type CherryImportResponse,
   type CherryTargetMode,
 } from '../model/cherryImport';
 import { errorMessage } from '../types';
@@ -30,6 +33,7 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
   const [parsedData, setParsedData] = useState<Record<string, unknown> | null>(null);
   const [preview, setPreview] = useState<CherryImportResponse | null>(null);
   const [mode, setMode] = useState<CherryTargetMode>('auto');
+  const [duplicatePolicy, setDuplicatePolicy] = useState<CherryDuplicatePolicy>('skip');
   const [busy, setBusy] = useState<CherryBusyState>(null);
   const [error, setError] = useState<string | null>(null);
   const targetCharacter = mode === 'assistant' ? CHERRY_ASSISTANT_NAME : undefined;
@@ -39,6 +43,7 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
     setParsedData(null);
     setPreview(null);
     setMode('auto');
+    setDuplicatePolicy('skip');
     setError(null);
   }
 
@@ -48,7 +53,11 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
     onClose();
   }
 
-  async function runPreview(data: Record<string, unknown>, target = targetCharacter) {
+  async function runPreview(
+    data: Record<string, unknown>,
+    target = targetCharacter,
+    policy = duplicatePolicy,
+  ) {
     if (busy) return;
     setBusy('preview');
     setError(null);
@@ -56,6 +65,7 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
       const result = await importCherryStudio({
         data,
         dry_run: true,
+        duplicate_policy: policy,
         ...(target ? { target_character: target } : {}),
       });
       setParsedData(data);
@@ -66,6 +76,11 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
     } finally {
       setBusy(null);
     }
+  }
+
+  function handleDuplicatePolicyChange(next: CherryDuplicatePolicy) {
+    setDuplicatePolicy(next);
+    if (parsedData && preview) void runPreview(parsedData, targetCharacter, next);
   }
 
   async function handleFile(file: File) {
@@ -98,12 +113,14 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
       const result = await importCherryStudio({
         data: parsedData,
         dry_run: false,
+        duplicate_policy: duplicatePolicy,
         ...(targetCharacter ? { target_character: targetCharacter } : {}),
       });
       void queryClient.invalidateQueries({ queryKey: ['characters'] });
       void queryClient.invalidateQueries({ queryKey: ['chat'] });
+      const summary = cherryImportSummary(result);
       toast.success(`已导入 ${result.chats_imported} 个话题、${result.messages_imported} 条消息`, {
-        description: result.assistants_imported > 0 ? `共 ${result.assistants_imported} 个助手` : undefined,
+        ...(summary ? { description: summary } : {}),
       });
       resetForm();
       onClose();
@@ -155,7 +172,9 @@ export function CherryImportModal({ open, onClose }: CherryImportModalProps) {
             preview={preview}
             mode={mode}
             assistantCount={cherryAssistantCount(preview, mode)}
+            duplicatePolicy={duplicatePolicy}
             onModeChange={setMode}
+            onDuplicatePolicyChange={handleDuplicatePolicyChange}
           />
         ) : (
           <CherryImportSource

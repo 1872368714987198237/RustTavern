@@ -681,4 +681,167 @@ describe('ChatWorkspace', () => {
     expect(deletePut?.body?.messages).toHaveLength(1);
     await waitFor(() => expect(screen.queryByText('rendered user line')).not.toBeInTheDocument());
   });
+
+  it('shows the 409 conflict banner and overwrites with current_hash', async () => {
+    setupFetch({ chat: baseChat() });
+    const original = fetchMock.getMockImplementation()!;
+    let putCount = 0;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      if (method === 'PUT' && url.startsWith('/api/v1/chats/')) {
+        putCount += 1;
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+        calls.push({ url, method, body });
+        if (putCount === 1) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'conflict',
+                message: 'changed',
+                details: {
+                  current_hash: 'hash-2',
+                  latest_metadata: {},
+                  latest_messages: [greeting('remote')],
+                },
+              },
+            },
+            409,
+          );
+        }
+        return jsonResponse({ saved: true, file_name: 'Story.jsonl', chat_hash: 'hash-3' });
+      }
+      return original(input, init);
+    });
+
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: '消息操作' }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '编辑' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '编辑消息' }), {
+      target: { value: 'local edit' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    const banner = await screen.findByRole('alert', { name: '聊天冲突' });
+    expect(banner).toHaveTextContent('这段对话已在其他设备更新');
+    fireEvent.click(screen.getByRole('button', { name: '保留本地并覆盖' }));
+
+    await waitFor(() => expect(putCount).toBe(2));
+    const overwrite = calls.filter((call) => call.method === 'PUT')[1];
+    expect(overwrite?.body).toMatchObject({ base_hash: 'hash-2' });
+    expect((overwrite?.body?.messages as Chat['messages'])[0]).toMatchObject({ mes: 'local edit' });
+    await waitFor(() =>
+      expect(screen.queryByRole('alert', { name: '聊天冲突' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('saves local edits as a new branch chat from the conflict banner', async () => {
+    setupFetch({ chat: baseChat() });
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      if (method === 'PUT' && url.startsWith('/api/v1/chats/')) {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+        calls.push({ url, method, body });
+        return jsonResponse(
+          {
+            error: {
+              code: 'conflict',
+              message: 'changed',
+              details: { current_hash: 'hash-2', latest_metadata: {}, latest_messages: [] },
+            },
+          },
+          409,
+        );
+      }
+      return original(input, init);
+    });
+
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: '消息操作' }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: '编辑' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '编辑消息' }), {
+      target: { value: 'branch edit' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await screen.findByRole('alert', { name: '聊天冲突' });
+    fireEvent.click(screen.getByRole('button', { name: '另存为新分支' }));
+
+    await waitFor(() => expect(calls.some((call) => call.method === 'POST' && call.url === '/api/v1/chats/Alice')).toBe(true));
+    const createCall = calls.find((call) => call.method === 'POST' && call.url === '/api/v1/chats/Alice');
+    expect((createCall?.body?.messages as Chat['messages'])[0]).toMatchObject({ mes: 'branch edit' });
+    expect(useChatStore.getState().activeChatFile).toBe('New.jsonl');
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'success', title: '已另存为新分支' }),
+        ]),
+      ),
+    );
+  });
+
+  it('rolls back to a message checkpoint and saves the tail as a branch', async () => {
+    setupFetch({ chat: baseChat() });
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+      if (method === 'POST' && url === '/api/v1/chats/checkpoint') {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+        calls.push({ url, method, body });
+        return jsonResponse({
+          restored: true,
+          character: 'Alice',
+          chat_file: 'Story.jsonl',
+          remaining_messages: 1,
+          chat_hash: 'hash-next',
+          branch_file: 'Story - Branch.jsonl',
+        });
+      }
+      return original(input, init);
+    });
+
+    renderWorkspace();
+    await screen.findByText('rendered Greeting');
+
+    fireEvent.click(screen.getByRole('button', { name: '消息操作' }));
+    fireEvent.click(
+      within(screen.getByRole('menu')).getByRole('menuitem', { name: '回档到此并存分支' }),
+    );
+
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === '/api/v1/chats/checkpoint')).toBe(true),
+    );
+    const checkpointCall = calls.find((call) => call.url === '/api/v1/chats/checkpoint');
+    expect(checkpointCall?.body).toEqual({
+      character: 'Alice',
+      chat_file: 'Story.jsonl',
+      keep_until_index: 0,
+      save_branch: true,
+    });
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'success',
+            title: '已回档到此并存分支',
+            description: expect.stringContaining('Story - Branch.jsonl'),
+          }),
+        ]),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        calls.filter(
+          (call) => call.method === 'GET' && call.url === '/api/v1/chats/Alice/Story.jsonl',
+        ).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+  });
 });

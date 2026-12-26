@@ -142,4 +142,73 @@ describe('CherryImportModal', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('JSON 格式无效');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('selects duplicate_policy, re-previews skipped/updated counts and reports them on import', async () => {
+    const previewSkip = {
+      ...PREVIEW,
+      skipped_chats: 1,
+      updated_chats: 0,
+      items: [
+        { ...PREVIEW.items[0], action: 'skipped' },
+        { ...PREVIEW.items[1], action: 'imported' },
+      ],
+    };
+    const previewOverwrite = {
+      ...PREVIEW,
+      skipped_chats: 0,
+      updated_chats: 1,
+      items: [
+        { ...PREVIEW.items[0], action: 'updated' },
+        { ...PREVIEW.items[1], action: 'imported' },
+      ],
+    };
+    const imported = {
+      ...IMPORTED,
+      skipped_chats: 0,
+      updated_chats: 1,
+      items: previewOverwrite.items,
+    };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(previewSkip))
+      .mockResolvedValueOnce(jsonResponse(previewOverwrite))
+      .mockResolvedValueOnce(jsonResponse(imported));
+    renderModal();
+
+    const payload = { topics: [{ id: 'topic-a', title: 'A' }] };
+    fireEvent.change(screen.getByLabelText('Cherry Studio JSON'), {
+      target: { value: JSON.stringify(payload) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /预览导入内容/ }));
+
+    expect(await screen.findByText('跳过 1 个已有话题 · 更新 0 个话题')).toBeInTheDocument();
+    expect(requestBodies()[0]?.body).toMatchObject({ dry_run: true, duplicate_policy: 'skip' });
+
+    fireEvent.click(screen.getByRole('radio', { name: '覆盖更新' }));
+    await waitFor(() => expect(requestBodies()).toHaveLength(2));
+    expect(requestBodies()[1]?.body).toMatchObject({
+      data: payload,
+      dry_run: true,
+      duplicate_policy: 'overwrite',
+    });
+    expect(await screen.findByText('跳过 0 个已有话题 · 更新 1 个话题')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认导入' }));
+    await waitFor(() => expect(requestBodies()).toHaveLength(3));
+    expect(requestBodies()[2]?.body).toMatchObject({
+      data: payload,
+      dry_run: false,
+      duplicate_policy: 'overwrite',
+    });
+    await waitFor(() =>
+      expect(useToastStore.getState().toasts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'success',
+            title: '已导入 2 个话题、3 条消息',
+            description: expect.stringContaining('更新 1 个话题'),
+          }),
+        ]),
+      ),
+    );
+  });
 });

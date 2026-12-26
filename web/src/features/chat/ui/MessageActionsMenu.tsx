@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Eye, EyeOff, GitBranch, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, GitBranch, History, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { cn } from '@/shared/lib/cn';
 import { IconButton } from '@/shared/ui';
 
@@ -10,6 +10,7 @@ export interface MessageActionsMenuProps {
   onDelete: () => void;
   onToggleHidden: () => void;
   onBranch: () => void;
+  onCheckpoint: () => void;
 }
 
 function MenuItem({
@@ -49,6 +50,7 @@ export function MessageActionsMenu({
   onDelete,
   onToggleHidden,
   onBranch,
+  onCheckpoint,
 }: MessageActionsMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -113,6 +115,11 @@ export function MessageActionsMenu({
             icon={<GitBranch size={15} aria-hidden="true" />}
             label="分支到此"
             onClick={() => run(onBranch)}
+          />
+          <MenuItem
+            icon={<History size={15} aria-hidden="true" />}
+            label="回档到此并存分支"
+            onClick={() => run(onCheckpoint)}
           />
           <MenuItem
             icon={<Trash2 size={15} aria-hidden="true" />}

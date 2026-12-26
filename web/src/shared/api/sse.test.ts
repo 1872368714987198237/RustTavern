@@ -87,9 +87,11 @@ describe('subscribeEvents', () => {
     vi.stubGlobal('fetch', fetchMock);
     const seen: SseMessage[] = [];
     const statuses: string[] = [];
+    const reconnects: (string | undefined)[] = [];
 
     const stop = subscribeEvents('/api/v1/events', (message) => seen.push(message), {
       onStatus: (status) => statuses.push(status),
+      onReconnect: (lastEventId) => reconnects.push(lastEventId),
     });
     await flush();
 
@@ -100,8 +102,10 @@ describe('subscribeEvents', () => {
     await vi.advanceTimersByTimeAsync(1000);
     await flush();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/events?since_revision=7');
     expect(new Headers(fetchMock.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('7');
     expect(statuses.slice(0, 3)).toEqual(['connecting', 'open', 'connecting']);
+    expect(reconnects).toEqual(['7']);
 
     stop();
     await vi.advanceTimersByTimeAsync(120_000);

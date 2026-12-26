@@ -3,7 +3,7 @@
  * cached by `[character, chat, index, mes, is_first, is_system]`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Chat, ChatMessage, ChatMetadata, PromptGenerationType } from '@/entities/chat';
+import type { ChatMessage, ChatMetadata, PromptGenerationType } from '@/entities/chat';
 import {
   assemblePrompt,
   createChat,
@@ -12,6 +12,7 @@ import {
   listChats,
   renderMessage,
   saveChat,
+  type ChatDetail,
   type RenderPlacement,
 } from '../api';
 
@@ -53,12 +54,17 @@ export function useChatList(
 export function useChatDetails(
   character: string | null | undefined,
   fileName: string | null | undefined,
+  options: { tail?: number; before?: number } = {},
 ) {
   return useQuery({
     queryKey: chatKeys.detail(character, fileName),
     queryFn: ({ signal }) => {
       if (!character || !fileName) throw new Error('未选择聊天');
-      return getChat(character, fileName, signal);
+      return getChat(character, fileName, {
+        signal,
+        ...(options.tail !== undefined ? { tail: options.tail } : {}),
+        ...(options.before !== undefined ? { before: options.before } : {}),
+      });
     },
     enabled: Boolean(character && fileName),
   });
@@ -109,6 +115,7 @@ export interface CreateChatVariables {
   userName?: string;
   greeting?: string;
   fileName?: string;
+  messages?: ChatMessage[];
 }
 
 export function useCreateChat() {
@@ -117,9 +124,10 @@ export function useCreateChat() {
     mutationFn: (variables: CreateChatVariables) =>
       createChat(variables.character, {
         ...(variables.fileName ? { file_name: variables.fileName } : {}),
-        ...(variables.userName ? { user_name: variables.userName } : {}),
-        ...(variables.greeting !== undefined ? { greeting: variables.greeting } : {}),
-      }),
+         ...(variables.userName ? { user_name: variables.userName } : {}),
+         ...(variables.greeting !== undefined ? { greeting: variables.greeting } : {}),
+         ...(variables.messages !== undefined ? { messages: variables.messages } : {}),
+       }),
     onSuccess: (result, variables) => {
       queryClient.setQueryData(chatKeys.detail(variables.character, result.file_name), result.chat);
       void queryClient.invalidateQueries({ queryKey: chatKeys.lists() });
@@ -130,29 +138,35 @@ export function useCreateChat() {
 export interface SaveChatVariables {
   character: string;
   fileName: string;
-  chat: Chat;
+  chat: ChatDetail;
   messages?: ChatMessage[];
   chatMetadata?: ChatMetadata;
+  /** Optimistic lock hash from the last read; omit to save unconditionally. */
+  baseHash?: string | null;
 }
 
 export function useSaveChat() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (variables: SaveChatVariables) =>
-      saveChat(variables.character, variables.fileName, {
+    mutationFn: (variables: SaveChatVariables) => {
+      const baseHash = variables.baseHash !== undefined ? variables.baseHash : variables.chat.chat_hash;
+      return saveChat(variables.character, variables.fileName, {
         user_name: variables.chat.user_name,
         create_date: variables.chat.create_date,
         chat_metadata: variables.chatMetadata ?? variables.chat.chat_metadata,
         messages: variables.messages ?? variables.chat.messages,
-      }),
+        ...(baseHash !== undefined && baseHash !== null ? { base_hash: baseHash } : {}),
+      });
+    },
     onSuccess: (result, variables) => {
       const messages = variables.messages ?? variables.chat.messages;
       const chatMetadata = variables.chatMetadata ?? variables.chat.chat_metadata;
-      const next: Chat = {
+      const next: ChatDetail = {
         ...variables.chat,
         file_name: result.file_name,
         chat_metadata: chatMetadata,
         messages,
+        ...(result.chat_hash ? { chat_hash: result.chat_hash } : {}),
       };
       queryClient.setQueryData(chatKeys.detail(variables.character, result.file_name), next);
       if (result.file_name !== variables.fileName) {

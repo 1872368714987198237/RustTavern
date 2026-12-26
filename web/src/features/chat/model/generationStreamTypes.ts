@@ -22,3 +22,9 @@ export interface ChatStreamControls {
   abort: () => Promise<void>;
   isStreaming: boolean;
 }
+
+/** Full return contract of `useGenerationStream`. */
+export interface GenerationStreamControls extends ChatStreamControls {
+  /** Detach a remote follow without aborting the server generation. */
+  detach: () => void;
+}

@@ -3,6 +3,7 @@ import {
   abortGeneration,
   assemblePrompt,
   branchChat,
+  checkpointChat,
   createChat,
   deleteChat,
   ensureAssistant,
@@ -16,6 +17,7 @@ import {
   startGeneration,
   streamUrl,
 } from './api';
+import { parseChatConflict } from './lib/chatConflict';
 
 const fetchMock = vi.fn<typeof fetch>();
 const jsonResponse = (body: unknown, status = 200) =>
@@ -150,5 +152,62 @@ describe('chat endpoints', () => {
     expect(bodyOf(0)).toEqual({ character: 'Alice', chat: 'Story.jsonl', command: '/echo hi' });
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/slash/commands');
     expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('GET');
+  });
+
+  it('supports pagination params and checkpoint rollback', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getChat('Alice', 'Story.jsonl', { tail: 20, before: 40 });
+    await checkpointChat({
+      character: 'Alice',
+      chat_file: 'Story.jsonl',
+      keep_until_index: 2,
+      save_branch: true,
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/chats/Alice/Story.jsonl?tail=20&before=40');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/chats/checkpoint');
+    expect(fetchMock.mock.calls[1]?.[1]?.method).toBe('POST');
+    expect(bodyOf(1)).toEqual({
+      character: 'Alice',
+      chat_file: 'Story.jsonl',
+      keep_until_index: 2,
+      save_branch: true,
+    });
+  });
+
+  it('surfaces 409 conflict details from saveChat', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: 'conflict',
+            message: 'chat changed',
+            details: {
+              current_hash: 'hash-2',
+              latest_metadata: { title: 'remote' },
+              latest_messages: [
+                { name: 'Alice', is_user: false, is_system: false, send_date: 't', mes: 'remote' },
+              ],
+            },
+          },
+        },
+        409,
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error = await saveChat('Alice', 'Story.jsonl', {
+      messages: [],
+      chat_metadata: {},
+    }).catch((cause: unknown) => cause);
+
+    expect(error).toMatchObject({ name: 'ApiError', status: 409, code: 'conflict' });
+    expect(parseChatConflict(error)).toEqual({
+      currentHash: 'hash-2',
+      latestMetadata: { title: 'remote' },
+      latestMessages: [expect.objectContaining({ mes: 'remote' })],
+    });
   });
 });

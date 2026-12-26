@@ -27,6 +27,8 @@ import type {
   AssistantTopicPatchRequest,
   AssistantTopicPatchResponse,
   Calibration,
+  CheckpointRequest,
+  CheckpointResponse,
   CreateChatRequest as GeneratedCreateChatRequest,
   CreateChatResponse,
   DeletedChatResponse,
@@ -54,12 +56,53 @@ export type SaveChatRequest = Omit<GeneratedSaveChatRequest, 'messages' | 'chat_
 export type SaveChatResult = SavedChatResponse;
 export type DeleteChatResult = DeletedChatResponse;
 
+/** Chat detail plus the optimistic-lock hash and pagination window metadata. */
+export type ChatDetail = Chat & {
+  chat_hash?: string;
+  total_messages?: number;
+  offset?: number;
+  has_more?: boolean;
+};
+
+export interface GetChatOptions {
+  signal?: AbortSignal;
+  /** Return only the last `tail` messages (optionally ending before `before`). */
+  tail?: number;
+  /** Exclusive end index for pagination; earlier pages end at this index. */
+  before?: number;
+}
+
+export type CheckpointChatRequest = CheckpointRequest;
+export type CheckpointChatResult = CheckpointResponse;
+
+function isAbortSignal(value: GetChatOptions | AbortSignal | undefined): value is AbortSignal {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'aborted' in value &&
+    'addEventListener' in value
+  );
+}
+
 export function listChats(character?: string, signal?: AbortSignal): Promise<ChatSummary[]> {
   return get<ChatSummary[]>('/chats', { query: { character }, signal });
 }
 
-export function getChat(character: string, fileName: string, signal?: AbortSignal): Promise<Chat> {
-  return get<Chat>(`/chats/${pathSegment(character)}/${pathSegment(fileName)}`, { signal });
+export function getChat(
+  character: string,
+  fileName: string,
+  options: GetChatOptions | AbortSignal = {},
+): Promise<ChatDetail> {
+  const resolved = isAbortSignal(options) ? { signal: options } : options;
+  return get<ChatDetail>(`/chats/${pathSegment(character)}/${pathSegment(fileName)}`, {
+    signal: resolved.signal,
+    query: { tail: resolved.tail, before: resolved.before },
+  });
+}
+
+/** `POST /api/v1/chats/checkpoint` — roll back to a message and keep the rest as a branch. */
+export function checkpointChat(request: CheckpointRequest): Promise<CheckpointResponse> {
+  return post<CheckpointResponse>('/chats/checkpoint', request);
 }
 
 export function createChat(character: string, body: CreateChatRequest = {}): Promise<CreateChatResult> {

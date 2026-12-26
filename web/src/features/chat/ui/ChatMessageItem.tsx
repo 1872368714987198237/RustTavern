@@ -26,6 +26,7 @@ export interface MessageActionHandlers {
   onDeleteMessage?: (index: number) => void | Promise<void>;
   onToggleHidden?: (index: number, message: ChatMessage) => void | Promise<void>;
   onBranch?: (index: number) => void | Promise<void>;
+  onCheckpoint?: (index: number) => void | Promise<void>;
   onSelectSwipe?: (index: number, swipeId: number) => void | Promise<void>;
   onGenerateSwipe?: () => void | Promise<void>;
 }
@@ -183,6 +184,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               })
             }
             onBranch={() => void actions?.onBranch?.(index)}
+            onCheckpoint={() => void actions?.onCheckpoint?.(index)}
           />
           {showSwipes ? (
             <div className="flex items-center gap-0.5" role="group" aria-label="滑条切换">

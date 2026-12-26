@@ -2,6 +2,7 @@ export {
   abortGeneration,
   assemblePrompt,
   branchChat,
+  checkpointChat,
   createChat,
   deleteChat,
   ensureAssistant,
@@ -36,6 +37,9 @@ export {
 } from './interactiveApi';
 export type {
   Calibration,
+  ChatDetail,
+  CheckpointChatRequest,
+  CheckpointChatResult,
   CreateChatRequest,
   CreateChatResult,
   DeleteChatResult,
@@ -142,6 +146,11 @@ export { useChatComposer } from './model/useChatComposer';
 export type { UseChatComposerOptions } from './model/useChatComposer';
 export { MessageActionsMenu } from './ui/MessageActionsMenu';
 export type { MessageActionsMenuProps } from './ui/MessageActionsMenu';
+export { ChatConflictBanner } from './ui/ChatConflictBanner';
+export type { ChatConflictBannerProps } from './ui/ChatConflictBanner';
+export type { ChatConflictState, ConflictResolution } from './model/useChatSave';
+export { ChatPromptOverridesSection } from './ui/ChatPromptOverridesSection';
+export type { ChatPromptOverridesSectionProps } from './ui/ChatPromptOverridesSection';
 export { PromptInspectDrawer } from './ui/PromptInspectDrawer';
 export type { PromptInspectDrawerProps } from './ui/PromptInspectDrawer';
 export { SlashAutocomplete } from './ui/SlashAutocomplete';

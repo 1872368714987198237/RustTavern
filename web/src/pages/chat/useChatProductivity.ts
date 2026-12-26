@@ -145,6 +145,7 @@ export function useChatProductivity(options: UseChatProductivityOptions): ChatPr
         fileName,
         chat,
         chatMetadata: withAuthorNoteMetadata(chat.chat_metadata, note),
+        ...(chat.chat_hash ? { baseHash: chat.chat_hash } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: ['chat', 'prompt'] });
       toast.success('作者注已保存');
@@ -164,6 +165,7 @@ export function useChatProductivity(options: UseChatProductivityOptions): ChatPr
           fileName,
           chat,
           messages: [...chat.messages, buildAdoptedMessage(character, text, model, reasoning)],
+          ...(chat.chat_hash ? { baseHash: chat.chat_hash } : {}),
         });
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: chatKeys.detail(character, fileName) }),

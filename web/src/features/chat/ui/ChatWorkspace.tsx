@@ -1,21 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
-import { chatDisplayName, messageSwipeId, type ChatMessage } from '@/entities/chat';
+import { useMemo, useState } from 'react';
+import { chatDisplayName, type ChatMessage } from '@/entities/chat';
 import { ChatStageFrame } from '@/shared/ui';
 import { isAssistantCharacter } from '../lib/assistant';
 import { useChatStore } from '../model/chatStore';
 import { useChatActions } from '../model/useChatActions';
 import { useChatComposer } from '../model/useChatComposer';
+import { useChatPagination } from '../model/useChatPagination';
 import { useChatDetails, useChatList } from '../model/useChatQueries';
 import { useChatWorkspaceSync } from '../model/useChatWorkspaceSync';
 import { useGenerationStream } from '../model/useGenerationStream';
+import { useStreamControlsBridge } from '../model/useStreamControlsBridge';
 import { ChatComposerAbove } from './ChatComposerAbove';
+import { ChatConflictBanner } from './ChatConflictBanner';
 import { ChatEmptyStates } from './ChatEmptyStates';
-import { ChatMessageList, type MessageActionHandlers } from './ChatMessageList';
-import { ChatQuickActions } from './ChatQuickActions';
+import { ChatMessageList } from './ChatMessageList';
+import { ChatWorkspaceChips } from './ChatWorkspaceChips';
 import { ChatWorkspaceDrawers } from './ChatWorkspaceDrawers';
 import { ChatWorkspaceTopExtras } from './ChatWorkspaceTopExtras';
 import { RetryNoticeBanner } from './RetryNoticeBanner';
 import type { ChatWorkspaceProps } from './chatWorkspaceProps';
+import { useChatMessageActions } from './useChatMessageActions';
 
 export type { HtmlBlockRenderProps, RenderHtmlBlock } from './ChatMessageItem';
 export type { ChatWorkspaceProps } from './chatWorkspaceProps';
@@ -75,17 +79,7 @@ export function ChatWorkspace({
     delegatedTools,
     onDelegatedToolCall,
   });
-  useEffect(() => {
-    if (!streamControlsRef) return;
-    streamControlsRef.current = {
-      start: stream.start,
-      abort: stream.abort,
-      isStreaming: stream.isStreaming,
-    };
-    return () => {
-      streamControlsRef.current = null;
-    };
-  }, [streamControlsRef, stream.start, stream.abort, stream.isStreaming]);
+  useStreamControlsBridge(streamControlsRef, stream);
 
   const actions = useChatActions({
     character,
@@ -100,6 +94,7 @@ export function ChatWorkspace({
   const composer = useChatComposer({
     onSend: (text, attachments) => actions.sendText(text, attachments),
   });
+  const pagination = useChatPagination({ character, fileName: activeFileName, chat });
 
   useChatWorkspaceSync({
     character,
@@ -111,49 +106,40 @@ export function ChatWorkspace({
     listPending: listQuery.isPending,
     onContextChange,
     abortStream: stream.abort,
+    detachStream: stream.detach,
   });
 
-  const messageActions: MessageActionHandlers = useMemo(
-    () => ({
-      onSaveMessage: (index, message) => actions.saveMessage(index, message),
-      onDeleteMessage: (index) => actions.deleteMessage(index),
-      onToggleHidden: (index, message) => actions.toggleHidden(index, message),
-      onBranch: (index) => {
-        const target = messages[index];
-        const swipeId = target && !target.is_user ? messageSwipeId(target) : undefined;
-        return actions.branchAt(index, swipeId);
-      },
-      onSelectSwipe: (index, swipeId) => actions.selectSwipe(index, swipeId),
-      onGenerateSwipe: () => actions.generateSwipe(),
-    }),
-    [actions, messages],
-  );
-
+  const messageActions = useChatMessageActions(actions, messages);
   const busy = stream.isStreaming || actions.isSaving;
   const hasAssistant = useMemo(
     () => messages.some((message) => !message.is_user && !message.is_system),
     [messages],
   );
-  const assistantCharacter = isAssistantCharacter(character);
-  const showTopic = assistantCharacter && Boolean(activeFileName);
+  const showTopic = isAssistantCharacter(character) && Boolean(activeFileName);
   const topic =
     showTopic && character && activeFileName
-      ? { character, fileName: activeFileName, metadata: chat?.chat_metadata }
+      ? {
+          character,
+          fileName: activeFileName,
+          metadata: chat?.chat_metadata,
+          preset: preset ?? null,
+          onSaveMetadata: actions.saveMetadata,
+        }
       : null;
 
   const chips = (
-    <ChatQuickActions
+    <ChatWorkspaceChips
       busy={busy}
-      hasCharacter={Boolean(character)}
-      hasChat={Boolean(activeFileName)}
+      character={character}
+      activeFileName={activeFileName}
       hasAssistant={hasAssistant}
+      quickActionExtras={quickActionExtras}
       onRegenerate={() => void stream.start({ operation: 'regenerate' })}
       onContinue={() => void stream.start({ operation: 'continue' })}
       onImpersonate={() => void stream.start({ operation: 'impersonate' })}
       onBranch={() => void actions.branchAt()}
       onInspect={() => setInspectOpen(true)}
       onNewChat={() => void actions.newChat()}
-      extra={quickActionExtras}
     />
   );
 
@@ -168,6 +154,10 @@ export function ChatWorkspace({
       renderHtmlBlock={renderHtmlBlock}
       actions={messageActions}
       actionsDisabled={stream.isStreaming || actions.isSaving}
+      hasMore={Boolean(chat?.has_more)}
+      remainingCount={chat?.offset ?? 0}
+      loadingEarlier={pagination.loadingEarlier}
+      onLoadEarlier={pagination.loadEarlier}
     />
   ) : (
     <ChatEmptyStates
@@ -224,6 +214,14 @@ export function ChatWorkspace({
           allowEmptySend: composer.attachments.length > 0,
         }}
       >
+        {actions.conflict ? (
+          <ChatConflictBanner
+            conflict={actions.conflict}
+            busy={actions.isSaving}
+            onResolve={actions.resolveConflict}
+            onDismiss={actions.dismissConflict}
+          />
+        ) : null}
         {content}
       </ChatStageFrame>
       <ChatWorkspaceDrawers
