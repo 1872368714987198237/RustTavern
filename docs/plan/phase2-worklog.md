@@ -208,3 +208,13 @@ node --test --test-concurrency=1 "tests/**/*.test.mjs"  # 603 过；3 个失败�
   - `clients/android/` 零 WebView Jetpack Compose 客户端面向 Android 与 HarmonyOS 4.2，接入 Phase 5 实时 SSE 同步、自动重试倒计时与冷备份 sheet，并完成 Gradle APK 构建验证。
 - **验证与发布**：84 条 `/api/v1` 路由、200 个 `ts-rs` 生成类型、1,222+ Rust 测试、620 契约测试、346 Vitest 前端测试、107/107 实机 `/api/v1` 冒烟、0 浏览器控制台/页面错误；实测 OpenKodo DeepSeek V4.1 Flash 流式对话与 Cherry Studio 导入；全部 5 个平台二进制/APK 云端编译并发布于 GitHub Release `v2.2.0`。
 
+### Phase 6（Power-User 深度升级，`v2.3.0`）✅
+
+- **断线重连与跨设备同步**：`GET /api/v1/events` 支持 `Last-Event-ID` / `since_revision` 环形重放（补发后无重复接上实时广播；缺口/落后发送 `event: resync` 的 `history_gap` / `lagged`）；`generation_started` 携带 `generation_id`，Web / GPUI / Android 可跨设备跟随 `GET /api/v1/stream/{generation_id}`；全量写路由发布 `resource_changed`，Web 按 target 精确失效并保留克制的远端更新横幅。
+- **GLM-5.4 异构审计 P1 修复**：`crates/rusttavern/src/server/api/sync_events.rs` 的 `replay_since` 在 `since_revision > current_revision`（服务重启后修订号归零而客户端仍带旧游标）时改为返回 `Err(current_revision)` 触发 `resync`；仅 `since_revision == current_revision` 返回 `Ok(vec![])`。补齐空历史（`since=42, current=0`）与非空（`since=10, current=3`）回归单测并更新文档注释。
+- **聊天并发与长会话**：`PUT /api/v1/chats/{character}/{*file_name}` 支持 `base_hash` / `If-Match` 乐观锁，不匹配返回 `409 conflict` 不写盘；Web / GPUI / Android 均提供 409 冲突提示与重载；`GET` 支持 `?tail=&before=` 分页（`total_messages` / `offset` / `has_more`，`chat_hash`/`ETag` 始终按完整聊天计算）与每条消息稳定 `message_id`；`POST /api/v1/chats/checkpoint` 支持回滚到任意消息并自动另存兄弟分支文件（`save_branch` 默认 `true`，`branch_label` 净化）。
+- **Prompt 与导入增强**：角色卡 `extensions.rusttavern.prompt_overrides` 与聊天 `chat_metadata.extensions.rusttavern.prompt_overrides`（`PromptOverride[]`，聊天覆盖胜出，不改写预设文件）逐条开关预设 `prompt_order`，Web 提供 Prompt 覆盖面板；Cherry Studio 导入按 `topic_id` 去重并更新 dry-run 预览。
+- **原生状态卡片与三端升级**：新增 `GET /api/v1/interactive/cards`（`WidgetCardsResponse` / `WidgetStateCard` / 行 / 徽章 / 操作），GPUI 与 Android Compose 原生渲染。GPUI 桌面端新增消息操作、409 冲突栏、跨设备流跟随、5 标签 Prompt 检查器与 CJK 高度启发式；Android / 鸿蒙 4.2 新增消息操作、409 冲突对话框、跨设备流跟随、Prompt 检查器与 Compose 性能缓存；Web 预设工坊新增上下文预算条、实时世界书激活预览与 keepalive 卸载 flush。
+- **API 压缩与契约**：`/api/v1` 成功 JSON 响应在 `Accept-Encoding: gzip` 且正文 1024 B–32 MiB 时返回 gzip（附 `Vary: Accept-Encoding`）；导出 **208 个 `ts-rs` 类型**；更新 `docs/api/v1.md` 与 `scripts/api-v1-smoke.mjs`（**115/115** 实机冒烟）。
+- **验证与发布准备**：86 条 `/api/v1` 路由、208 个 `ts-rs` 类型、1,222+ Rust 测试、620 契约测试、370 Vitest 前端测试、75 项 GPUI 桌面端测试、115/115 实机冒烟、0 浏览器控制台/页面错误；实测 OpenKodo DeepSeek 跨设备流式跟随；GLM-5.4 异构审计通过并修复 P1；目标发布 `v2.3.0`（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK 共 5 个产物），里程碑台账见 `docs/plan/ledger.json`。
+

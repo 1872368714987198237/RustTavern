@@ -1,0 +1,194 @@
+{
+  "schema": "rusttavern.milestone-ledger.v1",
+  "project": "RustTavern",
+  "branch": "dev",
+  "updated": "2026-12-26",
+  "target_release": {
+    "version": "v2.3.0",
+    "status": "release-prep",
+    "artifact_count": 5,
+    "artifacts": [
+      {
+        "label": "windows-x64",
+        "platform": "windows",
+        "arch": "x64",
+        "kind": "release-archive"
+      },
+      {
+        "label": "linux-x64",
+        "platform": "linux",
+        "arch": "x64",
+        "kind": "release-archive"
+      },
+      {
+        "label": "macos-arm64",
+        "platform": "macos",
+        "arch": "arm64",
+        "kind": "release-archive"
+      },
+      {
+        "label": "termux-arm64",
+        "platform": "android-termux",
+        "arch": "arm64",
+        "kind": "termux-tarball"
+      },
+      {
+        "label": "android-apk",
+        "platform": "android-harmonyos",
+        "arch": "universal",
+        "kind": "android-apk"
+      }
+    ]
+  },
+  "milestones": {
+    "phase1": {
+      "title": "Backend slimming (G1-G8): remove ~89K lines, keep Custom four-format LLM connections",
+      "status": "done",
+      "completed": "2026-12-17"
+    },
+    "phase2": {
+      "title": "Full Rust /api/v1 core engine: REST facade, regex, render, macros/variables, worldinfo, prompt assembly, generation state machine + SSE, slash commands, ts-rs export",
+      "status": "done",
+      "completed": "2026-12-26"
+    },
+    "phase3": {
+      "title": "React 19 TypeScript frontend, same-origin statusbar runtime, zero-WebView native client bootstrap",
+      "status": "done",
+      "completed": "2026-12-26"
+    },
+    "phase4": {
+      "title": "Waves A-D: daily-use closure, Pi-style reactive chat kernel, SillyTavern/Cherry Studio depth, GPUI + Android Compose native upgrades",
+      "status": "done",
+      "completed": "2026-12-26"
+    },
+    "phase5": {
+      "title": "B/S + Thin-Client closeout: Cherry Studio import, conflict-free multi-device sync, cold backups & rollback, controllable auto-retry, autosave preset studio, 5-tab prompt inspector, GPUI + Compose",
+      "status": "done",
+      "version": "v2.2.0",
+      "completed": "2026-12-26"
+    },
+    "phase6": {
+      "title": "Power-user upgrades across Rust + React + GPUI + Android Compose",
+      "status": "done",
+      "version": "v2.3.0",
+      "items": [
+        {
+          "id": 1,
+          "title": "Resumable sync ring replay with restart-safe cursor resync",
+          "status": "done",
+          "surfaces": ["rust", "react", "gpui", "android"],
+          "notes": "GET /api/v1/events accepts Last-Event-ID or since_revision, replays revision > cursor from the ring, then continues live without duplicates; history_gap/lagged emit event: resync. P1 fix: since_revision > current_revision after server restart returns Err(current_revision) instead of Ok(vec![])."
+        },
+        {
+          "id": 2,
+          "title": "Target-scoped resync, full resource broadcasts, and generation_id tagging",
+          "status": "done",
+          "surfaces": ["rust", "react"],
+          "notes": "resource_changed covers every mutating /api/v1 route and carries optional generation_id on generation_started so clients can follow the generation stream directly."
+        },
+        {
+          "id": 3,
+          "title": "Cross-device stream follow",
+          "status": "done",
+          "surfaces": ["rust", "react", "gpui", "android"],
+          "notes": "Remote generation_started events let Web, GPUI, and Android Compose follow GET /api/v1/stream/{generation_id} across devices; verified live with OpenKodo DeepSeek."
+        },
+        {
+          "id": 4,
+          "title": "API gzip compression",
+          "status": "done",
+          "surfaces": ["rust"],
+          "notes": "Successful /api/v1 JSON responses with Accept-Encoding: gzip and 1024 B..32 MiB bodies return Content-Encoding: gzip and Vary: Accept-Encoding; SSE, non-2xx, and oversized bodies are excluded."
+        },
+        {
+          "id": 5,
+          "title": "Optimistic chat base_hash lock and 409 conflict UI",
+          "status": "done",
+          "surfaces": ["rust", "react", "gpui", "android"],
+          "notes": "PUT /api/v1/chats/{character}/{*file_name} honors base_hash or If-Match and returns 409 conflict without writing; Web, GPUI, and Android show conflict handling/reload UI."
+        },
+        {
+          "id": 6,
+          "title": "Chat tail/before pagination and stable message_id",
+          "status": "done",
+          "surfaces": ["rust", "react"],
+          "notes": "GET /api/v1/chats/{character}/{*file_name}?tail=&before= returns total_messages, offset, has_more, full-chat chat_hash/ETag, and stable message_id on every message."
+        },
+        {
+          "id": 7,
+          "title": "Per-message checkpoint branching",
+          "status": "done",
+          "surfaces": ["rust", "react", "gpui", "android"],
+          "notes": "POST /api/v1/chats/checkpoint keeps messages 0..=keep_until_index and saves the discarded tail as a sibling branch file (save_branch defaults true, optional sanitized branch_label)."
+        },
+        {
+          "id": 8,
+          "title": "Per-character and per-chat prompt overrides",
+          "status": "done",
+          "surfaces": ["rust", "react"],
+          "notes": "PromptOverride[] in character extensions.rusttavern.prompt_overrides and chat_metadata.extensions.rusttavern.prompt_overrides toggles preset prompt_order entries at assembly time (chat wins; never rewrites preset files); Web provides ChatPromptOverridesSection."
+        },
+        {
+          "id": 9,
+          "title": "Cherry Studio topic_id dedup and import preview",
+          "status": "done",
+          "surfaces": ["rust", "react"],
+          "notes": "POST /api/v1/import/cherry-studio deduplicates by topic_id with skip/overwrite/duplicate policies; Web preview modal surfaces topic dedup."
+        },
+        {
+          "id": 10,
+          "title": "Native widget state cards API and native rendering",
+          "status": "done",
+          "surfaces": ["rust", "gpui", "android"],
+          "notes": "GET /api/v1/interactive/cards maps chat interactive state to WidgetCardsResponse (WidgetStateCard rows/badges/actions); GPUI and Android Compose render native widget cards."
+        },
+        {
+          "id": 11,
+          "title": "GPUI desktop and Android Compose Phase 6 client upgrades",
+          "status": "done",
+          "surfaces": ["gpui", "android"],
+          "notes": "GPUI: message actions, 409 conflict bar, cross-device stream follow, native widget cards, 5-tab prompt inspector, CJK height heuristic. Android/HarmonyOS: message ops, 409 conflict dialog, cross-device stream follow, native widget cards, prompt inspector, Compose perf cache."
+        },
+        {
+          "id": 12,
+          "title": "Web Preset Studio upgrades and Phase 6 contract surface",
+          "status": "done",
+          "surfaces": ["rust", "react"],
+          "notes": "Preset Studio context budget bar, live worldinfo activation preview, keepalive unload flush; 208 ts-rs bindings exported; API docs and live smoke updated."
+        }
+      ]
+    }
+  },
+  "metrics": {
+    "api_v1_routes": 86,
+    "ts_rs_types": 208,
+    "rust_tests": {
+      "display": "1,222+",
+      "minimum": 1222
+    },
+    "contract_tests": 620,
+    "vitest_tests": 370,
+    "gpui_desktop_tests": 75,
+    "live_api_smoke": {
+      "passed": 115,
+      "total": 115
+    },
+    "browser_console_errors": 0,
+    "browser_page_errors": 0
+  },
+  "verification": {
+    "live_opencode_deepseek_cross_device_stream_follow": "verified",
+    "glm54_heterogeneous_audit": {
+      "status": "passed",
+      "p1_bug": "replay_since returned Ok(vec![]) when since_revision exceeded current_revision after server restart instead of Err(current_revision) (event: resync)",
+      "p1_status": "fixed",
+      "p1_file": "crates/rusttavern/src/server/api/sync_events.rs"
+    },
+    "browser_e2e": "0 console/page errors",
+    "checks": [
+      "cargo clippy --workspace --all-targets -- -D warnings",
+      "cargo test -p rusttavern server::api::sync_events server::api::stream",
+      "jq . docs/plan/ledger.json >/dev/null"
+    ]
+  }
+}
