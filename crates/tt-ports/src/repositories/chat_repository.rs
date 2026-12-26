@@ -196,6 +196,14 @@ pub trait ChatRepository: Send + Sync {
         value: Value,
     ) -> Result<(), DomainError>;
 
+    /// Set `chat_metadata.variables` for a character chat (header-only rewrite).
+    async fn set_character_chat_metadata_variables(
+        &self,
+        character_name: &str,
+        file_name: &str,
+        variables: Value,
+    ) -> Result<(), DomainError>;
+
     /// Read a JSON value from the character chat extension store.
     async fn get_character_chat_store_json(
         &self,

@@ -754,6 +754,25 @@ impl ChatRepository for FileChatRepository {
         Ok(())
     }
 
+    async fn set_character_chat_metadata_variables(
+        &self,
+        character_name: &str,
+        file_name: &str,
+        variables: Value,
+    ) -> Result<(), DomainError> {
+        // Same cache invalidation as set_character_chat_metadata_extension: the
+        // header rewrite bypasses the payload write path, so the cached Chat
+        // must be dropped afterwards.
+        let cache_key = self.get_cache_key(character_name, file_name)?;
+        let path = self
+            .resolve_character_chat_path(character_name, file_name)
+            .await?;
+        self.set_chat_metadata_variables_in_path(&path, variables)
+            .await?;
+        self.memory_cache.lock().await.remove(&cache_key);
+        Ok(())
+    }
+
     async fn get_character_chat_store_json(
         &self,
         character_name: &str,
