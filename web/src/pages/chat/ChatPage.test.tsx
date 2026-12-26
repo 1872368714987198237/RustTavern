@@ -167,7 +167,9 @@ describe('ChatPage wiring', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('思考过程')).toBeInTheDocument();
     expect(await screen.findByText('12 tokens')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: /claude-example.*Default/ })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: /模型与预设：claude-example.*Default/ }),
+    ).toBeInTheDocument();
 
     await waitFor(() => {
       const host = useHostContextStore.getState();

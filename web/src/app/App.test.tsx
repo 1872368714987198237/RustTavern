@@ -35,6 +35,24 @@ function mockApi(): void {
         revision: { hash_algorithm: 'sha256', settings_hash: 'hash' },
       });
     }
+    if (url === '/api/v1/connections') {
+      return json({
+        active_profile_id: null,
+        active: {
+          source: 'custom',
+          format: 'openai_compat',
+          url: '',
+          reverse_proxy: '',
+          model: '',
+          secret_id: null,
+          preset: null,
+          reasoning_effort: null,
+          show_thoughts: null,
+        },
+        profiles: [],
+        secrets: [],
+      });
+    }
     if (url === '/api/v1/variables') return json({ local: {}, global: {} });
     if (url === '/api/v1/characters') return json([]);
     if (url.startsWith('/api/v1/chats')) return json([]);
@@ -70,7 +88,7 @@ describe('App routing', () => {
     render(<App />);
     expect(screen.getByRole('textbox', { name: '输入消息' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
-    expect(await screen.findByRole('link', { name: /模型与预设/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /模型与预设/ })).toBeInTheDocument();
   });
 
   it('switches pages from the bottom tab bar and reflects it in the hash', async () => {
@@ -120,7 +138,8 @@ describe('App routing', () => {
     window.history.replaceState(null, '', '#/connections');
     useUiStore.setState({ route: '/connections' });
     const view = render(<App />);
-    expect(await screen.findByText('Custom 连接（4 种锁定格式）')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '连接档案' })).toBeInTheDocument();
+    expect(await screen.findByText(/还没有连接档案/)).toBeInTheDocument();
     view.unmount();
 
     window.history.replaceState(null, '', '#/settings');
