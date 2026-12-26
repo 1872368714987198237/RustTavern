@@ -339,6 +339,42 @@ impl ChatCompletionSettings {
         self.prompts.iter().find(|prompt| prompt.identifier == identifier)
     }
 
+    /// Applies per-character or per-chat prompt toggles over the preset's
+    /// effective order. Later entries win; an enabled prompt that exists in
+    /// `prompts` but is missing from the order is appended to it.
+    pub fn apply_prompt_overrides(&mut self, overrides: &[(String, bool)]) {
+        if overrides.is_empty() {
+            return;
+        }
+        let list_index = self
+            .prompt_order
+            .iter()
+            .position(|list| list.character_id == DUMMY_CHARACTER_ID)
+            .or_else(|| (!self.prompt_order.is_empty()).then_some(0));
+        let list = if let Some(index) = list_index {
+            &mut self.prompt_order[index]
+        } else {
+            self.prompt_order.push(PromptOrderList {
+                character_id: DUMMY_CHARACTER_ID,
+                order: Vec::new(),
+            });
+            let Some(list) = self.prompt_order.last_mut() else {
+                return;
+            };
+            list
+        };
+        for (identifier, enabled) in overrides {
+            if let Some(entry) = list.order.iter_mut().find(|entry| entry.identifier == *identifier) {
+                entry.enabled = *enabled;
+            } else if *enabled && self.prompts.iter().any(|prompt| prompt.identifier == *identifier) {
+                list.order.push(PromptOrderEntry {
+                    identifier: identifier.clone(),
+                    enabled: true,
+                });
+            }
+        }
+    }
+
     /// Whether the order has the prompt switched off.
     pub fn is_disabled(&self, identifier: &str) -> bool {
         self.order()
@@ -432,5 +468,53 @@ mod tests {
         assert!(!prompt.triggers_on(GenerationType::Normal));
         assert!(prompt.is_relative() && prompt.injection_order == DEFAULT_ORDER && prompt.role == "system");
         assert_eq!(GenerationType::parse("Continue"), GenerationType::Continue);
+    }
+
+    #[test]
+    fn prompt_overrides_toggle_entries_and_append_enabled_prompts_missing_from_the_order() {
+        let preset = json!({
+            "prompts": [
+                { "identifier": "main", "content": "Main" },
+                { "identifier": "jailbreak", "content": "Jailbreak" },
+                { "identifier": "custom", "content": "Custom" },
+            ],
+            "prompt_order": [{
+                "character_id": 100001,
+                "order": [
+                    { "identifier": "main", "enabled": true },
+                    { "identifier": "jailbreak", "enabled": true },
+                ]
+            }]
+        });
+        let before = preset.clone();
+        let mut settings = ChatCompletionSettings::from_documents(Some(&preset), &json!({}));
+        settings.apply_prompt_overrides(&[
+            ("main".to_string(), false),
+            ("custom".to_string(), true),
+            ("unknown".to_string(), true),
+        ]);
+        assert!(settings.is_disabled("main"));
+        assert!(!settings.is_disabled("jailbreak"));
+        assert!(
+            settings
+                .order()
+                .iter()
+                .find(|entry| entry.identifier == "custom")
+                .is_some_and(|entry| entry.enabled),
+            "an enabled prompt missing from the order is appended"
+        );
+        assert!(
+            !settings.order().iter().any(|entry| entry.identifier == "unknown"),
+            "unknown identifiers are ignored"
+        );
+
+        // Later overrides win, matching chat over character precedence.
+        settings.apply_prompt_overrides(&[
+            ("main".to_string(), true),
+            ("custom".to_string(), false),
+        ]);
+        assert!(!settings.is_disabled("main"));
+        assert!(settings.is_disabled("custom"));
+        assert_eq!(preset, before, "overrides never mutate the saved preset");
     }
 }

@@ -91,6 +91,15 @@ fn assistant_role() -> String {
     "assistant".to_string()
 }
 
+/// A per-character or per-chat toggle for a preset prompt entry stored in
+/// `extensions.rusttavern.prompt_overrides` (character card) or
+/// `chat_metadata.extensions.rusttavern.prompt_overrides` (chat).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
+pub struct PromptOverride {
+    pub identifier: String,
+    pub enabled: bool,
+}
+
 /// Where the assembled tokens went, computed from each outgoing message's
 /// `source` (the prompt identifier that produced it).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, TS)]
@@ -371,7 +380,13 @@ pub(crate) async fn assemble_for_generation(
         preset_name = "Default".to_string();
         preset = Some(default_preset);
     }
-    let settings = ChatCompletionSettings::from_documents(preset.as_ref().map(|preset| &preset.data), &document);
+    let mut settings = ChatCompletionSettings::from_documents(preset.as_ref().map(|preset| &preset.data), &document);
+    // Character overrides apply first; chat overrides win over them.
+    let overrides = effective_prompt_overrides(
+        resolved.card.as_ref().and_then(|card| card.extensions.as_ref()),
+        resolved.chat.as_ref().map(|chat| &chat.chat_metadata),
+    );
+    settings.apply_prompt_overrides(&overrides);
 
     // The chat, through the prompt regex rules.
     let kind = generation_type;
@@ -915,6 +930,34 @@ fn build_wire_payload_preview(
         })
 }
 
+fn prompt_overrides_from(value: Option<&Value>) -> Vec<(String, bool)> {
+    let Some(entries) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let parsed: PromptOverride = serde_json::from_value(entry.clone()).ok()?;
+            let identifier = parsed.identifier.trim();
+            if identifier.is_empty() {
+                return None;
+            }
+            Some((identifier.to_string(), parsed.enabled))
+        })
+        .collect()
+}
+
+/// Character overrides first, chat overrides second, so chat wins.
+fn effective_prompt_overrides(card_extensions: Option<&Value>, chat_metadata: Option<&Value>) -> Vec<(String, bool)> {
+    let mut overrides = prompt_overrides_from(
+        card_extensions.and_then(|extensions| extensions.pointer("/rusttavern/prompt_overrides")),
+    );
+    overrides.extend(prompt_overrides_from(
+        chat_metadata.and_then(|metadata| metadata.pointer("/extensions/rusttavern/prompt_overrides")),
+    ));
+    overrides
+}
+
 /// The `assistant_system_prompt` of a quick-assistant topic, when set.
 fn assistant_system_prompt_override(chat: Option<&tt_application::dto::chat_dto::ChatDto>) -> Option<String> {
     chat
@@ -1038,9 +1081,9 @@ mod tests {
     use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
 
     use super::{
-        Calibration, ModelTokenCounter, PromptTokenBreakdown, TokenBucket,
-        assistant_system_prompt_override, author_note, calibration, fold_attachments, role_code,
-        token_bucket,
+        Calibration, ChatCompletionSettings, ModelTokenCounter, PromptTokenBreakdown, TokenBucket,
+        assistant_system_prompt_override, author_note, calibration, effective_prompt_overrides,
+        fold_attachments, role_code, token_bucket,
     };
 
     /// Counts every message as a fixed number, or cannot load at all.
@@ -1583,5 +1626,52 @@ mod tests {
         assert_eq!(disabled.value, "");
 
         assert!(author_note(None, 4).is_none(), "no chat metadata, no note");
+    }
+
+    #[test]
+    fn prompt_overrides_apply_character_then_chat_without_mutating_the_preset() {
+        let preset = json!({
+            "prompts": [
+                { "identifier": "main", "name": "Main", "content": "Main prompt" },
+                { "identifier": "jailbreak", "name": "Jailbreak", "content": "Jailbreak prompt" },
+                { "identifier": "extra", "name": "Extra", "content": "Extra prompt" },
+            ],
+            "prompt_order": [{
+                "character_id": 100001,
+                "order": [
+                    { "identifier": "main", "enabled": true },
+                    { "identifier": "jailbreak", "enabled": true },
+                ]
+            }]
+        });
+        let saved = preset.clone();
+        let card_extensions = json!({
+            "rusttavern": {
+                "prompt_overrides": [
+                    { "identifier": "main", "enabled": false },
+                    { "identifier": "jailbreak", "enabled": false },
+                    { "identifier": "extra", "enabled": true },
+                ]
+            }
+        });
+        let chat_metadata = json!({
+            "extensions": {
+                "rusttavern": {
+                    "prompt_overrides": [
+                        { "identifier": "main", "enabled": true },
+                        { "identifier": "extra", "enabled": false },
+                    ]
+                }
+            }
+        });
+
+        let overrides = effective_prompt_overrides(Some(&card_extensions), Some(&chat_metadata));
+        let mut settings = ChatCompletionSettings::from_documents(Some(&preset), &json!({}));
+        settings.apply_prompt_overrides(&overrides);
+
+        assert!(!settings.is_disabled("main"), "chat override re-enables main");
+        assert!(settings.is_disabled("jailbreak"), "character override disables jailbreak");
+        assert!(settings.is_disabled("extra"), "chat override disables the appended extra prompt");
+        assert_eq!(preset, saved, "the saved preset is untouched");
     }
 }
