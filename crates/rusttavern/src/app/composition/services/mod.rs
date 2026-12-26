@@ -11,6 +11,7 @@ use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_application::services::chat_payload_commit_service::ChatPayloadCommitService;
 use tt_application::services::chat_service::ChatService;
 use tt_application::services::content_service::ContentService;
+use tt_application::services::generation::GenerationService;
 use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::message_renderer::MessageRenderer;
@@ -117,7 +118,14 @@ pub(super) async fn build(
     let user_directory_service = Arc::new(UserDirectoryService::new(
         repositories.user_directory_repository.clone(),
     ));
-
+    let generation_service = Arc::new(GenerationService::new(
+        chat_completion_service.clone(),
+        repositories.chat_repository.clone(),
+        Some(chat_history_coordinator.clone()),
+        settings_service.clone(),
+        message_renderer.clone(),
+        Some(tokenization_service.clone()),
+    ));
 
     Ok(AppServices {
         character_service,
@@ -129,6 +137,7 @@ pub(super) async fn build(
         user_directory_service,
         secret_service,
         content_service,
+        generation_service,
         avatar_service,
         group_service,
         background_service,

@@ -15,6 +15,7 @@
 pub mod characters;
 pub mod chats;
 pub mod error;
+pub mod generation;
 pub mod groups;
 pub mod macros;
 pub mod personas;
@@ -129,6 +130,22 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route("/api/v1/variables", axum::routing::put(variables::put))
         .route("/api/v1/prompt/assemble", axum::routing::post(prompt::assemble))
         .route(
+            "/api/v1/generation/start",
+            axum::routing::post(generation::start),
+        )
+        .route(
+            "/api/v1/generation/abort",
+            axum::routing::post(generation::abort),
+        )
+        .route(
+            "/api/v1/generation/branch",
+            axum::routing::post(generation::branch),
+        )
+        .route(
+            "/api/v1/generation/{id}",
+            axum::routing::get(generation::status),
+        )
+        .route(
             "/api/v1/worldinfo/activate",
             axum::routing::post(worldinfo_activation::activate_world_info),
         )
@@ -213,7 +230,7 @@ mod tests {
 
     /// Every data route of the façade. SSE routes are excluded: they wait for
     /// a stream instead of answering.
-    const DATA_ROUTES: [(&Method, &str); 32] = [
+    const DATA_ROUTES: [(&Method, &str); 36] = [
         (&Method::GET, "/api/v1/characters"),
         (&Method::GET, "/api/v1/characters/Alice"),
         (&Method::GET, "/api/v1/characters/Alice/chats"),
@@ -245,6 +262,10 @@ mod tests {
         (&Method::PUT, "/api/v1/variables"),
         (&Method::POST, "/api/v1/worldinfo/activate"),
         (&Method::POST, "/api/v1/prompt/assemble"),
+        (&Method::POST, "/api/v1/generation/start"),
+        (&Method::POST, "/api/v1/generation/abort"),
+        (&Method::POST, "/api/v1/generation/branch"),
+        (&Method::GET, "/api/v1/generation/gen-1"),
         (&Method::GET, "/api/v1/health"),
     ];
 
@@ -259,6 +280,9 @@ mod tests {
             // backend; a valid body lets them get as far as the 503.
             let body = match *method {
                 Method::GET | Method::DELETE => Body::empty(),
+                _ if path == "/api/v1/generation/branch" => {
+                    Body::from(r#"{"character":"Alice","chat":"chat.jsonl"}"#)
+                }
                 _ => Body::from(r#"{"text":"x","placement":"ai_output"}"#),
             };
             let response = router

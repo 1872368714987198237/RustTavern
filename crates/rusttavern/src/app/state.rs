@@ -13,6 +13,7 @@ use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_application::services::chat_payload_commit_service::ChatPayloadCommitService;
 use tt_application::services::chat_service::ChatService;
 use tt_application::services::content_service::ContentService;
+use tt_application::services::generation::GenerationService;
 use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::message_renderer::MessageRenderer;
@@ -58,6 +59,8 @@ pub(crate) struct AppServices {
     pub(crate) chat_payload_commit_service: Arc<ChatPayloadCommitService>,
     pub(crate) chat_service: Arc<ChatService>,
     pub(crate) content_service: Arc<ContentService>,
+    /// The generation state machine behind `/api/v1/generation/*`.
+    pub(crate) generation_service: Arc<GenerationService>,
     pub(crate) group_chat_service: Arc<GroupChatService>,
     pub(crate) group_service: Arc<GroupService>,
     pub(crate) native_regex_service: Arc<NativeRegexService>,
