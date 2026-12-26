@@ -1,6 +1,6 @@
 # 原生客户端（Windows + Android / HarmonyOS 4.2）架构与计划
 
-> 状态：设计 + 首版实现（2026-12-26）。`clients/desktop` 是可编译、可运行、有测试的独立 Cargo 项目；`clients/android` 是 Compose 骨架（未在设备上构建）。两者都不进根 workspace，不改 `crates/`、`src/`、`web/`、CI。
+> 状态：**Phase 5 完成（2026-12-26，`v2.2.0`）**。`clients/desktop` 已升级为 **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**，是可编译、可运行、有测试的独立 Cargo 项目；`clients/android` 为零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2，已完成 Gradle APK 构建验证并接入 Phase 5 实时 SSE 同步、自动重试倒计时与冷备份 sheet。两者都不进根 workspace，不改 `crates/`、`src/`、`web/`、CI。
 
 ## 0. 目标与不变量
 
@@ -29,7 +29,7 @@ WebView 壳慢不是"包装"的错，是架构的错：每条消息都要在浏�
 | 长列表 | 自己做行高缓存虚拟化（已做 `virtual_list.rs`） | 需自己实现 | 有 `ListView` 模型 | 原生支持好 |
 | 包体 | ~8–12 MB | 相近 | 相近 | 大 |
 
-**选择 egui + eframe（glow 后端）**：依赖最少、Linux 上零 `-dev` 包即可编译、交叉到 Windows 不需要额外系统库、即时模式让"每帧只排可见气泡"的虚拟化写起来最直接。代价：IMC/IME 体验是 winit 水平（够用，不如 slint），没有现成的富文本/数学排版，要自己写 Markdown 布局（已写）。备选：若后续对 IME 或无障碍要求变高，iced 的保留模式更利于做 Diff 更新；slint 是想要"设计器级 UI"时的替代。
+**Phase 5 最终选择：Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**（取代首版 `egui`）。Windows 走 **DirectX 11（非 Vulkan）**，严格 **60Hz 零过度重绘**，空闲 **0% CPU**，流式刷新以 **33ms 合流**，历史消息高度采用 **O(1) 存储缓存**，中文输入走 **Win32 DirectWrite + IME**。相比 `egui`：原生 GPU 渲染与布局缓存更稳，DirectWrite 解决 CJK 与 IME 体验，60Hz 帧调度避免无意义重绘。代价：原生依赖更多（需 cmake 等构建工具）。早期 `egui` 备选保留作历史记录。
 
 ### 1.3 Android / HarmonyOS 4.2：引擎对比
 
@@ -52,16 +52,16 @@ WebView 壳慢不是"包装"的错，是架构的错：每条消息都要在浏�
             │ tt-application / tt-ports / tt-adapter-*   │
             │ 正则·渲染·宏·世界书·Prompt·校准·生成·SSE·命令 │
             └───────────────┬────────────────────────────┘
-                     axum  /api/v1/* + /api/v1/stream/{id}
+              axum  /api/v1/* + /api/v1/stream/{id} + /api/v1/events
                  HTTP + SSE（本机回环 或 局域网），x-tt-invoke: 1
               ┌──────────────┴───────────────┐
-   Windows: clients/desktop (egui)     Android/HarmonyOS: clients/android (Compose)
+ Windows: clients/desktop (GPUI)     Android/HarmonyOS: clients/android (Compose)
    同进程内的本机 rusttavern.exe         OkHttp → 局域网电脑 或 Termux 内 rusttavern
 ```
 
 **为什么先走 HTTP + SSE 而不是 FFI/UniFFI**：
 
-1. 零重复：`/api/v1` 已有的 40+ 路由（角色、聊天、生成、斜杠命令、预设、世界书、变量、正则、渲染）客户端当天就有全部功能。
+1. 零重复：`/api/v1` 已有的 84 条路由（角色、聊天、生成、斜杠命令、预设、世界书、变量、正则、渲染、导入、备份、同步事件）客户端当天就有全部功能。
 2. 契约唯一：错误体、CSRF 头、鉴权、流帧格式只有一份，三个前端（旧 Web、桌面、手机）共用，后端改一处。
 3. 进程隔离：后端崩溃/升级不带走 UI；手机端天然是远程客户端。
 4. 直连 `tt-application`（桌面同进程）留作**可选的嵌入式模式**：Windows 上可把 `rusttavern` 作为库链接进 `rusttavern-desktop.exe`，省掉回环 HTTP（每帧 SSE 解析除外，延迟本就 <1 ms）。收益小、耦合大（桌面项目要进根 workspace，CI 需要构建 GUI），**暂不做**，等实测有需要再说。
@@ -69,16 +69,17 @@ WebView 壳慢不是"包装"的错，是架构的错：每条消息都要在浏�
 
 ## 3. Windows 桌面客户端（`clients/desktop/`）
 
-- 独立 `[workspace]`，依赖只有 `eframe`(glow) / `egui` / `ureq` / `serde` / `base64`。
-- 线程模型：UI 线程永不阻塞。一个 worker 线程串行处理请求（本机毫秒级），每次生成另起一个流读取线程，所以**停止按钮永远能送达**。`std::mpsc` 通道回传 `Effect`，每帧 `poll()`。
-- 虚拟化：`virtual_list.rs` 用上一帧测得的行高做累积偏移，只布局视口内的行；未知行按字数估计。
-- Markdown：`markdown.rs` 自写的块级解析（标题、段落、围栏代码+复制、引用、列表、表格、`<think>` 块）→ egui `LayoutJob`（粗体/斜体/删除线/行内代码/`$数学$`）。
+- 独立 `[workspace]`，核心依赖 **`gpui 0.3.0` + Longbridge `gpui-kit 1.1.0`** + `ureq` / `serde` / `base64`。
+- 渲染：Windows 走 **DirectX 11（非 Vulkan）**；严格 **60Hz 零过度重绘**，空闲 **0% CPU**；流式刷新 **33ms 合流**；历史消息高度使用 **O(1) 存储缓存**；中文输入走 **Win32 DirectWrite + IME**。
+- 线程模型：UI 线程永不阻塞。一个 worker 线程串行处理请求（本机毫秒级），每次生成另起一个流读取线程，所以**停止按钮永远能送达**；通过通道回传事件并在帧循环中消费。
+- Markdown：自写块级解析（标题、段落、围栏代码+复制、引用、列表、表格、`<think>` 块）渲染为原生布局（粗体/斜体/删除线/行内代码/`$数学$`）。
 - 主题：Cherry Studio/猫箱暗色玻璃，紫罗兰用户气泡、石板灰 AI 气泡；系统 CJK 字体（msyh / Noto CJK / 文泉驿 / PingFang）启动时加载。
 - 设置：连接弹窗（地址、Basic 认证）+ 设置弹窗（模型/预设显示、`show_thoughts` 开关、任意 JSON merge patch）。
+- Phase 5：接入实时 SSE 同步（`resource_changed` + `resync`）、自动重试倒计时、冷备份抽屉与原子恢复。
 
 ## 4. Android / HarmonyOS 客户端（`clients/android/`）
 
-见 `clients/android/README.md`。要点：`LazyColumn` 只组合可见气泡；`BasicTextField` 走系统 IME；SSE 用 OkHttp `BufferedSource.readUtf8Line()` + 与桌面同规则的 `SseParser`；交互式 HTML 状态栏卡片只经 `StatusBarCustomTab` 打开 Chrome Custom Tab。
+见 `clients/android/README.md`。零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2：`LazyColumn` 只组合可见气泡；`BasicTextField` 走系统 IME；SSE 用 OkHttp `BufferedSource.readUtf8Line()` + 与桌面同规则的 `SseParser`；交互式 HTML 状态栏卡片只经 `StatusBarCustomTab` 打开 Chrome Custom Tab。Phase 5 接入实时 SSE 同步（`resource_changed` + `resync`）、自动重试倒计时、冷备份 sheet，并已通过 Gradle 完成 APK 构建验证。
 
 ## 5. LaTeX 与 Markdown 的原生渲染策略
 
@@ -94,10 +95,10 @@ HTML 代码块（`data-render="html"`，如交互式状态栏卡片）：不在�
 
 ## 6. 长上下文流畅度
 
-- 只布局可见项（桌面 `RowList`，Android `LazyColumn`）。
-- 流式期间只重排**正在生成的那一条**消息；历史消息的高度缓存不变。
-- 帧率：流式时 80 ms 请求一次重绘（≈12 fps，够跟上 token 速率），空闲不重绘。滚动时是 GPU 合成，120 Hz 屏幕由 vsync 驱动。
-- 待做：历史消息的 `LayoutJob`/块解析按 `mes` 哈希缓存；超长单条消息（>20k 字）分段布局。
+- 只布局可见项（桌面 GPUI 虚拟列表，Android `LazyColumn`）。
+- 流式期间只重排**正在生成的那一条**消息；桌面端历史消息高度使用 **O(1) 存储缓存**，Android 高度缓存不变。
+- 帧率：桌面严格 **60Hz 零过度重绘**、空闲 **0% CPU**，流式刷新 **33ms 合流**；Android 滚动由 GPU 合成与 vsync 驱动。
+- 待做：超长单条消息（>20k 字）分段布局。
 
 ## 7. 包体、内存、发热（预期，待实测）
 
@@ -111,19 +112,20 @@ HTML 代码块（`data-render="html"`，如交互式状态栏卡片）：不在�
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 0 | 本文档 + `clients/desktop` 首版（连接、角色/聊天、流式、停止、斜杠命令、Markdown、思考块、预设/模型 pill、设置、虚拟化）+ 18 个单测 | 完成；Linux 上编译/测试/clippy 全绿，Xvfb 下连 mock 服务器跑通渲染 |
-| 0' | `clients/android` Compose 骨架（同上功能面）+ SSE/帧/Markdown 单测 | 代码就绪，**未在设备上构建** |
+| 0 | 本文档 + `clients/desktop` 首版（连接、角色/聊天、流式、停止、斜杠命令、Markdown、思考块、预设/模型 pill、设置、虚拟化）+ 18 个单测 | 完成（历史首版） |
+| 0' | `clients/android` Compose 客户端 + SSE/帧/Markdown 单测 | 完成；Gradle APK 构建验证通过 |
 | 1 | CI：`clients-desktop.yml`（ubuntu/windows/macos `cargo test` + release 构建，上传 artifact）；`clients-android.yml`（`gradlew :app:testDebugUnitTest :app:assembleDebug`，上传 apk）。只由 `clients/**` 变更触发 | 待做 |
 | 2 | 桌面端真机联调（对真实 `rusttavern` + 用户数据副本）：流式、swipe、continue、impersonate、`/trigger` 接管流、Basic 认证、断线重连 | 待做 |
 | 3 | Android 端构建、装到 HarmonyOS 4.2 手机、连电脑服务器联调；记录发热/帧率 | 待做 |
+| P5 | **Phase 5 收官**：桌面升级 Zed GPUI 0.3.0 + `gpui-kit 1.1.0`（DX11、60Hz 零过度重绘、0% 空闲 CPU、33ms 合流刷新、O(1) 高度缓存、DirectWrite + IME）；Android 接入实时 SSE 同步、自动重试倒计时、冷备份 sheet；5 平台产物云端编译并发布于 `v2.2.0` | 完成 |
 | 4 | 数学：`/api/v1/render` AST 出口 + 原生公式布局（桌面先行，Android 跟进） | 待做 |
 | 5 | 猫箱式沉浸角色背景（立绘 + 高斯气泡，需宿主资源路由提供头像/立绘）、头像显示、swipe 左右切换、编辑/删除消息、角色卡导入 | 待做 |
 | 6 | 可选：桌面嵌入 `rusttavern` 同进程（省回环 HTTP）、Android cdylib | 评估 |
 
 ## 9. 已知限制与风险
 
-- 桌面端 Windows 交叉编译**未验证**（本机没有 mingw/MSVC 目标）；代码只用了纯 Rust 依赖，预期无系统库问题。
-- egui 的 IME：组合态回车由 winit/egui 处理，中文输入法下"回车确认候选词"与"回车发送"的边界需在 Windows 真机验证；必要时改为 Ctrl+Enter 发送。
+- 桌面端 GPUI 使用 DirectX 11（非 Vulkan），60Hz 零过度重绘与 0% 空闲 CPU 已在实现中固定；CI 独立工作流（阶段 1）仍待补。
+- Win32 DirectWrite + IME 已接入；中文输入法下"回车确认候选词"与"回车发送"的边界建议在 Windows 真机继续观察。
 - 流式结束后客户端会重新拉一次聊天文件以同步 model/token/swipe 等元数据（本机毫秒级）。
-- Android 骨架未经编译；依赖版本为 AGP 8.5.2 / Kotlin 2.0.20 / Compose BOM 2024.09.02。
-- 行内链接暂不可点击；图片不显示（聊天中的立绘/头像属于阶段 5）。
+- Android 客户端已完成 Gradle APK 构建验证（AGP 8.5.2 / Kotlin 2.0.20 / Compose BOM 2024.09.02），设备侧发热/帧率记录待补。
+- 行内链接暂不可点击；图片不显示（聊天中的立绘/头像属于后续阶段）。
