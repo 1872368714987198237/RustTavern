@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）+ Phase 5（B/S + Thin-Client 收官，`v2.2.0`：Cherry Studio 导入、多端无冲突同步、冷备份与一键回滚、可控自动重试、自动保存预设工坊、5 标签 Prompt/Payload 检查器与 GPUI / Compose 原生客户端）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md) 与 [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md)。
+> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）+ Phase 5（B/S + Thin-Client 收官，`v2.2.0`：Cherry Studio 导入、多端无冲突同步、冷备份与一键回滚、可控自动重试、自动保存预设工坊、5 标签 Prompt/Payload 检查器与 GPUI / Compose 原生客户端）+ Phase 6（Power-User 深度升级，`v2.3.0`：断线重连环形重放与重启后游标超前 `resync`、跨设备流式跟随、目标级增量刷新、API gzip、聊天乐观锁 409 冲突 UI、`tail`/`before` 分页与稳定 `message_id`、逐消息检查点分支、角色/聊天级 Prompt 覆盖、Cherry Studio `topic_id` 去重、原生状态卡片 API、GPUI / Android 消息操作与 5 标签 Prompt 检查器、预设工坊上下文预算条与实时世界书预览）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
 
 **RustTavern** 是一个面向纯对话与互动叙事体验（替代 SillyTavern / Cherry Studio / RikkaHub）的高性能本地 AI 对话平台：
 **全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、多轮流式工具环、D&D/COC 骰子与 BM25 长对话检索、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互、可视化与 H5 小游戏/单文件 JS 扩展宿主**（React 19 + TypeScript 严格模式），并附带零 WebView 原生客户端（Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** + Android / 鸿蒙 4.2 Jetpack Compose）。
@@ -19,7 +19,7 @@
 ## 核心特性
 
 - **纯二进制 Rust 后端（All-in Backend）** —— 基于 axum + tokio + mimalloc 的单二进制 HTTP 服务，部署期不需要 Node.js 运行时。12 个 Clean Architecture crate 严格单向依赖，支持 4 种 Custom API 格式（OpenAI / Claude / Google / Custom）与多连接档案 / 安全密钥库 / 远端模型拉取测活。
-- **完整服务端对话引擎（`/api/v1` REST + SSE，84 条 `/api/v1` 路由、200 个 `ts-rs` 导出类型）**：
+- **完整服务端对话引擎（`/api/v1` REST + SSE，86 条 `/api/v1` 路由、208 个 `ts-rs` 导出类型）**：
   - 四级作用域正则引擎（全局 / 角色 / 预设 / 聊天，`regress` 兼容 JS 正则）
   - `comrak` + `ammonia` 服务端 Markdown 渲染与 HTML 净化（保留状态栏 HTML 代码块标记）
   - 完整宏求值器、世界书激活、服务端 Prompt 组装、Token 占比拆分与按连接校准
@@ -27,7 +27,10 @@
   - 无竞态 SSE 流式重放生成状态机（`normal` / `swipe` / `regenerate` / `continue` / `impersonate` / `branch` / 并发 `compare` 多模型并排对比）
   - 群聊 CRUD、快捷回复、跨聊天全文检索、角色卡新建与 JSON/PNG 导出、聊天级作者注
   - **100% SillyTavern 数据兼容 + Cherry Studio 导入**：`POST /api/v1/import/cherry-studio` 支持 v1.x / v0.x / 单文件 / Markdown，保留推理内容，WebUI 提供 dry-run 预览模态框
-  - **多端无冲突同步**：`X-RT-Client-Id` 客户端标识、无冲突 `PATCH /api/v1/settings`、`/api/v1/events` SSE 以 `id: <revision>` 推送 `resource_changed` 并支持 `resync`，前端显示克制的远端更新横幅
+  - **多端无冲突同步与断线续传**：`X-RT-Client-Id` 客户端标识、无冲突 `PATCH /api/v1/settings`、`/api/v1/events` SSE 以 `id: <revision>` 推送 `resource_changed`，支持 `Last-Event-ID` / `since_revision` 环形重放与 `resync`（服务重启后游标超前同样触发 `resync`）；`generation_started` 携带 `generation_id`，Web / GPUI / Android 可跨设备跟随同一流式生成；全量资源广播 + 目标级增量刷新；`/api/v1` JSON 响应支持 gzip
+  - **乐观锁与长聊天分页**：`PUT /api/v1/chats/{character}/{file}` 支持 `base_hash` / `If-Match`（冲突返回 `409 conflict`，Web / GPUI / Android 均提供冲突提示与重载）；`GET` 支持 `?tail=&before=` 分页窗口与 `total_messages` / `offset` / `has_more`，每条消息带稳定 `message_id`
+  - **逐消息检查点分支与 Prompt 覆盖**：`POST /api/v1/chats/checkpoint` 回滚到任意消息并自动另存兄弟分支文件；角色卡 / 聊天级 `prompt_overrides` 逐条开关预设 Prompt 条目（不改写预设文件）；Cherry Studio 导入按 `topic_id` 去重
+  - **原生状态卡片**：`GET /api/v1/interactive/cards` 把聊天互动状态映射为原生卡片（`WidgetStateCard` / 行 / 徽章 / 操作），GPUI 与 Android Compose 原生渲染
   - **SillyTavern 级冷备份与一键可视化回滚**：`/api/v1/backups*` 原子恢复 + 恢复前安全快照，WebUI / GPUI / Android 均提供「冷备份」抽屉
   - **可控自动重试**：`rusttavern_auto_retry` 设置支持 CJK 感知 `min_tokens`、`max_retries`、延迟/退避与可中止的 `retry_scheduled` SSE 倒计时
   - **5 标签 Prompt 与 Payload 检查器**：`编排时间线` / `预设条目激活` / `世界书命中` / `宏与正则效果` / `原始 API Payload`（脱敏线上 payload，全新安装回退默认 prompt 顺序）
@@ -36,9 +39,9 @@
   - **多轮流式微工具闭环**（支持内置 Rust 工具 + 宿主委托扩展工具）：内置 `roll_dice`（完整 D&D / COC 骰池、`kh/kl/dl/dh`、优势/劣势、爆炸骰、DC 与 COC 检定）、`get_state` / `update_state`（RFC 7396 合并与版本回滚）、`recall_chat`（纯 Rust 中英文 BM25 长对话检索）与 `calc`。
   - **状态栏 ↔ 对话双向事件桥**：H5 互动小游戏（21 点、扑克、麻将、回合制战斗等）通过 `RustTavern.reportEvent` 上报结果，自动同步结构化状态进 Prompt 的 `[实时状态与互动事件]`，默认以 `queue` 队列栏挂在输入框上方一键 **「让 TA 回应」**，也支持按单卡/小游戏切换防抖 `auto` 自动接话或 `silent` 静默同步。
   - **单文件 JS 扩展运行时（`/api/v1/extensions` + 浏览器热加载）**：支持 `export default function(pi)` 注册自定义工具、斜杠命令与事件钩子，随包内置 `21点荷官联动` 与 `D&D 跑团快检` 两个可编辑种子扩展。
-- **React 19 + TypeScript 新前端（`web/`）** —— 融合 **猫箱** 沉浸式全屏立绘聊天、**Tavo** 结构与 **Cherry Studio / RikkaHub** 高效率纯对话体验（顶栏模型/预设/思考强度快切 Popover、`Ctrl+K` 全局命令面板、`/` Slash 自动补全、上下文 Token 占比条 + TTFT/tok/s 速率、多模型同题并排对比、跨聊天搜索、分支树抽屉、代码语法高亮、懒加载 Mermaid 图表与 KaTeX 数学公式、虚拟长列表与状态栏首屏拆包）。**2-Pane 自动保存预设工坊**（600ms 防抖整预设自动保存 + 切换/卸载时 flush、拖拽与上下重排、快捷宏胶囊、采样标签页）。严格 FSD 五层架构，单文件 ≤ 250 行。
+- **React 19 + TypeScript 新前端（`web/`）** —— 融合 **猫箱** 沉浸式全屏立绘聊天、**Tavo** 结构与 **Cherry Studio / RikkaHub** 高效率纯对话体验（顶栏模型/预设/思考强度快切 Popover、`Ctrl+K` 全局命令面板、`/` Slash 自动补全、上下文 Token 占比条 + TTFT/tok/s 速率、多模型同题并排对比、跨聊天搜索、分支树抽屉、代码语法高亮、懒加载 Mermaid 图表与 KaTeX 数学公式、虚拟长列表与状态栏首屏拆包）。**2-Pane 自动保存预设工坊**（600ms 防抖整预设自动保存 + 切换/卸载 keepalive flush、拖拽与上下重排、快捷宏胶囊、采样标签页、上下文预算条与实时世界书激活预览）。Phase 6 新增聊天 409 冲突横幅、分页与逐消息检查点分支、角色/聊天级 Prompt 覆盖面板、Cherry 导入去重预览与目标级增量刷新。严格 FSD 五层架构，单文件 ≤ 250 行。
 - **完整状态栏运行时（同源无沙箱 iframe）** —— 原生运行角色卡内 HTML/JS 状态栏与互动小游戏，兼容酒馆助手非 MVU 169 项 API，升级版 `黑杰克.json` 通过 **15 / 15 宿主自检** + 牌局结算实时联动「让 TA 回应」实机验收。
-- **零 WebView 原生客户端（`clients/`）** —— 彻底绕开 Windows Electron 与鸿蒙 4.2 / Android 系统 WebView 卡顿发热：Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** 客户端（[`clients/desktop/`](clients/desktop/)，Windows 走 **DirectX 11（非 Vulkan）**，严格 60Hz 零过度重绘、空闲 0% CPU、33ms 合流流式刷新、O(1) 存储消息高度缓存、Win32 DirectWrite 与 IME，支持快切模型、原生骰子/状态回滚、工具卡与冷备份抽屉）及 Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端（[`clients/android/`](clients/android/)，Phase 5 实时 SSE 同步、自动重试倒计时、冷备份 sheet，已通过 Gradle 构建出 APK）。
+- **零 WebView 原生客户端（`clients/`）** —— 彻底绕开 Windows Electron 与鸿蒙 4.2 / Android 系统 WebView 卡顿发热：Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** 客户端（[`clients/desktop/`](clients/desktop/)，Windows 走 **DirectX 11（非 Vulkan）**，严格 60Hz 零过度重绘、空闲 0% CPU、33ms 合流流式刷新、O(1) 存储消息高度缓存、Win32 DirectWrite 与 IME，支持快切模型、原生骰子/状态回滚、工具卡、冷备份抽屉，以及 Phase 6 消息操作、409 冲突栏、跨设备流跟随、原生状态卡片、5 标签 Prompt 检查器与 CJK 高度启发式）及 Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端（[`clients/android/`](clients/android/)，Phase 5 实时 SSE 同步、自动重试倒计时、冷备份 sheet，Phase 6 消息操作、409 冲突对话框、跨设备流跟随、原生状态卡片、Prompt 检查器与 Compose 性能缓存，已通过 Gradle 构建出 APK）。
 - **SillyTavern 数据格式兼容 & 默认安全** —— 保持 `default-user`、`characters`、`chats`、`worlds`、`presets`、`QuickReplies` 等目录布局与 V2 角色卡兼容；默认仅监听 `127.0.0.1`，非回环地址强制要求 `basic` 认证或 `whitelist`。
 
 ## 快速开始
@@ -131,7 +134,7 @@ cargo test --manifest-path clients/desktop/Cargo.toml
 cargo run --manifest-path clients/desktop/Cargo.toml
 ```
 
-`v2.2.0` 验证指标：**84 条 `/api/v1` 路由 · 200 个 `ts-rs` 生成类型 · 1,222+ Rust 测试 · 620 契约测试 · 346 Vitest 前端测试 · 107/107 真实 `/api/v1` 冒烟检查 · 0 浏览器控制台/页面错误**；实测 OpenKodo DeepSeek V4.1 Flash 流式对话与 Cherry Studio 导入；全部 5 个平台二进制/APK 云端编译并发布于 GitHub Release `v2.2.0`。
+`v2.3.0` 验证指标：**86 条 `/api/v1` 路由 · 208 个 `ts-rs` 生成类型 · 1,222+ Rust 测试 · 620 契约测试 · 370 Vitest 前端测试 · 75 项 GPUI 桌面端测试 · 115/115 真实 `/api/v1` 冒烟检查 · 0 浏览器控制台/页面错误**；实测 OpenKodo DeepSeek 跨设备流式跟随与 Cherry Studio 导入；GLM-5.4 异构审计通过并修复 P1（服务重启后游标超前触发 `resync`）；全部 5 个平台二进制/APK（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）云端编译并发布于 GitHub Release `v2.3.0`。
 
 ## 数据与兼容性
 
@@ -155,7 +158,7 @@ RustTavern/
 │       ├── features/             # 互斥业务切片（含 statusbar 状态栏运行时）
 │       ├── entities/             # 跨特性领域视图与查询键
 │       ├── shared/               # API/SSE 客户端、设计系统、Zustand 细粒度 store
-│       └── generated/            # ts-rs 从 Rust 自动导出的 200 个 /api/v1 类型
+│       └── generated/            # ts-rs 从 Rust 自动导出的 208 个 /api/v1 类型
 ├── clients/
 │   ├── desktop/                  # Windows/Linux 零 WebView 纯 Rust (Zed GPUI + gpui-kit) 客户端
 │   └── android/                  # Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端

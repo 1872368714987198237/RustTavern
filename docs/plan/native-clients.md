@@ -1,6 +1,6 @@
 # 原生客户端（Windows + Android / HarmonyOS 4.2）架构与计划
 
-> 状态：**Phase 5 完成（2026-12-26，`v2.2.0`）**。`clients/desktop` 已升级为 **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**，是可编译、可运行、有测试的独立 Cargo 项目；`clients/android` 为零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2，已完成 Gradle APK 构建验证并接入 Phase 5 实时 SSE 同步、自动重试倒计时与冷备份 sheet。两者都不进根 workspace，不改 `crates/`、`src/`、`web/`、CI。
+> 状态：**Phase 6 完成（2026-12-26，`v2.3.0`）**。`clients/desktop` 为 **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** 独立 Cargo 项目；`clients/android` 为零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2，已完成 Gradle APK 构建验证。两端均已接入 Phase 5 实时 SSE 同步、自动重试倒计时与冷备份，以及 Phase 6 消息操作、409 冲突处理、跨设备流式跟随、原生状态卡片与 Prompt 检查器。两者都不进根 workspace，不改 `crates/`、`src/`、`web/`、CI。
 
 ## 0. 目标与不变量
 
@@ -61,7 +61,7 @@ WebView 壳慢不是"包装"的错，是架构的错：每条消息都要在浏�
 
 **为什么先走 HTTP + SSE 而不是 FFI/UniFFI**：
 
-1. 零重复：`/api/v1` 已有的 84 条路由（角色、聊天、生成、斜杠命令、预设、世界书、变量、正则、渲染、导入、备份、同步事件）客户端当天就有全部功能。
+1. 零重复：`/api/v1` 已有的 86 条路由（角色、聊天、生成、斜杠命令、预设、世界书、变量、正则、渲染、导入、备份、同步事件、检查点与原生状态卡片）客户端当天就有全部功能。
 2. 契约唯一：错误体、CSRF 头、鉴权、流帧格式只有一份，三个前端（旧 Web、桌面、手机）共用，后端改一处。
 3. 进程隔离：后端崩溃/升级不带走 UI；手机端天然是远程客户端。
 4. 直连 `tt-application`（桌面同进程）留作**可选的嵌入式模式**：Windows 上可把 `rusttavern` 作为库链接进 `rusttavern-desktop.exe`，省掉回环 HTTP（每帧 SSE 解析除外，延迟本就 <1 ms）。收益小、耦合大（桌面项目要进根 workspace，CI 需要构建 GUI），**暂不做**，等实测有需要再说。
@@ -76,10 +76,11 @@ WebView 壳慢不是"包装"的错，是架构的错：每条消息都要在浏�
 - 主题：Cherry Studio/猫箱暗色玻璃，紫罗兰用户气泡、石板灰 AI 气泡；系统 CJK 字体（msyh / Noto CJK / 文泉驿 / PingFang）启动时加载。
 - 设置：连接弹窗（地址、Basic 认证）+ 设置弹窗（模型/预设显示、`show_thoughts` 开关、任意 JSON merge patch）。
 - Phase 5：接入实时 SSE 同步（`resource_changed` + `resync`）、自动重试倒计时、冷备份抽屉与原子恢复。
+- Phase 6：新增消息操作菜单、409 冲突提示栏（`base_hash` 乐观锁）、跨设备流式跟随（`generation_started.generation_id` → `/api/v1/stream/{id}`）、原生状态卡片（`GET /api/v1/interactive/cards`）、5 标签 Prompt 检查器与 CJK 高度启发式；75 项 GPUI 单测全绿。
 
 ## 4. Android / HarmonyOS 客户端（`clients/android/`）
 
-见 `clients/android/README.md`。零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2：`LazyColumn` 只组合可见气泡；`BasicTextField` 走系统 IME；SSE 用 OkHttp `BufferedSource.readUtf8Line()` + 与桌面同规则的 `SseParser`；交互式 HTML 状态栏卡片只经 `StatusBarCustomTab` 打开 Chrome Custom Tab。Phase 5 接入实时 SSE 同步（`resource_changed` + `resync`）、自动重试倒计时、冷备份 sheet，并已通过 Gradle 完成 APK 构建验证。
+见 `clients/android/README.md`。零 WebView Jetpack Compose 客户端，面向 Android 与 HarmonyOS 4.2：`LazyColumn` 只组合可见气泡；`BasicTextField` 走系统 IME；SSE 用 OkHttp `BufferedSource.readUtf8Line()` + 与桌面同规则的 `SseParser`；交互式 HTML 状态栏卡片只经 `StatusBarCustomTab` 打开 Chrome Custom Tab。Phase 5 接入实时 SSE 同步（`resource_changed` + `resync`）、自动重试倒计时、冷备份 sheet；Phase 6 新增消息操作、409 冲突对话框、跨设备流式跟随、原生状态卡片、Prompt 检查器与 Compose 性能缓存，并已通过 Gradle 完成 APK 构建验证。
 
 ## 5. LaTeX 与 Markdown 的原生渲染策略
 
@@ -118,6 +119,7 @@ HTML 代码块（`data-render="html"`，如交互式状态栏卡片）：不在�
 | 2 | 桌面端真机联调（对真实 `rusttavern` + 用户数据副本）：流式、swipe、continue、impersonate、`/trigger` 接管流、Basic 认证、断线重连 | 待做 |
 | 3 | Android 端构建、装到 HarmonyOS 4.2 手机、连电脑服务器联调；记录发热/帧率 | 待做 |
 | P5 | **Phase 5 收官**：桌面升级 Zed GPUI 0.3.0 + `gpui-kit 1.1.0`（DX11、60Hz 零过度重绘、0% 空闲 CPU、33ms 合流刷新、O(1) 高度缓存、DirectWrite + IME）；Android 接入实时 SSE 同步、自动重试倒计时、冷备份 sheet；5 平台产物云端编译并发布于 `v2.2.0` | 完成 |
+| P6 | **Phase 6 收官（`v2.3.0`）**：两端接入消息操作、409 冲突处理、跨设备流式跟随、原生状态卡片与 Prompt 检查器；GPUI 增加 5 标签 Prompt 检查器与 CJK 高度启发式（75 项单测），Android 增加 Compose 性能缓存；5 平台产物发布 `v2.3.0` | 完成 |
 | 4 | 数学：`/api/v1/render` AST 出口 + 原生公式布局（桌面先行，Android 跟进） | 待做 |
 | 5 | 猫箱式沉浸角色背景（立绘 + 高斯气泡，需宿主资源路由提供头像/立绘）、头像显示、swipe 左右切换、编辑/删除消息、角色卡导入 | 待做 |
 | 6 | 可选：桌面嵌入 `rusttavern` 同进程（省回环 HTTP）、Android cdylib | 评估 |

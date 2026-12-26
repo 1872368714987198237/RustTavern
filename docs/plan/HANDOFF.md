@@ -1,5 +1,7 @@
 # RustTavern 交接文档（2026-12-18，手机上的工作到此为止）
 
+> **2026-12-26 最新状态：Phase 6（`v2.3.0`）已完成，进入发布准备。** Phase 1–6 全部收口：86 条 `/api/v1` 路由、208 个 `ts-rs` 类型、1,222+ Rust 测试、620 契约测试、370 Vitest、75 项 GPUI 桌面端测试、115/115 实机 `/api/v1` 冒烟、0 浏览器控制台/页面错误；OpenKodo DeepSeek 跨设备流式跟随实测通过；GLM-5.4 异构审计通过并修复 P1（`replay_since` 在服务重启后游标超前于 `current_revision` 时返回 `Err(current_revision)` 触发 `resync`）。里程碑台账见 [`docs/plan/ledger.json`](ledger.json)，Phase 6 详情见 `docs/plan/phase2-worklog.md` 与 `docs/plan/rewrite.md` §8；目标发布 `v2.3.0` 含 5 个平台产物（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）。以下为 12-18 迁移时的历史交接内容。
+
 > 读者：接手这项工作的另一个 agent（在电脑上跑）和用户本人。
 > 原则：**内容不丢**。这份文档是总入口；它指向的每一份文件都在仓库里。凡是仓库外的东西，要么已经搬进仓库（§2.2），要么明确写了为什么不用带（§2.3）。
 > 写法：git 日志 + 文档。带注释的提交历史在 `docs/plan/handoff/git-log-annotated.md`，每一步做了什么、哪个提交范围、CI 哪一轮绿，都在那里；本文档解释"为什么"和"接下来"。

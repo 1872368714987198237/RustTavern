@@ -110,16 +110,20 @@ pub fn publish_resource_changed_with_generation(
 /// Replays every committed change after `since_revision`.
 ///
 /// Returns `Ok(events)` when the ring still covers `since_revision` (including
-/// when the client is already at or ahead of the current revision), or
-/// `Err(current_revision)` when the gap fell off the ring and the client must
-/// resync from scratch.
+/// when the client is already at the current revision), or `Err(current_revision)`
+/// when the gap fell off the ring or the client's cursor is ahead of the current
+/// revision (for example after a server restart reset the revision counter), and
+/// the client must resync from scratch.
 pub fn replay_since(state: &AppState, since_revision: u64) -> Result<Vec<ResourceChangeEvent>, u64> {
     let history = state
         .resource_history
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let current_revision = history.back().map(|event| event.revision).unwrap_or(0);
-    if since_revision >= current_revision {
+    if since_revision > current_revision {
+        return Err(current_revision);
+    }
+    if since_revision == current_revision {
         return Ok(Vec::new());
     }
     let oldest_revision = history
@@ -187,7 +191,7 @@ mod tests {
         assert_eq!(after_first[0].generation_id.as_deref(), Some("gen-1"));
 
         assert!(replay_since(&state, 2).expect("caught up").is_empty());
-        assert!(replay_since(&state, 99).expect("ahead").is_empty());
+        assert_eq!(replay_since(&state, 99), Err(2));
 
         for _ in 0..RESOURCE_EVENT_CAPACITY {
             publish_resource_changed(&state, &HeaderMap::new(), "chat", "updated", None);
@@ -199,6 +203,25 @@ mod tests {
         assert_eq!(covered.len(), RESOURCE_EVENT_CAPACITY);
         assert_eq!(covered.first().map(|event| event.revision), Some(3));
         assert_eq!(covered.last().map(|event| event.revision), Some(current));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn replay_since_requires_resync_when_cursor_is_ahead() {
+        let (_server, state, root) =
+            crate::server::api::slash::tests::test_state("sync-replay-restart").await;
+
+        // Fresh process: revision counter reset to 0, client still holds cursor 42.
+        assert_eq!(replay_since(&state, 42), Err(0));
+        assert!(replay_since(&state, 0).expect("empty history at revision 0").is_empty());
+
+        for _ in 0..3 {
+            publish_resource_changed(&state, &HeaderMap::new(), "chat", "updated", None);
+        }
+        assert_eq!(replay_since(&state, 10), Err(3));
+        assert!(replay_since(&state, 3).expect("caught up").is_empty());
+        assert_eq!(replay_since(&state, 1).expect("covers 2..=3").len(), 2);
 
         let _ = std::fs::remove_dir_all(root);
     }

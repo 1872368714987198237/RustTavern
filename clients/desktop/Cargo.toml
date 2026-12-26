@@ -1,6 +1,6 @@
 [package]
 name = "rusttavern-desktop"
-version = "0.1.0"
+version = "2.3.0"
 edition = "2024"
 description = "RustTavern pure-Rust native desktop client (Zed GPUI + gpui-kit, DirectX 11 / Metal, zero WebView)"
 license = "AGPL-3.0"

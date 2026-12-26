@@ -1,6 +1,6 @@
 [package]
 name = "rusttavern"
-version = "2.2.0"
+version = "2.3.0"
 description = "SillyTavern-compatible HTTP server"
 authors = ["RustTavern Team"]
 edition = "2024"
