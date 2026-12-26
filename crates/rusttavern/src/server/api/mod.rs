@@ -14,6 +14,7 @@
 
 pub mod characters;
 pub mod chats;
+pub mod connections;
 pub mod error;
 pub mod generation;
 pub mod groups;
@@ -118,6 +119,40 @@ pub fn routes() -> Router<Arc<ServerState>> {
         .route(
             "/api/v1/presets/{preset_type}/{name}",
             axum::routing::delete(presets::delete),
+        )
+        .route(
+            "/api/v1/connections",
+            axum::routing::get(connections::list),
+        )
+        .route(
+            "/api/v1/connections/profiles",
+            axum::routing::post(connections::create_profile),
+        )
+        .route(
+            "/api/v1/connections/profiles/{id}",
+            axum::routing::put(connections::update_profile),
+        )
+        .route(
+            "/api/v1/connections/profiles/{id}",
+            axum::routing::delete(connections::delete_profile),
+        )
+        .route(
+            "/api/v1/connections/profiles/{id}/activate",
+            axum::routing::post(connections::activate_profile),
+        )
+        .route(
+            "/api/v1/connections/quick-switch",
+            axum::routing::post(connections::quick_switch),
+        )
+        .route(
+            "/api/v1/connections/models",
+            axum::routing::post(connections::list_models),
+        )
+        .route("/api/v1/secrets", axum::routing::get(connections::list_secrets))
+        .route("/api/v1/secrets", axum::routing::post(connections::create_secret))
+        .route(
+            "/api/v1/secrets/{key}/{id}",
+            axum::routing::delete(connections::delete_secret),
         )
         .route("/api/v1/settings", axum::routing::get(settings::get))
         .route("/api/v1/settings", axum::routing::patch(settings::patch))

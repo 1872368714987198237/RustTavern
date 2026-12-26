@@ -104,6 +104,22 @@ fn export_bindings_v1() {
     export::<tt_application::services::slash_command::ExecuteResponse>(&cfg);
     export::<tt_application::services::slash_command::CommandSpec>(&cfg);
 
+    // Connections and secrets.
+    export::<super::connections::ConnectionsOverviewResponse>(&cfg);
+    export::<super::connections::ActiveConnectionSummary>(&cfg);
+    export::<super::connections::ConnectionProfile>(&cfg);
+    export::<super::connections::SecretSummary>(&cfg);
+    export::<super::connections::ConnectionProfileUpsertRequest>(&cfg);
+    export::<super::connections::ConnectionProfileResponse>(&cfg);
+    export::<super::connections::QuickSwitchRequest>(&cfg);
+    export::<super::connections::ConnectionModelsRequest>(&cfg);
+    export::<super::connections::ConnectionModelsResponse>(&cfg);
+    export::<super::connections::SecretsListQuery>(&cfg);
+    export::<super::connections::SecretsListResponse>(&cfg);
+    export::<super::connections::SecretCreateRequest>(&cfg);
+    export::<super::connections::SecretCreateResponse>(&cfg);
+    export::<super::connections::SecretDeleteResponse>(&cfg);
+
     if explicit_dir.is_none() {
         let _ = std::fs::remove_dir_all(&dir);
     }

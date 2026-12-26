@@ -23,13 +23,17 @@ pub(super) async fn resolve_status_api_config(
 ) -> Result<ChatCompletionApiConfig, ApplicationError> {
     let additional_parameters =
         AdditionalParameters::from_status_headers(&dto.custom_include_headers)?;
+    let key_source = match normalize_secret_id(dto.custom_api_key.as_deref()) {
+        Some(inline_api_key) => CustomKeySource::Inline(inline_api_key),
+        None => CustomKeySource::SecretId(normalize_secret_id(dto.secret_id.as_deref())),
+    };
     let mut config = resolve_api_config(
         source,
         dto.reverse_proxy.trim(),
         dto.proxy_password.trim(),
         dto.custom_url.trim(),
         additional_parameters.headers()?,
-        normalize_secret_id(dto.secret_id.as_deref()),
+        key_source,
         secret_repository,
     )
     .await?;
@@ -59,23 +63,31 @@ pub(super) async fn resolve_generate_api_config(
         proxy_password,
         custom_url.trim(),
         additional_headers,
-        secret_id.as_deref(),
+        CustomKeySource::SecretId(secret_id.as_deref()),
         secret_repository,
     )
     .await
 }
 
+/// Where the Custom connection's API key comes from: a saved secret id or a
+/// temporary inline key supplied for a status check (never persisted).
+enum CustomKeySource<'a> {
+    SecretId(Option<&'a str>),
+    Inline(&'a str),
+}
+
 /// The Custom connection: an explicit `custom_url` wins, then the
 /// reverse proxy; the key is the proxy password when the proxy is used and
-/// the saved `api_key_custom` secret otherwise. Additional headers from the
-/// request are the user's final say and are passed through untouched.
+/// the saved `api_key_custom` secret (or a temporary inline key for a status
+/// check) otherwise. Additional headers from the request are the user's
+/// final say and are passed through untouched.
 async fn resolve_api_config(
     source: ChatCompletionSource,
     reverse_proxy: &str,
     proxy_password: &str,
     custom_url: &str,
     additional_headers: HashMap<String, String>,
-    secret_id: Option<&str>,
+    key_source: CustomKeySource<'_>,
     secret_repository: &Arc<dyn SecretRepository>,
 ) -> Result<ChatCompletionApiConfig, ApplicationError> {
     match source {
@@ -86,9 +98,14 @@ async fn resolve_api_config(
             let api_key = if uses_reverse_proxy {
                 proxy_password.to_string()
             } else {
-                read_optional_secret(secret_repository, SecretKeys::CUSTOM, secret_id)
-                    .await?
-                    .unwrap_or_default()
+                match key_source {
+                    CustomKeySource::Inline(inline_api_key) => inline_api_key.to_string(),
+                    CustomKeySource::SecretId(secret_id) => {
+                        read_optional_secret(secret_repository, SecretKeys::CUSTOM, secret_id)
+                            .await?
+                            .unwrap_or_default()
+                    }
+                }
             };
 
             Ok(ChatCompletionApiConfig {
@@ -470,6 +487,27 @@ mod tests {
                 .to_string()
                 .contains("Secret id not found for api_key_custom: missing-secret")
         );
+    }
+
+    #[tokio::test]
+    async fn custom_status_inline_api_key_overrides_saved_secret() {
+        let secret_repository: Arc<dyn SecretRepository> = Arc::new(TestSecretRepository::active(
+            SecretKeys::CUSTOM,
+            "saved-secret",
+        ));
+        let dto = ChatCompletionStatusRequestDto {
+            chat_completion_source: "custom".to_string(),
+            custom_url: "https://example.com/v1".to_string(),
+            custom_api_key: Some("inline-secret".to_string()),
+            ..Default::default()
+        };
+
+        let config =
+            resolve_status_api_config(ChatCompletionSource::Custom, &dto, &secret_repository)
+                .await
+                .expect("status config should resolve");
+
+        assert_eq!(config.api_key, "inline-secret");
     }
 
     #[tokio::test]
