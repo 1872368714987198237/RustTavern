@@ -2,16 +2,16 @@
 
 # RustTavern
 
-[![CI](https://github.com/559889a/RustTavern/actions/workflows/ci.yml/badge.svg)](https://github.com/559889a/RustTavern/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/559889a/RustTavern)](https://github.com/559889a/RustTavern/releases)
-[![License](https://img.shields.io/github/license/559889a/RustTavern)](LICENSE)
+[![CI](https://github.com/1872368714987198237/RustTavern/actions/workflows/ci.yml/badge.svg)](https://github.com/1872368714987198237/RustTavern/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/1872368714987198237/RustTavern)](https://github.com/1872368714987198237/RustTavern/releases)
+[![License](https://img.shields.io/github/license/1872368714987198237/RustTavern)](LICENSE)
 
 **简体中文** · [English](README.en.md)
 
 </div>
 
 > [!NOTE]
-> `dev` 分支已完成 **Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）+ Phase 5（B/S + Thin-Client 收官，`v2.2.0`：Cherry Studio 导入、多端无冲突同步、冷备份与一键回滚、可控自动重试、自动保存预设工坊、5 标签 Prompt/Payload 检查器与 GPUI / Compose 原生客户端）+ Phase 6（Power-User 深度升级，`v2.3.0`：断线重连环形重放与重启后游标超前 `resync`、跨设备流式跟随、目标级增量刷新、API gzip、聊天乐观锁 409 冲突 UI、`tail`/`before` 分页与稳定 `message_id`、逐消息检查点分支、角色/聊天级 Prompt 覆盖、Cherry Studio `topic_id` 去重、原生状态卡片 API、GPUI / Android 消息操作与 5 标签 Prompt 检查器、预设工坊上下文预算条与实时世界书预览）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
+> `main` 与 `dev` 分支已同步至 **`v2.3.0`（Phase 1–6）**：**Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）+ Phase 5（B/S + Thin-Client 收官，`v2.2.0`：Cherry Studio 导入、多端无冲突同步、冷备份与一键回滚、可控自动重试、自动保存预设工坊、5 标签 Prompt/Payload 检查器与 GPUI / Compose 原生客户端）+ Phase 6（Power-User 深度升级，`v2.3.0`：断线重连环形重放与重启后游标超前 `resync`、跨设备流式跟随、目标级增量刷新、API gzip、聊天乐观锁 409 冲突 UI、`tail`/`before` 分页与稳定 `message_id`、逐消息检查点分支、角色/聊天级 Prompt 覆盖、Cherry Studio `topic_id` 去重、原生状态卡片 API、GPUI / Android 消息操作与 5 标签 Prompt 检查器、预设工坊上下文预算条与实时世界书预览）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
 
 **RustTavern** 是一个面向纯对话与互动叙事体验（替代 SillyTavern / Cherry Studio / RikkaHub）的高性能本地 AI 对话平台：
 **全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、多轮流式工具环、D&D/COC 骰子与 BM25 长对话检索、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互、可视化与 H5 小游戏/单文件 JS 扩展宿主**（React 19 + TypeScript 严格模式），并附带零 WebView 原生客户端（Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** + Android / 鸿蒙 4.2 Jetpack Compose）。
@@ -58,7 +58,7 @@ cargo run --bin rusttavern -- --web-root ./web/dist
 - `http://127.0.0.1:8000/` —— 新版 React 19 WebUI
 - `http://127.0.0.1:8000/legacy` —— 过渡期旧版 SillyTavern WebUI
 
-从 [Releases](https://github.com/559889a/RustTavern/releases) 下载的预编译包同样提供服务管理脚本：
+从 [Releases](https://github.com/1872368714987198237/RustTavern/releases) 下载的预编译包同样提供服务管理脚本：
 
 | 脚本 | 平台 | 常用命令 |
 | --- | --- | --- |
@@ -194,6 +194,7 @@ RustTavern/
 - [`docs/frontend/statusbar-runtime/README.md`](docs/frontend/statusbar-runtime/README.md) —— 状态栏同源无沙箱 iframe 运行时规范
 - [`docs/plan/native-clients.md`](docs/plan/native-clients.md) —— Windows 纯 Rust (Zed GPUI) + Android / 鸿蒙 4.2 零 WebView 客户端架构方案
 - [`docs/plan/rewrite.md`](docs/plan/rewrite.md) —— 架构重构总计划与各阶段决策记录
+- [`CHANGELOG.md`](CHANGELOG.md) —— 版本演进与 Git 提交变更日志
 - [`docs/README.md`](docs/README.md) —— 完整文档目录索引
 
 ## 许可与致谢

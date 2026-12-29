@@ -2,156 +2,76 @@
 
 # RustTavern
 
-[![CI](https://github.com/559889a/RustTavern/actions/workflows/ci.yml/badge.svg)](https://github.com/559889a/RustTavern/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/559889a/RustTavern)](https://github.com/559889a/RustTavern/releases)
-[![License](https://img.shields.io/github/license/559889a/RustTavern)](LICENSE)
+[![CI](https://github.com/1872368714987198237/RustTavern/actions/workflows/ci.yml/badge.svg)](https://github.com/1872368714987198237/RustTavern/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/1872368714987198237/RustTavern)](https://github.com/1872368714987198237/RustTavern/releases)
+[![License](https://img.shields.io/github/license/1872368714987198237/RustTavern)](LICENSE)
 
 [简体中文](README.md) · **English**
 
 </div>
 
-**RustTavern** turns [SillyTavern](https://github.com/SillyTavern/SillyTavern) into a local HTTP server:
-**the frontend keeps the upstream experience** (synced with 1.18.0) while **the backend is rewritten from
-Node.js into Rust**. Download a package, unpack it, `./start.sh start`, then reach the WebUI from any device's
-browser — no Node.js runtime, no command-line wizardry. Character cards, chat history, presets, world info and
-frontend extensions all stay compatible.
+> [!NOTE]
+> `main` and `dev` are synchronized through **`v2.3.0` (Phase 1–6)**: **Phase 1 (backend slimming) + Phase 2 (full Rust `/api/v1` core engine) + Phase 3 (React 19 TypeScript WebUI and statusbar runtime) + Phase 4 (Waves A–D: daily usability, Pi-style reactive chat core, SillyTavern/Cherry Studio depth, zero-WebView native clients) + Phase 5 (B/S + Thin-Client wrap-up, `v2.2.0`: Cherry Studio import, conflict-free multi-device sync, cold backups with one-click rollback, controllable auto-retry, auto-saving Preset Studio, 5-tab Prompt/Payload Inspector, and GPUI / Compose native clients) + Phase 6 (Power-User upgrades, `v2.3.0`: ring-buffer replay on reconnect and cursor-ahead `resync` after restart, cross-device streaming follow, target-scoped incremental refresh, API gzip, optimistic-lock 409 conflict UI, `tail`/`before` pagination and stable `message_id`, per-message checkpoint branching, character/chat-level prompt overrides, Cherry Studio `topic_id` dedup, native state-card API, GPUI / Android message actions and 5-tab Prompt Inspector, Preset Studio context budget bar and live world-info preview)**. The new WebUI is mounted at `/`; the legacy SillyTavern frontend remains at `/legacy` and `/__tt/invoke` during the transition. Design and evolution records: [`docs/plan/rewrite.md`](docs/plan/rewrite.md), [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md), and [`docs/plan/ledger.json`](docs/plan/ledger.json).
 
-## Features
+**RustTavern** is a high-performance local AI chat platform for pure conversation and interactive storytelling (an alternative to SillyTavern / Cherry Studio / RikkaHub):
+**all heavy computation (regex, Markdown rendering and sanitization, macro evaluation, world-info activation, prompt assembly and token budget calibration, multi-turn streaming tool loops, D&D/COC dice and BM25 long-chat retrieval, generation state machine, SSE streaming replay, Slash commands) runs inside a single Rust binary backend**, while **the frontend only handles interaction, visualization, and hosting H5 mini-games / single-file JS extensions** (React 19 + TypeScript strict mode). Zero-WebView native clients ship alongside: Windows pure Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**, and Android / HarmonyOS 4.2 Jetpack Compose.
 
-- **A plain binary server, no runtime to install** — the backend is a single Rust binary (axum + tokio);
-  no Node.js, no npm ecosystem. Frontend assets and default content ship inside the package.
-- **Full SillyTavern experience** — frontend synced with upstream 1.18.0; the data layout
-  (`default-user`, `characters`, `chats`, `group chats`, and the exact casing and spacing of
-  `User Avatars`, `QuickReplies`, …), chat JSONL, character-card PNG metadata, world info, presets and
-  themes all keep upstream semantics.
-- **Frontend extension ecosystem** — native Git built in (gix smart HTTP plus an embedded worktree):
-  install, update, switch branches and delete from the UI, with no system git. Upstream Node-only backend
-  plugins are not supported.
-- **Built-in multi-device sync** — encrypted LAN pairing (via `tauritavern://` pairing links) or remote
-  upload through TT-Sync v2, with sync-job orchestration and status push.
-- **Agent framework** — tool calls, Skills, sub-agents, a run timeline, workspace read/write and
-  checkpoint/commit; agents can consume chat search, world info and workspace tools.
-- **In-app data migration** — import a SillyTavern data archive directly; cards, chats and extensions
-  come along.
-- **Performance work aimed at long chats** — staged startup, virtualized chat rendering (viewport plus
-  true tail), a streaming render policy and incremental token caching keep very long chats responsive.
-- **Your data stays yours** — everything is stored locally; point it elsewhere with `--data-root` or the
-  `dataRoot` field in `config.yaml`.
-- **Secure by default** — listens only on `127.0.0.1` out of the box; binding a non-loopback address
-  **requires** `security.authMode: basic` or `security.whitelist` in `config.yaml`, otherwise the server
-  refuses to start (fail fast, never a silent downgrade).
-- **Service control scripts** — `start.sh` / `start.ps1` give you start, stop, restart, status, health,
-  url and logs, with PID verification, port probing and a health wait. See below.
+## Core Features
+
+- **All-in Rust backend** — single-binary HTTP server on axum + tokio + mimalloc; no Node.js runtime required at deploy time. 12 Clean Architecture crates with strictly inward dependencies, 4 Custom API formats (OpenAI / Claude / Google / Custom), multiple connection profiles, secure key storage, and remote model fetch + liveness checks.
+- **Complete server-side chat engine (`/api/v1` REST + SSE, 86 `/api/v1` routes, 208 `ts-rs` exported types)**:
+  - Four-scope regex engine (global / character / preset / chat, `regress` for JS-compatible regex)
+  - Server-side Markdown rendering and HTML sanitization via `comrak` + `ammonia` (preserves statusbar HTML code-block markers)
+  - Full macro evaluator, world-info activation, server-side prompt assembly, token share breakdown, and per-connection calibration
+  - Multimodal image/text attachment pass-through (OpenAI / Claude / Gemini compatible) and "assistant-only / topic" modes
+  - Race-free SSE streaming replay generation state machine (`normal` / `swipe` / `regenerate` / `continue` / `impersonate` / `branch` / concurrent `compare` multi-model side-by-side)
+  - Group chat CRUD, quick replies, cross-chat full-text search, character card creation with JSON/PNG export, and chat-level author notes
+  - **100% SillyTavern data compatibility + Cherry Studio import**: `POST /api/v1/import/cherry-studio` handles v1.x / v0.x / single-file / Markdown, preserves reasoning content, and provides a dry-run preview modal in the WebUI
+  - **Conflict-free multi-device sync and resume**: `X-RT-Client-Id` client identity, conflict-free `PATCH /api/v1/settings`, `/api/v1/events` SSE pushes `resource_changed` with `id: <revision>`, ring-buffer replay via `Last-Event-ID` / `since_revision` and `resync` (also triggered when the cursor is ahead after a server restart); `generation_started` carries `generation_id` so Web / GPUI / Android can follow the same streaming generation across devices; full-resource broadcast plus target-scoped incremental refresh; gzip on `/api/v1` JSON responses
+  - **Optimistic locking and long-chat pagination**: `PUT /api/v1/chats/{character}/{file}` supports `base_hash` / `If-Match` (`409 conflict` on mismatch; Web / GPUI / Android all surface conflict prompts with reload); `GET` supports `?tail=&before=` pagination windows with `total_messages` / `offset` / `has_more`, and every message carries a stable `message_id`
+  - **Per-message checkpoint branching and prompt overrides**: `POST /api/v1/chats/checkpoint` rolls back to any message and automatically saves a sibling branch file; character-card / chat-level `prompt_overrides` toggle individual preset prompt entries without rewriting the preset file; Cherry Studio import dedups by `topic_id`
+  - **Native state cards**: `GET /api/v1/interactive/cards` maps interactive chat state into native cards (`WidgetStateCard` / rows / badges / actions), rendered natively by GPUI and Android Compose
+  - **SillyTavern-grade cold backups and one-click visual rollback**: `/api/v1/backups*` atomic restore with a pre-restore safety snapshot; WebUI / GPUI / Android all provide a "Cold Backup" drawer
+  - **Controllable auto-retry**: `rusttavern_auto_retry` settings with CJK-aware `min_tokens`, `max_retries`, delay/backoff, and an abortable `retry_scheduled` SSE countdown
+  - **5-tab Prompt & Payload Inspector**: `Assembly Timeline` / `Preset Entry Activation` / `World Info Hits` / `Macros & Regex Effects` / `Raw API Payload` (redacted wire payload; fresh installs fall back to default prompt order)
+  - Legacy auto-updater error popups removed; mobile IME select-all-delete input lock fixed with regression tests
+- **Pi-style lightweight reactive chat core (chat-first, not a heavy coding agent)**:
+  - **Multi-turn streaming micro-tool loop** (built-in Rust tools + host-delegated extension tools): built-in `roll_dice` (full D&D / COC dice pools, `kh/kl/dl/dh`, advantage/disadvantage, exploding dice, DC and COC checks), `get_state` / `update_state` (RFC 7396 merge and version rollback), `recall_chat` (pure-Rust bilingual BM25 long-chat retrieval), and `calc`.
+  - **Statusbar ↔ chat bidirectional event bridge**: H5 interactive mini-games (Blackjack, poker, mahjong, turn-based combat, …) report results via `RustTavern.reportEvent`, syncing structured state into the prompt's `[Real-time State & Interactive Events]`. Default is a `queue` bar above the input with one-click **"Let them respond"**, or per-card/per-game `auto` debounced replies / `silent` sync.
+  - **Single-file JS extension runtime (`/api/v1/extensions` + browser hot reload)**: `export default function(pi)` registers custom tools, slash commands, and event hooks; two editable seed extensions ship built in (`Blackjack Dealer Link` and `D&D One-Shot Check`).
+- **React 19 + TypeScript WebUI (`web/`)** — blends **MaoXiang** immersive fullscreen portrait chat, **Tavo** structure, and **Cherry Studio / RikkaHub** high-efficiency pure chat (top-bar model/preset/thinking-intensity quick-switch popover, `Ctrl+K` command palette, `/` slash autocomplete, context token share bar + TTFT/tok/s rates, multi-model side-by-side comparison, cross-chat search, branch-tree drawer, code syntax highlighting, lazy-loaded Mermaid diagrams and KaTeX math, virtualized long lists, and statusbar first-screen code splitting). **2-Pane auto-saving Preset Studio** (600ms debounced whole-preset autosave + keepalive flush on switch/unmount, drag & reorder, quick macro pills, sampling tabs, context budget bar, and live world-info activation preview). Phase 6 adds the chat 409 conflict banner, pagination and per-message checkpoint branching, character/chat-level prompt override panel, Cherry import dedup preview, and target-scoped incremental refresh. Strict FSD five-layer architecture, ≤ 250 lines per file.
+- **Full statusbar runtime (same-origin sandbox-free iframe)** — natively runs HTML/JS statusbars and interactive mini-games from character cards, compatible with 169 non-MVU SillyTavern Assistant APIs; the upgraded `Blackjack.json` passes **15 / 15 host self-checks** plus real-device validation of live settlement linkage to "Let them respond".
+- **Zero-WebView native clients (`clients/`)** — completely bypass Windows Electron and HarmonyOS 4.2 / Android system WebView stutter and heat: Windows pure Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** client ([`clients/desktop/`](clients/desktop/), **DirectX 11 (not Vulkan)** on Windows, strict 60Hz with zero overdraw, 0% idle CPU, 33ms coalesced streaming refresh, O(1) cached message-height storage, Win32 DirectWrite and IME, quick model switch, native dice/state rollback, tool cards, cold-backup drawer, plus Phase 6 message actions, 409 conflict bar, cross-device stream follow, native state cards, 5-tab Prompt Inspector, and CJK height heuristics) and an Android / HarmonyOS 4.2 zero-WebView Kotlin Jetpack Compose client ([`clients/android/`](clients/android/), Phase 5 live SSE sync, auto-retry countdown, cold-backup sheet; Phase 6 message actions, 409 conflict dialog, cross-device stream follow, native state cards, Prompt Inspector, and Compose performance caching; APK built with Gradle).
+- **SillyTavern data format compatibility & secure defaults** — keeps the `default-user`, `characters`, `chats`, `worlds`, `presets`, `QuickReplies` directory layout and V2 character-card compatibility; listens only on `127.0.0.1` by default and enforces `basic` auth or `whitelist` for non-loopback addresses.
 
 ## Quick Start
 
-Download the package for your platform from
-[Releases](https://github.com/559889a/RustTavern/releases) and unpack it — you get the `rusttavern`
-binary, `src/` (frontend), `default/` (default content), `config.yaml` and the start scripts.
-
-Release asset names:
-
-| Platform | Asset |
-| --- | --- |
-| Windows x64 | `RustTavern-<version>-windows-x64.zip` |
-| Linux x64 | `RustTavern-<version>-linux-x64.zip` |
-| macOS arm64 | `RustTavern-<version>-macos-arm64.zip` |
-| Android / Termux arm64 | `RustTavern-<version>-android-arm64.tar.gz` |
-
-Every asset ships with a matching `.sha256` file.
-
-### Windows
-
-```powershell
-# after unpacking, from inside the directory
-.\start.ps1 start      # start and wait for /__tt/health to pass
-.\start.ps1 status     # process, memory, port, access control, health, URLs
-.\start.ps1 url        # print local and LAN URLs
-.\start.ps1 logs 80    # tail the last 80 lines of server.log
-.\start.ps1 stop       # stop by PID and confirm the port is released
-```
-
-`start.cmd` provides the same commands for people who would rather not use PowerShell. The first time you
-bind a non-loopback address, Windows shows a firewall prompt — allow it for private networks.
-
-### Linux / macOS
+### Run the compiled server
 
 ```bash
-unzip RustTavern-<version>-linux-x64.zip
-cd RustTavern-<version>-linux-x64
-./rusttavern                 # foreground; http://127.0.0.1:8000 by default
+# Build the new React frontend + start the Rust server (default http://127.0.0.1:8000)
+cd web && pnpm install && pnpm run build && cd ..
+cargo run --bin rusttavern -- --web-root ./web/dist
 ```
 
-On Linux you can also use the bundled `packaging/termux/start.sh` — it needs no Termux-specific command
-and works the same on any Linux:
+Open in a browser:
+- `http://127.0.0.1:8000/` — new React 19 WebUI
+- `http://127.0.0.1:8000/legacy` — transitional legacy SillyTavern WebUI
 
-```bash
-./start.sh start | stop | restart | status | health | url | logs [N]
-```
+Prebuilt packages from [Releases](https://github.com/1872368714987198237/RustTavern/releases) also ship service management scripts:
 
-### Termux (Android)
-
-The Termux build is a native `aarch64-linux-android` binary (bionic libc, not a glibc build).
-
-```bash
-pkg install libc++
-tar -xzf RustTavern-<version>-android-arm64.tar.gz
-cd rusttavern-termux-arm64
-./start.sh start
-
-# Android is aggressive about killing background apps; the script already takes
-# a wake lock while running. Add one more if you need it:
-termux-wake-lock
-```
-
-No VPN app needed on the phone: put the phone and your computer on the same LAN, start with
-`TT_HOST=0.0.0.0 ./start.sh start`, then open `http://<computer-lan-ip>:8000` in the phone's browser.
-
-## Service control scripts
-
-Three scripts, identical functionality, one per platform:
-
-| Script | Platform | Notes |
+| Script | Platform | Common commands |
 | --- | --- | --- |
-| `packaging/termux/start.sh` | Termux / Linux / macOS | POSIX shell; takes a wake lock under Termux |
-| `packaging/windows/start.ps1` | Windows | native PowerShell, recommended |
-| `packaging/windows/start.cmd` | Windows | cmd variant, same commands as `start.ps1` |
+| `packaging/termux/start.sh` | Termux / Linux / macOS | `./start.sh start \| stop \| restart \| status \| health \| url \| logs [N]` |
+| `packaging/windows/start.ps1` | Windows (PowerShell) | `.\start.ps1 start \| stop \| restart \| status \| health \| url \| logs [N]` |
+| `packaging/windows/start.cmd` | Windows (cmd) | Same as `start.ps1` |
 
-Commands:
+Environment overrides (per invocation): `TT_HOST=0.0.0.0`, `TT_PORT=9000`, `TT_DATA_ROOT=/srv/tt`.
 
-| Command | What it does |
-| --- | --- |
-| `start` | Start and wait for `/__tt/health`; a crash-on-startup prints the log tail instead of pretending success |
-| `stop` | Stop by PID and poll process *and* port until both are actually gone |
-| `restart` | stop + start |
-| `status` | Process, memory, port, access control, health, data root, log path, URLs |
-| `health` | Print just the health HTTP code; exits 0 only on 200 |
-| `url` | Print local and LAN URLs |
-| `logs [N]` | Tail the last N log lines (default 40) |
-
-Environment overrides (per invocation, no editing required):
+## Command-line Flags
 
 ```bash
-TT_HOST=0.0.0.0 ./start.sh start     # bind all interfaces (configure access control first)
-TT_PORT=9000 ./start.sh start        # different port
-TT_DATA_ROOT=/srv/tt ./start.sh start
-```
-
-```powershell
-$env:TT_HOST = '0.0.0.0'; .\start.ps1 start
-```
-
-Platform differences the scripts exist to handle: **an upgrade must stop first** (a running executable
-cannot be overwritten); **the PID file is cross-checked against the process image name** (a stale PID can be
-reused by an unrelated process after a reboot); **port state is probed by connecting rather than by parsing
-netstat** (column layout and wording differ across versions and languages); and a **403 from `/__tt/health`
-still counts as a successful start** — it means the server is answering and only this machine's address is
-missing from `security.whitelist`.
-
-## Command line
-
-```bash
-rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>] [--resources <dir>] [--no-open-browser]
+rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>] [--resources <dir>] [--web-root <dir>] [--no-open-browser]
 ```
 
 | Flag | Meaning |
@@ -160,169 +80,123 @@ rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>
 | `--port` | Listen port, default `8000` |
 | `--data-root` | Data directory; takes precedence over `dataRoot` in `config.yaml` |
 | `--config` | Config file path, default `<exe dir>/config.yaml` |
-| `--resources` | Resources root (contains `default/` and `src/scripts/templates/`) |
-| `--no-open-browser` | Do not open a browser on startup (services and mobile) |
+| `--resources` | Resources root (contains `default/` and legacy frontend templates) |
+| `--web-root` | New frontend static build directory (auto-detects `web/dist`; falls back to legacy `src/` if missing) |
+| `--no-open-browser` | Do not open a browser on startup (services / mobile) |
 
 ## Configuration
 
-Configuration lives in `config.yaml` next to the executable, generated on first start:
+`config.yaml` is generated on first start:
 
 | Field | Meaning |
 | --- | --- |
 | `listen.host` / `listen.port` | Listen address and port (default `127.0.0.1:8000`) |
 | `dataRoot` | Data directory (default `<exe dir>/data`; overridden by `--data-root`) |
 | `autoOpenBrowser` | Whether to open a browser on startup |
-| `security.authMode` | `basic` enables username/password auth (authenticated on every request), or `none` |
+| `security.authMode` | `basic` enables username/password auth, or `none` |
 | `security.username` / `security.password` | Credentials for `authMode: basic` |
 | `security.whitelist` | Allowed peers: single IPs, CIDR, and `192.168.1.*` wildcards |
 
 > [!IMPORTANT]
-> Binding a non-loopback address requires at least one access control (`authMode: basic` or `whitelist`),
-> otherwise the server **refuses to start**. That is deliberate: a LAN-reachable, unauthenticated server
-> that can read and write local files is not a safe default to accept silently.
+> Binding a non-loopback address requires at least one of `authMode: basic` or `whitelist`, otherwise the server refuses to start (fail-fast). Put an HTTPS reverse proxy in front for public deployments.
 
-Authentication uses Basic / session cookies over plain HTTP. Put an HTTPS reverse proxy in front if you
-expose it to the internet.
+## Build and Verification
 
-## Data and compatibility
+**Prerequisites**: Rust stable (edition 2024, with clippy) · Node.js 22+ · pnpm
 
-The compatibility target is the **SillyTavern semantics observable by browsers, extensions and user data** —
-not the internals of Node/Express.
+```bash
+# Install root and new-frontend dependencies
+pnpm install
+pnpm --dir web install
 
-RustTavern's private state (agent workspace, agent profiles, Skills, prompt cache, LLM connections) lives
-under `_tauritavern/` inside the data root.
+# Backend compile, static checks, and full tests
+cargo clippy --workspace --all-targets --keep-going -- -D warnings
+cargo test --workspace --no-fail-fast
+
+# New React frontend type check, unit tests, and production build
+pnpm --dir web exec tsc --noEmit
+pnpm --dir web exec vitest run
+pnpm --dir web run build
+
+# Full engineering gate (frontend FSD guardrails + types + logging boundary + Rust crate boundaries + contract tests + clippy)
+pnpm run check
+pnpm run check:ts-bindings
+node --test tests/statusbar-blackjack-fixture.test.mjs
+
+# End-to-end /api/v1 smoke test against a running real server
+node scripts/api-v1-smoke.mjs --base http://127.0.0.1:8000
+```
+
+Pure-Rust desktop client (standalone Cargo project, outside the root workspace):
+
+```bash
+cargo test --manifest-path clients/desktop/Cargo.toml
+cargo run --manifest-path clients/desktop/Cargo.toml
+```
+
+`v2.3.0` verification metrics: **86 `/api/v1` routes · 208 `ts-rs` generated types · 1,222+ Rust tests · 620 contract tests · 370 Vitest frontend tests · 75 GPUI desktop tests · 115/115 real `/api/v1` smoke checks · 0 browser console/page errors**; cross-device streaming follow and Cherry Studio import verified live with OpenKodo DeepSeek; GLM-5.4 heterogeneous audit passed with P1 fixed (cursor-ahead `resync` after server restart); all 5 platform binaries/APKs (Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK) built in the cloud and published to GitHub Release `v2.3.0`.
+
+## Data and Compatibility
+
+The compatibility target is **SillyTavern semantics observable by user data and external interfaces**. RustTavern's private state lives under `_tauritavern/` inside the data root.
 
 > [!NOTE]
-> **About the `tauritavern` strings still in this repository**: RustTavern is a fork of a fork — SillyTavern
-> upstream, TauriTavern (the original Tauri desktop-shell version) in between. Because the on-disk format has
-> to stay backward compatible, the following names are **deliberately preserved**; they are compatibility
-> contracts rather than leftovers, and renaming them would orphan existing users' data and pairing links:
->
-> | Preserved name | Where |
-> | --- | --- |
-> | `_tauritavern/` | Private state directory under the data root |
-> | `tauritavern-settings.json` | Settings file under `default-user/` |
-> | `data.extensions.tauritavern` | Character-card / preset extension key |
-> | `extra.tauritavern` | Chat message metadata |
-> | `tauritavern://` | LAN-sync pairing link scheme |
-> | `SILLYTAVERN_*` | Upstream environment-variable contract |
+> **About the deliberately preserved `tauritavern` naming**: RustTavern descends from upstream SillyTavern and the earlier TauriTavern. For backward compatibility with existing users' on-disk formats, the following contract names are intentionally kept:
+> `_tauritavern/`, `tauritavern-settings.json`, `data.extensions.tauritavern`, `extra.tauritavern`, `SILLYTAVERN_*`.
 
-## Building and developing
+## Project Structure
 
-**Prerequisites**: Rust stable (edition 2024 support) · Node.js 20.19.x or 22.12+ · pnpm
-
-```bash
-git clone https://github.com/559889a/RustTavern.git
-cd RustTavern
-pnpm install
-pnpm run dev            # Rspack watch + cargo run in parallel, opens the browser
-```
-
-Common commands:
-
-```bash
-pnpm run build          # release build: frontend bundle -> release binary -> release/*.zip
-pnpm run check          # frontend guardrails + types + logging + crate boundaries + contract tests + clippy
-pnpm run web:build      # build only the frontend bundle (rspack)
-pnpm run server:build   # build only the Rust server (debug)
-pnpm run test:contracts # frontend contract tests
-```
-
-> [!TIP]
-> On a stripped Windows image, kernel32 may lack the `WaitOnAddress` family, which makes any Rust binary
-> exit with `0xc0000139`. The `stub-synch.c` files at the repository root and `scripts/patch-imports.mjs`
-> exist for exactly that environment, are gitignored, and are not part of the product.
-
-## CI/CD
-
-| Workflow | Trigger | What it does |
-| --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | push to `main`, PR | frontend guardrails / types / logging + crate boundaries / contract tests; Rust clippy + `cargo test`; three-platform debug artifacts |
-| [`debug-build.yml`](.github/workflows/debug-build.yml) | manual `workflow_dispatch` | three-platform debug artifacts for pre-release smoke testing on a real device |
-| [`release.yml`](.github/workflows/release.yml) | `v*` tag push | verify the tag matches `Cargo.toml`/`package.json`, package four platforms, attach sha256, create the GitHub release |
-
-To release, set the same version in `Cargo.toml` and `package.json`, commit, then tag:
-
-```bash
-git tag v2.3.0 && git push origin v2.3.0
-```
-
-If the tag does not match both manifests, `release.yml` fails before building anything — a release can never
-ship a binary that reports a version the repository does not declare.
-
-## Project structure
-
-```
+```text
 RustTavern/
-├── Cargo.toml                    # Rust workspace root (members, deps, dev/release profiles)
-├── package.json                  # frontend toolchain and pnpm scripts
-├── rspack.config.js              # frontend bundle build (vendor / agent-system / settings panels)
-├── default/                      # first-run content scaffold (config.yaml template, presets, themes)
-├── resources/                    # assets shipped alongside the binary (Claude tokenizer)
-├── .github/workflows/            # ci.yml / release.yml / debug-build.yml
-├── crates/                       # Rust workspace members (table below)
-├── docs/                         # architecture, frontend, API and implementation-state docs
-├── packaging/
-│   ├── termux/start.sh           # service control (Termux / Linux / macOS)
-│   ├── windows/start.ps1         # service control (Windows PowerShell)
-│   └── windows/start.cmd         # service control (Windows cmd)
-├── scripts/
-│   ├── build-server.mjs          # frontend bundle -> cargo release -> zip
-│   ├── pack-termux.mjs           # assemble the Termux runtime package (tar.gz)
-│   ├── dev-server.mjs            # development mode (rspack watch + cargo run)
-│   ├── check-*.mjs               # the four engineering guards (frontend, preload, logging, crate boundaries)
-│   └── pack-dist.mjs             # pre-distribution privacy/path leak scan
-├── tests/                        # frontend contract tests (node --test)
-└── src/                          # frontend
-    ├── index.html                # WebUI entry
-    ├── script.js                 # upstream SillyTavern main script + RustTavern injection
-    ├── host-bridge.js            # HTTP invoke bridge (POST /__tt/invoke/{command})
-    ├── host/main/                # Host Kernel: intercepts fetch/jQuery.ajax and routes to the Rust server
-    ├── scripts/app/              # frontend feature modules (chat, regex, settings panels, startup, perf)
-    ├── scripts/rusttavern/       # RustTavern-specific modules (agent, layout-kit, ios-policy)
-    ├── scripts/extensions/       # bundled extensions (agent-system, data-migration, code-render, ...)
-    └── locales/ css/ img/ sounds/ webfonts/
+├── Cargo.toml                    # Rust workspace root (12 member crates)
+├── package.json                  # Root toolchain, ts-rs binding export/check, and engineering gates
+├── crates/                       # Clean Architecture Rust backend
+├── web/                          # React 19 + TypeScript + Vite + Tailwind v4 new frontend (FSD five layers)
+│   └── src/
+│       ├── app/                  # Entry, routing, QueryClient, theme, and error boundary
+│       ├── pages/                # Route-level pages (Chat / Characters / Studio / Connections / Settings)
+│       ├── features/             # Mutually exclusive business slices (including statusbar runtime)
+│       ├── entities/             # Cross-feature domain views and query keys
+│       ├── shared/               # API/SSE clients, design system, Zustand fine-grained stores
+│       └── generated/            # 208 /api/v1 types auto-exported from Rust via ts-rs
+├── clients/
+│   ├── desktop/                  # Windows/Linux zero-WebView pure Rust (Zed GPUI + gpui-kit) client
+│   └── android/                  # Android / HarmonyOS 4.2 zero-WebView Kotlin Jetpack Compose client
+├── src/                          # Transitional legacy SillyTavern frontend (mounted at /legacy)
+├── default/                      # First-run scaffold (default characters, presets, themes, config template)
+├── resources/                    # Assets shipped with the binary (Claude tokenizer)
+├── scripts/                      # Engineering guards, ts-rs export/drift checks, /api/v1 smoke and packaging scripts
+├── tests/                        # Contract tests and Blackjack statusbar fixture test
+└── docs/                         # Architecture, API v1 spec, React handbook, statusbar runtime, rewrite plan
 ```
 
-The backend is a Cargo workspace following Clean Architecture — source dependencies may only point inwards
-(enforced by `scripts/check-rust-crate-boundaries.mjs`):
+The 12 backend crates depend strictly outside-in (enforced by `scripts/check-rust-crate-boundaries.mjs`):
 
-| crate | Responsibility |
+| Crate | Responsibility |
 | --- | --- |
-| `rusttavern` | axum HTTP server host, command dispatch layer and composition root |
-| `tt-application` | use cases, services, policy orchestration |
-| `tt-domain` | domain models, value objects, domain errors, pure rules |
-| `tt-contracts` | cross-crate DTOs, events, payloads, host-resource contracts |
-| `tt-ports` | repository / gateway / runtime traits |
-| `tt-adapter-http` | shared HTTP client pool / profiles |
-| `tt-adapter-provider-http` | LLM, SD, Translate, TTS, provider metadata |
-| `tt-adapter-tokenization` | tokenizer |
-| `tt-adapter-storage-core` | `DataDirectory`, base filesystem and base storage |
-| `tt-adapter-storage-userdata` | character cards, world info, agent workspace/profile, Skills |
-| `tt-adapter-media` | avatars, backgrounds, user media, host resources |
-| `tt-adapter-extension` | third-party extension discovery, install, update, branch switching |
-| `tt-adapter-sync` | LAN Sync, TT-Sync v2 runtime and sync jobs |
-| `tt-adapter-archive` | data archive import/export |
-
-Request path: `frontend/extension → same-origin fetch → src/host/main/interceptors.js → routes →
-host-bridge.js → POST /__tt/invoke/{command} → presentation command → tt-application service →
-tt-ports trait → tt-adapter-*`.
+| `rusttavern` | axum HTTP server host, `/api/v1` REST/SSE facade, `ts-rs` binding export, static frontend hosting, and composition root |
+| `tt-application` | Use-case services (regex, rendering, macros, world info, prompt assembly, generation state machine, Slash commands, chats/characters/settings) |
+| `tt-domain` | Domain models, pure macro engine, regex/world-info rules, value objects, and domain errors |
+| `tt-contracts` | Cross-crate DTOs, events, and host resource contracts |
+| `tt-ports` | repository / provider / rendering / generation_control abstract ports |
+| `tt-adapter-http` | Shared HTTP client pool and timeout policy |
+| `tt-adapter-provider-http` | Custom four-format (OpenAI / Claude / Google / Custom) LLM streaming and model-list adapter |
+| `tt-adapter-render` | `comrak` + `ammonia` Markdown rendering and HTML sanitization adapter |
+| `tt-adapter-tokenization` | Claude tokenizer approximate counting adapter |
+| `tt-adapter-storage-core` | `DataDirectory`, base filesystem, and atomic chat-header storage |
+| `tt-adapter-storage-userdata` | Character cards, world info, presets, personas, and settings storage |
+| `tt-adapter-media` | Avatars, backgrounds, user media, and host resources |
 
 ## Documentation
 
-The docs tree is layered by **purpose** (architecture / extension API / contracts / current state / history). Full index: **[docs/README.md](docs/README.md)**. Common entry points:
+- [`docs/api/v1.md`](docs/api/v1.md) — full `/api/v1` REST & SSE interface contract
+- [`docs/frontend/handbook/REACT.md`](docs/frontend/handbook/REACT.md) — React 19 frontend stack and FSD hard boundaries
+- [`docs/frontend/statusbar-runtime/README.md`](docs/frontend/statusbar-runtime/README.md) — same-origin sandbox-free iframe statusbar runtime spec
+- [`docs/plan/native-clients.md`](docs/plan/native-clients.md) — Windows pure Rust (Zed GPUI) + Android / HarmonyOS 4.2 zero-WebView client architecture
+- [`docs/plan/rewrite.md`](docs/plan/rewrite.md) — rewrite master plan and phase decision records
+- [`CHANGELOG.md`](CHANGELOG.md) — version evolution and Git commit changelog
+- [`docs/README.md`](docs/README.md) — full documentation index
 
-- [docs/architecture/ProjectStructure.md](docs/architecture/ProjectStructure.md) — directory-by-directory map of what lives where and what calls it
-- [docs/architecture/TechStack.md](docs/architecture/TechStack.md) — tech stack and engineering guards
-- [docs/architecture/BackendStructure.md](docs/architecture/BackendStructure.md) — backend Clean Architecture and crate boundaries
-- [docs/architecture/FrontendGuide.md](docs/architecture/FrontendGuide.md) — frontend architecture and extension guide
-- [docs/architecture/FrontendHostContract.md](docs/architecture/FrontendHostContract.md) — host-layer contract
-- [docs/api/README.md](docs/api/README.md) — `window.__RUSTTAVERN__.api.*` extension API reference
-- [docs/contracts/](docs/contracts/) — long-lived cross-module contracts (provider state, character identity, host-resource caching, …)
-- [docs/state/](docs/state/) — current implementation snapshots per module
-- [docs/history/](docs/history/) — completed migration and implementation records (archive)
+## License and Acknowledgements
 
-## License and credits
-
-Built on top of [SillyTavern](https://github.com/SillyTavern/SillyTavern). Released under
-[AGPL-3.0](LICENSE) (the same license family as SillyTavern).
+Built on [SillyTavern](https://github.com/SillyTavern/SillyTavern). Released under [AGPL-3.0](LICENSE) (the same license family as SillyTavern).
