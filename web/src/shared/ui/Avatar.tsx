@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { cn } from '@/shared/lib/cn';
 
 export type AvatarSize = 'sm' | 'md' | 'lg';
@@ -19,15 +20,22 @@ export interface AvatarProps {
 /** Circular avatar; `alt=""` because the name always sits next to it. */
 export function Avatar({ name, src, size = 'md', className }: AvatarProps) {
   const { box, px } = SIZE[size];
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   return (
     <span className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-brand font-semibold text-white', box, className)}>
       <span aria-hidden="true">{Array.from(name)[0] ?? '?'}</span>
-      {src ? (
+      {src && !failed ? (
         <img
           src={src}
           alt=""
           width={px}
           height={px}
+          onError={() => setFailed(true)}
           className="absolute inset-0 size-full object-cover"
           loading="lazy"
           decoding="async"

@@ -17,7 +17,13 @@ export function SegmentedNav({
   className?: string;
 }) {
   return (
-    <nav aria-label={label} className={cn('inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-surface p-1', className)}>
+    <nav
+      aria-label={label}
+      className={cn(
+        'inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-surface p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        className,
+      )}
+    >
       {items.map((item) => (
         <a
           key={item.href}

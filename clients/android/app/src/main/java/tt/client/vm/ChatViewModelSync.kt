@@ -2,8 +2,6 @@ package tt.client.vm
 
 import android.os.SystemClock
 import tt.client.data.LanDiscovery
-import tt.client.data.events
-import tt.client.data.stream
 import tt.client.data.submitToolResult
 import tt.client.model.AUTO_REACTION_DELAY_MS
 import tt.client.model.BUILTIN_TOOL_NAMES

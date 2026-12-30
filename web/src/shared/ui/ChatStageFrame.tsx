@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { useRef } from 'react';
-import { PortraitArt } from './PortraitArt';
 import { StageTopBar } from './chat-stage/StageTopBar';
 import { StageComposer, type StageComposerExtras } from './chat-stage/StageComposer';
 import { StageChips, type StageAction } from './chat-stage/StageChips';
@@ -70,7 +69,7 @@ export function ChatStageFrame({
         {backgroundUrl ? (
           <img src={backgroundUrl} alt="" decoding="async" fetchPriority="high" />
         ) : (
-          <PortraitArt hue={262} className="absolute inset-0" />
+          <div className="stage-backdrop-ambient" />
         )}
       </div>
       <div className="stage-vignette" aria-hidden="true" />
