@@ -377,6 +377,75 @@ function toPosixPath(value) {
     return String(value).replace(/\\/g, '/');
 }
 
+function parseCargoManifestDependencies(manifestText) {
+    const dependencies = [];
+    const lines = manifestText.split(/\r?\n/);
+    let currentKind = null;
+    let currentTarget = null;
+
+    for (const rawLine of lines) {
+        const line = rawLine.replace(/#.*$/, '').trim();
+        if (!line) continue;
+
+        const sectionMatch = line.match(/^\[([^\]]+)\]$/);
+        if (sectionMatch) {
+            const header = sectionMatch[1].trim();
+            if (header === 'dependencies') {
+                currentKind = null;
+                currentTarget = null;
+            } else if (header === 'dev-dependencies') {
+                currentKind = 'dev';
+                currentTarget = null;
+            } else if (header === 'build-dependencies') {
+                currentKind = 'build';
+                currentTarget = null;
+            } else {
+                const targetMatch = header.match(/^target\.(.+)\.(dependencies|dev-dependencies|build-dependencies)$/);
+                if (targetMatch) {
+                    currentTarget = targetMatch[1];
+                    currentKind = targetMatch[2] === 'dependencies'
+                        ? null
+                        : targetMatch[2].replace('-dependencies', '');
+                } else {
+                    currentKind = '__skip__';
+                    currentTarget = null;
+                }
+            }
+            continue;
+        }
+
+        if (currentKind === '__skip__') continue;
+        const depMatch = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
+        if (!depMatch) continue;
+
+        const key = depMatch[1];
+        const rhs = depMatch[2];
+        const packageMatch = rhs.match(/\bpackage\s*=\s*"([^"]+)"/);
+        const name = packageMatch ? packageMatch[1] : key;
+        const optional = /\boptional\s*=\s*true\b/.test(rhs);
+        dependencies.push({
+            name,
+            kind: currentKind,
+            optional,
+            target: currentTarget,
+        });
+    }
+
+    return dependencies;
+}
+
+async function loadWorkspaceMetadataFromToml() {
+    const packages = [];
+    for (const config of CRATES) {
+        const text = await fs.readFile(config.manifest, 'utf8');
+        packages.push({
+            name: config.name,
+            dependencies: parseCargoManifestDependencies(text),
+        });
+    }
+    return { packages };
+}
+
 function loadWorkspaceMetadata() {
     const result = spawnSync('cargo', [
         'metadata',
@@ -389,6 +458,12 @@ function loadWorkspaceMetadata() {
         cwd: REPO_ROOT,
         encoding: 'utf8',
     });
+
+    if (result.error?.code === 'ENOENT') {
+        const err = new Error('cargo executable not found');
+        err.code = 'ENOENT';
+        throw err;
+    }
 
     if (result.status !== 0) {
         throw new Error(`cargo metadata failed:\n${result.stderr || result.stdout || result.error?.message}`);
@@ -687,21 +762,22 @@ async function collectSoftTelemetry({ strictApiIo, violations }) {
 
 async function main() {
     const args = new Set(process.argv.slice(2));
-    const sourceOnly = args.has('--source-only');
+    const requireCargo = args.has('--require-cargo');
     const strictApiIo = !args.has('--allow-api-io');
 
     let metadata = null;
     let cargoAvailable = true;
 
-    if (sourceOnly) {
-        try {
-            metadata = loadWorkspaceMetadata();
-        } catch {
-            cargoAvailable = false;
-            console.log('[notice] cargo not installed locally; skipped cargo metadata/tree (run via colab-build)');
-        }
-    } else {
+    try {
         metadata = loadWorkspaceMetadata();
+    } catch (error) {
+        if (error?.code === 'ENOENT' && !requireCargo) {
+            cargoAvailable = false;
+            metadata = await loadWorkspaceMetadataFromToml();
+            console.log('[notice] cargo not installed locally; verified direct dependencies via static Cargo.toml fallback (run via colab-verify/CI for transitive cargo tree)');
+        } else {
+            throw error;
+        }
     }
 
     const violations = [];
