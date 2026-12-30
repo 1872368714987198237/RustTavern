@@ -66,7 +66,7 @@ function BackupPreviewPanel({ backupId }: { backupId: string }) {
   );
 }
 
-export interface BackupRowProps {
+interface BackupRowProps {
   item: BackupItem;
   expanded: boolean;
   restoring: boolean;

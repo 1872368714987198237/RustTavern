@@ -4,7 +4,7 @@ import { matchesInspectorQuery } from '../../model/promptInspect';
 import { SnippetBlock, StateBadge } from './InspectorBits';
 import { InspectorPanel } from './InspectorTabs';
 
-export interface EntryListProps<T extends InspectorEntry> {
+interface EntryListProps<T extends InspectorEntry> {
   /** `aria-label` of the list. */
   label: string;
   entries: readonly T[];

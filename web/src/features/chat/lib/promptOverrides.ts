@@ -8,7 +8,7 @@
 import { array, boolean, object, safeParse, string } from 'zod/mini';
 import type { ChatMetadata } from '@/entities/chat';
 
-export interface PromptOverrideEntry {
+interface PromptOverrideEntry {
   identifier: string;
   enabled: boolean;
 }
@@ -41,7 +41,7 @@ export function readPromptOverrides(metadata: ChatMetadata | undefined): PromptO
 }
 
 /** Returns a copy of metadata with `prompt_overrides` replaced. */
-export function writePromptOverrides(
+function writePromptOverrides(
   metadata: ChatMetadata | undefined,
   overrides: readonly PromptOverrideEntry[],
 ): ChatMetadata {

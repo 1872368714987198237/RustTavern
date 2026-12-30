@@ -71,7 +71,7 @@ function JsonNode({ name, value, depth, defaultOpen }: JsonNodeProps) {
   );
 }
 
-export interface JsonTreeProps {
+interface JsonTreeProps {
   value: unknown;
   name?: string;
   defaultOpen?: boolean;

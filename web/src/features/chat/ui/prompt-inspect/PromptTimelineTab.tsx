@@ -5,7 +5,7 @@ import { matchesInspectorQuery } from '../../model/promptInspect';
 import { InspectorCard, MONO, RoleBadge } from './InspectorBits';
 import { InspectorPanel } from './InspectorTabs';
 
-export interface PromptTimelineTabProps {
+interface PromptTimelineTabProps {
   messages: readonly AssembledPromptMessage[];
   query: string;
 }

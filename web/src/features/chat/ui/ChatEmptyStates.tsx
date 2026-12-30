@@ -3,7 +3,7 @@ import { Button, EmptyState, Spinner } from '@/shared/ui';
 import { errorMessage } from '../api';
 import { NewAssistantTopicButton } from './NewAssistantTopicButton';
 
-export interface ChatEmptyStatesProps {
+interface ChatEmptyStatesProps {
   character: string | null;
   activeFileName: string | null;
   listPending: boolean;

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { GitBranch, Play, Plus, RotateCcw, ScrollText, UserRound } from 'lucide-react';
 
-export interface ChatQuickActionsProps {
+interface ChatQuickActionsProps {
   busy: boolean;
   hasCharacter: boolean;
   hasChat: boolean;

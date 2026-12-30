@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { Pill } from '@/shared/ui/Pill';
 
-export interface InspectorHeaderProps {
+interface InspectorHeaderProps {
   totalTokens: number;
   budgetLeft: number;
   maxContext: number;

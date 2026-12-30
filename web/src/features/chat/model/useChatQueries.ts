@@ -70,7 +70,7 @@ export function useChatDetails(
   });
 }
 
-export interface RenderMessageOptions {
+interface RenderMessageOptions {
   character?: string | null;
   chat?: string | null;
   index: number;
@@ -110,7 +110,7 @@ export function useRenderedMessage(options: RenderMessageOptions) {
   });
 }
 
-export interface CreateChatVariables {
+interface CreateChatVariables {
   character: string;
   userName?: string;
   greeting?: string;
@@ -135,7 +135,7 @@ export function useCreateChat() {
   });
 }
 
-export interface SaveChatVariables {
+interface SaveChatVariables {
   character: string;
   fileName: string;
   chat: ChatDetail;
@@ -189,7 +189,7 @@ export function useDeleteChat() {
   });
 }
 
-export interface PromptAssembleOptions {
+interface PromptAssembleOptions {
   character: string | null | undefined;
   chat: string | null | undefined;
   userName?: string | null;

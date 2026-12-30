@@ -4,9 +4,9 @@
  */
 import { chatDisplayName } from '@/entities/chat';
 
-export const ASSISTANT_NAME = '助手';
-export const ASSISTANT_AVATAR = '__assistant__.png';
-export const ASSISTANT_FILE_STEM = '__assistant__';
+const ASSISTANT_NAME = '助手';
+const ASSISTANT_AVATAR = '__assistant__.png';
+const ASSISTANT_FILE_STEM = '__assistant__';
 
 const RUSTTAVERN_NAMESPACE = 'rusttavern';
 const TOPIC_TITLE_KEY = 'topic_title';

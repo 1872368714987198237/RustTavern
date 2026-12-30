@@ -15,7 +15,7 @@ import { handleToolCallFrame } from './streamToolHandler';
 import type { DelegatedToolHandler } from './generationStreamTypes';
 import { chatKeys } from './useChatQueries';
 
-export interface ConsumeGenerationOptions {
+interface ConsumeGenerationOptions {
   readOnly?: boolean;
   onDelegatedToolCall?: DelegatedToolHandler;
 }

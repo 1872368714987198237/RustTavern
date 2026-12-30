@@ -2,7 +2,7 @@ import { Drawer } from '@/shared/ui';
 import { ChatSidebarList } from './ChatSidebarList';
 import { PromptInspectDrawer } from './PromptInspectDrawer';
 
-export interface ChatWorkspaceDrawersProps {
+interface ChatWorkspaceDrawersProps {
   character: string | null;
   activeFileName: string | null;
   userName: string | null;

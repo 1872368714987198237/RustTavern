@@ -4,7 +4,7 @@
  */
 import type { CommandSpec } from '@/generated';
 
-export interface SlashTrigger {
+interface SlashTrigger {
   /** Text typed after `/` up to the caret. */
   query: string;
 }
@@ -75,13 +75,7 @@ export function commandArgs(command: CommandSpec): string {
   return parts.join(' ');
 }
 
-/** Full usage line: `/<name>` plus required/optional argument placeholders. */
-export function commandUsage(command: CommandSpec): string {
-  const args = commandArgs(command);
-  return args ? `/${command.name} ${args}` : `/${command.name}`;
-}
-
-export interface SlashCompletionResult {
+interface SlashCompletionResult {
   value: string;
   cursor: number;
 }

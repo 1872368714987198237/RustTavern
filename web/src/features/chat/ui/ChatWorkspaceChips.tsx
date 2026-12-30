@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChatQuickActions } from './ChatQuickActions';
 
-export interface ChatWorkspaceChipsProps {
+interface ChatWorkspaceChipsProps {
   busy: boolean;
   character: string | null;
   activeFileName: string | null;

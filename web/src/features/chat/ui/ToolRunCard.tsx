@@ -14,7 +14,7 @@ export interface ToolRunCardProps {
   className?: string;
 }
 
-export function isDiceRollData(data: unknown): data is DiceRollView {
+function isDiceRollData(data: unknown): data is DiceRollView {
   return (
     isRecord(data) &&
     Array.isArray(data.terms) &&

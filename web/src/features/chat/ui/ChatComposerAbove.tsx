@@ -4,7 +4,7 @@ import { AttachmentTray } from './AttachmentTray';
 import { QuickRepliesBar, type QuickReplySetData } from './QuickRepliesBar';
 import { SlashAutocomplete } from './SlashAutocomplete';
 
-export interface ChatComposerAboveProps {
+interface ChatComposerAboveProps {
   eventQueueBar?: ReactNode;
   composer: ChatComposerState;
   quickReplySets?: readonly QuickReplySetData[];

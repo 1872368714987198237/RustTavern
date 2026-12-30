@@ -10,7 +10,7 @@ import type mermaid from 'mermaid';
 import type { MermaidConfig } from 'mermaid';
 import { detectLanguage } from './codeHighlight';
 
-export interface MermaidSetupOptions {
+interface MermaidSetupOptions {
   copy: (text: string) => void;
 }
 

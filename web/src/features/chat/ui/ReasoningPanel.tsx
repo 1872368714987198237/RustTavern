@@ -1,6 +1,6 @@
 import { cn } from '@/shared/lib/cn';
 
-export interface ReasoningPanelProps {
+interface ReasoningPanelProps {
   reasoning: string;
   open?: boolean;
   className?: string;

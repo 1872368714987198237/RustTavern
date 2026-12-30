@@ -4,7 +4,7 @@ import type { InspectorWorldEntry } from '../../model/promptInspect';
 import { EntryList } from './EntryList';
 import { FilterChip, InspectorPanel } from './InspectorTabs';
 
-export interface PromptWorldInfoTabProps {
+interface PromptWorldInfoTabProps {
   entries: readonly InspectorWorldEntry[];
   query: string;
 }

@@ -4,7 +4,7 @@ import { Button } from '@/shared/ui/Button';
 import { EmptyState } from '@/shared/ui/EmptyState';
 import { copyText } from '../../lib/copyText';
 
-export interface PromptRawPayloadTabProps {
+interface PromptRawPayloadTabProps {
   /** The sanitized body sent to OpenAI / Claude / Gemini. */
   payload: unknown;
   /** `wire_payload_preview` is absent (older backend). */

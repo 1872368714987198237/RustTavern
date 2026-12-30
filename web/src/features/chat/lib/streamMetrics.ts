@@ -10,7 +10,7 @@ export interface StreamMetrics {
   tokensPerSec: number | null;
 }
 
-export interface ComputeStreamMetricsInput {
+interface ComputeStreamMetricsInput {
   startedAt: number;
   firstTokenAt: number | null;
   finishedAt: number;
