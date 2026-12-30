@@ -2,7 +2,7 @@
 
 本文档说明 RustTavern Rust 后端的 **Clean Architecture 原则、workspace crate 边界、依赖方向和代码落点**。
 
-它不是 API 命令清单，也不是专题实现百科。具体 API 参考 `docs/api/`，当前实现快照参考 `docs/state/`，前端宿主契约参考 `docs/architecture/FrontendHostContract.md`。
+它不是 API 命令清单，也不是专题实现百科。具体 API 参考 `docs/api/v1.md`，当前实现快照参考 `docs/state/`，React 前端结构参考 `docs/frontend/REACT.md`。
 
 ## 1. 最高约束：Clean Architecture
 
@@ -71,11 +71,11 @@ workspace 根目录是 `Cargo.toml`，默认 member 是 `crates/rusttavern`。
 | `tt-ports` | repository / gateway / runtime trait、Host Resource opened-source port |
 | `tt-application` | 用例服务、业务编排、任务协调、policy 执行 |
 | `tt-adapter-http` | 共享 HTTP client pool/profile/helper |
-| `tt-adapter-provider-http` | LLM、SD、Translate、TTS、provider metadata 的 HTTP repository |
+| `tt-adapter-provider-http` | LLM（OpenAI Compatible / Responses / Claude / Gemini）与 provider metadata 的 HTTP repository |
 | `tt-adapter-tokenization` | tokenizer concrete repository |
-| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统 helper、chat/settings/user/theme/secret/quick reply/prompt cache/asset/llm connection/pi-extension store |
-| `tt-adapter-storage-userdata` | character、world info、agent workspace、agent profile、skill local package store、PNG card metadata |
-| `tt-adapter-media` | avatar/background/user media/image metadata、browser-visible host resource file store |
+| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统 helper、chat/settings/secret/quick reply/prompt cache/backup/pi-extension store |
+| `tt-adapter-storage-userdata` | character、world info、PNG card metadata |
+| `tt-adapter-media` | avatar/thumbnail/browser-visible host resource file store |
 
 ## 4. 依赖方向
 
@@ -217,8 +217,8 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 当前实践：
 
 - `tt-adapter-storage-core` 只承载基础 data root 能力和较底层的文件系统 helper。它不是“所有文件仓储”的新大桶。
-- `tt-adapter-storage-userdata` 承载长期用户数据仓储，例如角色卡、世界书、Agent workspace/profile、Skill package。它关心 data root / user data 语义，而不是泛泛的“文件”。
-- `tt-adapter-media` 承载浏览器可见的 avatar/background/user media 资源契约。
+- `tt-adapter-storage-userdata` 承载长期用户数据仓储（角色卡、PNG card metadata、世界书）。
+- `tt-adapter-media` 承载浏览器可见的 avatar、缩略图缓存与 host resource 静态资源契约。
 - `tt-adapter-provider-http` 和 `tt-adapter-tokenization` 可以复用 `tt-adapter-http`，但 provider 规则不能下沉到通用 HTTP helper。
 
 如果一个新 adapter 只是为了两个调用点提前抽象，先不要建 crate。等它有明确 bounded context、独立依赖成本或稳定变化原因时再拆。
@@ -246,9 +246,9 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 | 新 service/adapter 装配 | `rusttavern/src/app/composition` | 显式构造，避免 DI 容器或自动注册魔法 |
 | 需要 HTTP server / platform API | `rusttavern/src/server`、`app` 或 `infrastructure` | 不下沉到 adapter |
 | data root/default-user 的基础文件仓储 | `tt-adapter-storage-core` | chat/settings/user/theme/secret 等基础存储 |
-| 角色卡、世界书、Agent workspace/profile、Skill package | `tt-adapter-storage-userdata` | skill 是 local package store，不是普通 JSON repo |
-| avatar/background/user media/host resource 文件读取 | `tt-adapter-media` | 保持浏览器资源契约 |
-| LLM/SD/Translate/TTS/provider metadata HTTP | `tt-adapter-provider-http` | 复用 `tt-adapter-http` |
+| 角色卡、PNG card metadata、世界书 | `tt-adapter-storage-userdata` | 保持 SillyTavern V2/V3 卡片与世界书原位兼容 |
+| avatar / 缩略图 / host resource 文件读取 | `tt-adapter-media` | 保持浏览器资源与 Range/缓存契约 |
+| LLM 与 provider metadata HTTP | `tt-adapter-provider-http` | 复用 `tt-adapter-http` |
 | 通用 HTTP pool/profile/helper | `tt-adapter-http` | 不放 provider 业务规则 |
 
 ## 10. 添加后端能力的最小流程
@@ -256,8 +256,8 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 新增能力时，先从契约和变化原因出发，再决定文件位置：
 
 1. 判断这是上游兼容行为，还是 RustTavern 新能力。
-2. 上游兼容行为保持 `/api/*`、资源路径、stream 和事件语义。
-3. 新能力优先走 `window.__RUSTTAVERN__.api.*`。
+2. 上游磁盘与资源兼容行为保持 ST 原位文件布局与 host resource 语义。
+3. 新能力统一走 `/api/v1/*` REST / SSE 契约并经 `ts-rs` 导出类型至 `web/src/generated/`。
 4. 如有新业务概念，先放 `tt-domain`。
 5. 如有外部 IO 或持久化边界，在 `tt-ports` 定义最小 trait。
 6. 在 `tt-application` 写 service/use case。
@@ -296,9 +296,10 @@ RustTavern 私有状态放在 `_tauritavern` 下，例如 agent workspace、agen
 
 | 主题 | 文档 |
 | --- | --- |
-| 前端 Host ABI、请求拦截、资源契约 | `docs/architecture/FrontendHostContract.md` |
-| 前端集成结构 | `docs/architecture/FrontendGuide.md` |
-| 扩展作者 API | `docs/api/README.md` |
+| 顶层目录与请求链路 | `docs/architecture/ProjectStructure.md` |
+| React 19 前端 FSD 架构 | `docs/frontend/REACT.md` |
+| 状态栏 JS-Slash-Runner 运行时 | `docs/frontend/statusbar-runtime/README.md` |
+| `/api/v1` 86 条路由契约 | `docs/api/v1.md` |
 | Chat payload（完整历史、原子提交、只读分页） | `docs/contracts/ChatPayload.md` |
 | 媒体 Range / browser resource contract | `docs/contracts/MediaAssetContract.md` |
 | Logging / Dev observability | `docs/state/LoggingObservability.md` |

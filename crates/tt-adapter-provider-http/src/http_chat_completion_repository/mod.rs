@@ -199,6 +199,7 @@ impl HttpChatCompletionRepository {
         );
         DomainError::upstream_failure(failure)
     }
+}
 
 fn payload_contains_cache_control(value: &Value) -> bool {
     match value {

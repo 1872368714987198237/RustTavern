@@ -139,7 +139,7 @@ export function PersonasPanel() {
         <form onSubmit={(event) => void handleSaveDescription(event)} className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="persona-description" className="text-xs font-medium text-fg-muted">
-              人设设定描述
+              人设描述
             </label>
             <Button
               type="submit"

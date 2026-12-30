@@ -5,10 +5,11 @@ use super::FileChatRepository;
 mod cache;
 mod metadata;
 mod parse;
+mod stats;
 #[cfg(test)]
 mod tests;
 
-pub(super) use cache::{FileSignature, SearchFingerprint, SummaryCache, SummaryCacheEntry};
+pub(super) use cache::{FileSignature, SummaryCache};
 pub(super) use metadata::ChatFileDescriptor;
 
 impl FileChatRepository {

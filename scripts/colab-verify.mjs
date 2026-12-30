@@ -102,7 +102,7 @@ function runGitPullMode(o) {
     for (let attempt = 1; attempt <= o.retries + 1; attempt += 1) {
         console.log(`[colab-verify] remote git-pull run (attempt ${attempt}/${o.retries + 1})...`);
         code = execRemoteBash(o.session, bashCmd);
-        if (code === 0) return;
+        if (code === 0 || code === 101) break;
         if (attempt <= o.retries) {
             console.warn(`[colab-verify] attempt ${attempt} exited ${code}; ensuring VM is up & retrying...`);
             run('colab-build', ['up', '-s', o.session], { allowFailure: true });

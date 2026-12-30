@@ -140,14 +140,14 @@ pub fn mask_secret_value(value: &str) -> String {
 }
 
 pub(super) struct ConnectionSync {
-    format: String,
-    url: String,
-    model: String,
-    reverse_proxy: Option<String>,
-    secret_id: Option<String>,
-    reasoning_effort: Option<String>,
-    show_thoughts: Option<bool>,
-    preset: Option<String>,
+    pub(super) format: String,
+    pub(super) url: String,
+    pub(super) model: String,
+    pub(super) reverse_proxy: Option<String>,
+    pub(super) secret_id: Option<String>,
+    pub(super) reasoning_effort: Option<String>,
+    pub(super) show_thoughts: Option<bool>,
+    pub(super) preset: Option<String>,
 }
 
 impl ConnectionSync {
