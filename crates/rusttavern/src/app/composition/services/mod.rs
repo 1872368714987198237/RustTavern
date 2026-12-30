@@ -4,15 +4,18 @@ use crate::app::context::AppContext;
 use crate::app::{AppServices, StartupProfile};
 use tt_adapter_storage_core::file_system::DataDirectory;
 use tt_application::services::avatar_service::AvatarService;
+use tt_application::services::backup_service::BackupService;
 use tt_application::services::character_service::CharacterService;
 use tt_application::services::chat_completion_service::ChatCompletionService;
 use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_application::services::chat_payload_commit_service::ChatPayloadCommitService;
 use tt_application::services::chat_service::ChatService;
+use tt_application::services::connection_profile_service::ConnectionProfileService;
 use tt_application::services::content_service::ContentService;
 use tt_application::services::generation::GenerationService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::message_renderer::MessageRenderer;
+use tt_application::services::pi_extension_service::PiExtensionService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::{BasicMacroExpander, RegexService};
 use tt_application::services::quick_reply_service::QuickReplyService;
@@ -120,11 +123,29 @@ pub(super) async fn build(
         .with_characters(character_service.clone()),
     );
 
+    let backup_service = Arc::new(BackupService::new(
+        repositories.backup_store.clone(),
+        chat_service.clone(),
+        character_service.clone(),
+        settings_service.clone(),
+        chat_payload_commit_service.clone(),
+    ));
+    let pi_extension_service = Arc::new(PiExtensionService::new(
+        repositories.pi_extension_store.clone(),
+    ));
+    let connection_profile_service = Arc::new(ConnectionProfileService::new(
+        settings_service.clone(),
+        secret_service.clone(),
+        chat_completion_service.clone(),
+    ));
+
     Ok(AppServices {
+        backup_service,
         character_service,
         chat_service,
         chat_history_coordinator,
         chat_payload_commit_service,
+        connection_profile_service,
         settings_service,
         slash_command_service,
         secret_service,
@@ -132,6 +153,7 @@ pub(super) async fn build(
         generation_service,
         avatar_service,
         group_service,
+        pi_extension_service,
         preset_service,
         quick_reply_service,
         chat_completion_service,

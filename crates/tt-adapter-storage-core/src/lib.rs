@@ -8,8 +8,10 @@ pub mod sillytavern_sorting;
 
 pub use file_system::DataDirectory;
 pub use {
+    repositories::FileBackupStore,
     repositories::FileChatRepository,
     repositories::FileGroupRepository,
+    repositories::FilePiExtensionStore,
     repositories::FilePromptCacheRepository,
     repositories::FileQuickReplyRepository,
     repositories::FileSecretRepository,

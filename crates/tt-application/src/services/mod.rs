@@ -1,7 +1,9 @@
 // Application services
 pub mod avatar_service;
+pub mod backup_service;
 pub mod bundled_template_service;
 pub mod character_service;
+pub mod chat_api_helpers;
 pub mod chat_completion_service;
 mod chat_file_validation;
 pub mod chat_history_coordinator;
@@ -9,14 +11,18 @@ pub mod chat_payload_commit_service;
 pub mod chat_recall_service;
 pub mod chat_service;
 pub mod chat_state_service;
+pub mod cherry_import;
+pub mod connection_profile_service;
 pub mod content_service;
 pub mod generation;
 pub mod group_service;
 mod hashing;
 pub mod host_resource_service;
+pub mod interactive_cards;
 pub mod macro_service;
 pub mod message_renderer;
 pub mod native_regex_service;
+pub mod pi_extension_service;
 pub mod pi_tools;
 pub mod preset_service;
 pub mod quick_reply_service;

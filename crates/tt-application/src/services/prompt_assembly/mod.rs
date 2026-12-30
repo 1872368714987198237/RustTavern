@@ -7,9 +7,11 @@
 //! Text-completion APIs (instruct and context templates) are not served.
 
 pub mod attachment;
+pub mod breakdown;
 pub mod budget;
 pub mod build;
 pub mod collection;
+pub mod inspect;
 pub mod settings;
 
 pub use attachment::{

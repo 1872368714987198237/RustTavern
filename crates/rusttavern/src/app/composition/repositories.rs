@@ -8,8 +8,10 @@ use tt_adapter_media::FileAvatarRepository;
 use tt_adapter_provider_http::HttpChatCompletionRepository;
 use {
     tt_adapter_storage_core::DataDirectory,
+    tt_adapter_storage_core::FileBackupStore,
     tt_adapter_storage_core::FileChatRepository,
     tt_adapter_storage_core::FileGroupRepository,
+    tt_adapter_storage_core::FilePiExtensionStore,
     tt_adapter_storage_core::FilePromptCacheRepository,
     tt_adapter_storage_core::FileQuickReplyRepository,
     tt_adapter_storage_core::FileSecretRepository,
@@ -21,6 +23,8 @@ use tt_adapter_storage_userdata::FileWorldInfoRepository;
 use tt_adapter_tokenization::MiktikTokenizerRepository;
 use tt_domain::errors::DomainError;
 use tt_domain::models::settings::ChatBackupSettings;
+use tt_ports::backup_store::BackupStore;
+use tt_ports::pi_extension_store::PiExtensionStore;
 use tt_ports::repositories::avatar_repository::AvatarRepository;
 use tt_ports::repositories::character_repository::CharacterRepository;
 use tt_ports::repositories::chat_completion_repository::ChatCompletionRepository;
@@ -53,6 +57,8 @@ pub(in crate::app::composition) struct AppRepositories {
     pub(in crate::app::composition) secret_repository: Arc<dyn SecretRepository>,
     pub(in crate::app::composition) content_repository: Arc<dyn ContentRepository>,
     pub(in crate::app::composition) avatar_repository: Arc<dyn AvatarRepository>,
+    pub(in crate::app::composition) backup_store: Arc<dyn BackupStore>,
+    pub(in crate::app::composition) pi_extension_store: Arc<dyn PiExtensionStore>,
     pub(in crate::app::composition) group_repository: Arc<dyn GroupRepository>,
     pub(in crate::app::composition) preset_repository: Arc<dyn PresetRepository>,
     pub(in crate::app::composition) quick_reply_repository: Arc<dyn QuickReplyRepository>,
@@ -149,6 +155,10 @@ pub(super) async fn build(
     let world_info_repository: Arc<dyn WorldInfoRepository> = Arc::new(
         FileWorldInfoRepository::new(data_directory.default_user().join("worlds")),
     );
+    let backup_store: Arc<dyn BackupStore> =
+        Arc::new(FileBackupStore::new(default_user_dir.clone()));
+    let pi_extension_store: Arc<dyn PiExtensionStore> =
+        Arc::new(FilePiExtensionStore::new(data_root.clone()));
 
     Ok(AppRepositories {
         character_repository,
@@ -161,6 +171,8 @@ pub(super) async fn build(
         secret_repository,
         content_repository,
         avatar_repository,
+        backup_store,
+        pi_extension_store,
         group_repository,
         preset_repository,
         quick_reply_repository,

@@ -8,15 +8,18 @@ use crate::app::host_handles::HostHandles;
 use crate::infrastructure::paths::RuntimePaths;
 use crate::server::api::sync_events::{RESOURCE_EVENT_CAPACITY, ResourceChangeEvent};
 use tt_application::services::avatar_service::AvatarService;
+use tt_application::services::backup_service::BackupService;
 use tt_application::services::character_service::CharacterService;
 use tt_application::services::chat_completion_service::ChatCompletionService;
 use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_application::services::chat_payload_commit_service::ChatPayloadCommitService;
 use tt_application::services::chat_service::ChatService;
+use tt_application::services::connection_profile_service::ConnectionProfileService;
 use tt_application::services::content_service::ContentService;
 use tt_application::services::generation::GenerationService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::message_renderer::MessageRenderer;
+use tt_application::services::pi_extension_service::PiExtensionService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::RegexService;
 use tt_application::services::quick_reply_service::QuickReplyService;
@@ -56,11 +59,15 @@ impl AppLifecycle {
 
 pub(crate) struct AppServices {
     pub(crate) avatar_service: Arc<AvatarService>,
+    #[allow(dead_code)]
+    pub(crate) backup_service: Arc<BackupService>,
     pub(crate) character_service: Arc<CharacterService>,
     pub(crate) chat_completion_service: Arc<ChatCompletionService>,
     pub(crate) chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     pub(crate) chat_payload_commit_service: Arc<ChatPayloadCommitService>,
     pub(crate) chat_service: Arc<ChatService>,
+    #[allow(dead_code)]
+    pub(crate) connection_profile_service: Arc<ConnectionProfileService>,
     pub(crate) content_service: Arc<ContentService>,
     /// The generation state machine behind `/api/v1/generation/*`.
     pub(crate) generation_service: Arc<GenerationService>,
@@ -70,6 +77,8 @@ pub(crate) struct AppServices {
     pub(crate) regex_service: Arc<RegexService>,
     /// Stored message to display HTML: display rules, Markdown, sanitising.
     pub(crate) message_renderer: Arc<MessageRenderer>,
+    #[allow(dead_code)]
+    pub(crate) pi_extension_service: Arc<PiExtensionService>,
     pub(crate) preset_service: Arc<PresetService>,
     pub(crate) quick_reply_service: Arc<QuickReplyService>,
     pub(crate) secret_service: Arc<SecretService>,
