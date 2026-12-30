@@ -9,15 +9,6 @@ use crate::sse::SseMessage;
 
 use super::*;
 
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::mpsc;
-
-    use serde_json::json;
-
-    use super::*;
-
     #[test]
     fn connection_normalizes_the_base_and_builds_basic_auth() {
         let anonymous = Connection {
