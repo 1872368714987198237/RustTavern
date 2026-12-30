@@ -67,7 +67,16 @@ test('the facade is merged before the /api catch-all and covered by the CSRF rul
 });
 
 test('the smoke script exercises every data route of the reference', () => {
-    const smoke = read('scripts/api-v1-smoke.mjs').replace(/\$\{[^}]*\}/g, '{}');
+    const smokeDir = path.join(REPO_ROOT, 'scripts/smoke');
+    const smoke = [
+        read('scripts/api-v1-smoke.mjs'),
+        ...fs
+            .readdirSync(smokeDir)
+            .filter((name) => name.endsWith('.mjs'))
+            .map((name) => read(path.join('scripts/smoke', name))),
+    ]
+        .join('\n')
+        .replace(/\$\{[^}]*\}/g, '{}');
     for (const route of routesFromDoc()) {
         if (route.path.endsWith('/events') || route.path.endsWith('/stream/{stream_id}') || route.path.endsWith('/health')) {
             continue;
