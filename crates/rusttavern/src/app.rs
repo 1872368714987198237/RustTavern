@@ -6,18 +6,15 @@ use crate::infrastructure::paths::RuntimePaths;
 use crate::server::router::AppStateSlot;
 
 pub mod backend_errors;
-mod backend_readiness;
 pub(crate) mod composition;
 pub(crate) mod context;
 #[cfg(test)]
 mod contract_tests;
-pub mod dev_observability;
 pub(crate) mod events;
 pub(crate) mod host_handles;
 mod startup_profile;
 mod state;
 
-pub(crate) use backend_readiness::BackendReadiness;
 pub(crate) use startup_profile::StartupProfile;
 pub(crate) use state::AppServices;
 pub use state::AppState;
@@ -28,7 +25,6 @@ pub fn spawn_initialization(
     app_state_slot: Arc<AppStateSlot>,
     runtime_paths: RuntimePaths,
     startup_profile: StartupProfile,
-    backend_readiness: Arc<BackendReadiness>,
 ) {
     tokio::spawn(async move {
         match AppState::new(
@@ -48,7 +44,6 @@ pub fn spawn_initialization(
                     .await
                 {
                     let message = format!("Failed to initialize default content: {error}");
-                    backend_readiness.mark_failed(message.clone());
                     tracing::error!(
                         target: crate::observability_targets::USER_VISIBLE_ERROR,
                         "{message}",
@@ -59,7 +54,6 @@ pub fn spawn_initialization(
                 tracing::debug!("Successfully initialized default content");
 
                 app_state_slot.set(Ok(state.clone()));
-                backend_readiness.mark_ready();
 
                 state
                     .services
@@ -76,7 +70,6 @@ pub fn spawn_initialization(
             }
             Err(error) => {
                 let message = format!("Failed to initialize application state: {}", error);
-                backend_readiness.mark_failed(message.clone());
                 tracing::error!(
                     target: crate::observability_targets::USER_VISIBLE_ERROR,
                     "{message}",

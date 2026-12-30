@@ -1,15 +1,10 @@
 //! HTTP router assembly.
 //!
 //! Route layout:
-//! - `/api/v1/*` — REST façade of the new frontend (`server::api`)
-//! - `POST /__tt/invoke/{command}` — generic command dispatch
-//! - `GET  /__tt/stream/{stream_id}` — SSE command stream
-//! - `GET  /__tt/events` — SSE global event stream
-//! - `GET  /__tt/file?path=...` — validated file access (`convertFileSrc`)
-//! - `GET  /__tt/health` — liveness probe
+//! - `/api/v1/*` — REST & SSE façade (`server::api`)
+//! - `/api/{*path}` — JSON 404 for unknown API paths
 //! - Host resource routes → `HostResourceService`
-//! - `/legacy` + `/legacy/{*path}` → legacy SillyTavern UI
-//! - Everything else → static files from the primary web root
+//! - Everything else → static files from the React web root (`web/dist`)
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,35 +13,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path as AxumPath, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderValue, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
 use crate::app::AppState;
 use crate::app::events::EventBus;
-use crate::presentation::errors::CommandError;
-use crate::server::dispatch::CommandRegistry;
+use crate::server::api::ApiError;
 use crate::server::security::SecurityState;
 use crate::server::stream::StreamRegistry;
 use tt_application::services::host_resource_service::HostResourceService;
 
-/// Upper bound for an invoke request body. Chat save frames are 4 MiB
-/// (about 5.3 MiB after base64), upload chunks are 512 KiB, and a 27 MB
-/// base64 image fits within 64 MiB with room to spare. The old 512 MiB limit
-/// allowed a single request to exhaust a 1 GB machine.
-const MAX_INVOKE_BODY_BYTES: u64 = 64 * 1024 * 1024;
-
-/// State for the legacy UI sub-router mounted under `/legacy`.
-struct LegacyWebState {
-    root: PathBuf,
-}
-
 /// Shared router state.
 pub struct ServerState {
     pub events: Arc<EventBus>,
-    pub registry: Arc<CommandRegistry>,
     pub app_state: Arc<AppStateSlot>,
     pub host_resources: Arc<HostResourceService>,
     pub streams: Arc<StreamRegistry>,
@@ -54,19 +35,18 @@ pub struct ServerState {
     /// terminate their connections so `axum::serve` can finish draining.
     pub shutdown: tokio::sync::watch::Sender<bool>,
     pub web_root: PathBuf,
-    /// Canonical data root; `GET /__tt/file` only serves paths inside it (or
-    /// the upload staging root).
+    /// Canonical data root used by API handlers that store data alongside user files.
     pub data_root: PathBuf,
 }
 
-/// Holds the AppState once backend initialization completes. Commands invoked
+/// Holds the AppState once backend initialization completes. Requests arriving
 /// before that point wait for initialization; a failed initialization resolves
-/// every pending command with an error.
+/// pending requests with `503 backend_unavailable`.
 pub struct AppStateSlot {
     inner: tokio::sync::watch::Sender<Option<Result<Arc<AppState>, String>>>,
 }
 
-/// How long a command waits for backend initialization before failing fast.
+/// How long an API request waits for backend initialization before failing fast.
 const INIT_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl AppStateSlot {
@@ -79,22 +59,22 @@ impl AppStateSlot {
         self.inner.send_replace(Some(value));
     }
 
-    pub async fn get(&self) -> Result<Arc<AppState>, CommandError> {
+    pub async fn get(&self) -> Result<Arc<AppState>, ApiError> {
         let mut receiver = self.inner.subscribe();
         let wait = tokio::time::timeout(INIT_WAIT_TIMEOUT, async {
             loop {
                 match receiver.borrow_and_update().clone() {
                     Some(Ok(state)) => return Ok(state),
                     Some(Err(message)) => {
-                        return Err(CommandError::InternalServerError(format!(
+                        return Err(ApiError::backend_unavailable(format!(
                             "Backend initialization failed: {message}"
                         )));
                     }
                     None => {}
                 }
                 if receiver.changed().await.is_err() {
-                    return Err(CommandError::InternalServerError(
-                        "Backend initialization channel closed".to_string(),
+                    return Err(ApiError::backend_unavailable(
+                        "Backend initialization channel closed",
                     ));
                 }
             }
@@ -102,28 +82,16 @@ impl AppStateSlot {
         .await;
         match wait {
             Ok(result) => result,
-            Err(_) => Err(CommandError::InternalServerError(
-                "Backend initialization timed out".to_string(),
+            Err(_) => Err(ApiError::backend_unavailable(
+                "Backend initialization timed out",
             )),
         }
     }
 }
 
-// Retained for callers (including tests) that mount the primary web root at
-// `/` without a separate legacy root under `/legacy`.
-#[allow(dead_code)]
+/// Build the HTTP router serving `/api/v1/*`, host resources, and the static
+/// React frontend bundle.
 pub fn build_router(state: Arc<ServerState>, security: Arc<SecurityState>) -> Router {
-    let legacy_web_root = state.web_root.clone();
-    build_router_with_legacy(state, security, legacy_web_root)
-}
-
-/// Build the router with a primary web root (`state.web_root`, served at `/`)
-/// and a separate legacy web root served under `/legacy`.
-pub fn build_router_with_legacy(
-    state: Arc<ServerState>,
-    security: Arc<SecurityState>,
-    legacy_web_root: PathBuf,
-) -> Router {
     let host_resource_routes = Router::new()
         .route("/thumbnail", axum::routing::get(serve_host_resource_any))
         .route("/characters/{*path}", axum::routing::get(serve_host_resource_any))
@@ -148,26 +116,7 @@ pub fn build_router_with_legacy(
         .route("/css/user.css", axum::routing::get(serve_host_resource_any))
         .with_state(state.host_resources.clone());
 
-    let legacy_routes = Router::new()
-        .route("/legacy", axum::routing::get(redirect_legacy_root))
-        .route("/legacy/", axum::routing::get(legacy_index))
-        .route("/legacy/{*path}", axum::routing::get(legacy_asset))
-        .with_state(Arc::new(LegacyWebState {
-            root: legacy_web_root,
-        }));
-
     Router::new()
-        .route(
-            "/__tt/invoke/{command}",
-            axum::routing::post(invoke_command),
-        )
-        .route("/__tt/events", axum::routing::get(events_sse_handler))
-        .route(
-            "/__tt/stream/{stream_id}",
-            axum::routing::get(stream_sse_handler),
-        )
-        .route("/__tt/health", axum::routing::get(health))
-        .route("/__tt/file", axum::routing::get(serve_tt_file))
         // The façade is merged before the `/api/{*path}` catch-all so its
         // literal routes win over the wildcard.
         .merge(
@@ -176,7 +125,6 @@ pub fn build_router_with_legacy(
         )
         .route("/api/{*path}", axum::routing::any(api_route_not_found))
         .merge(host_resource_routes)
-        .merge(legacy_routes)
         .fallback(static_files)
         // Security chain: IP whitelist -> CSRF header -> Basic auth + session
         // cookie. Applied to every route including the static fallback.
@@ -187,141 +135,11 @@ pub fn build_router_with_legacy(
         .with_state(state)
 }
 
-async fn events_sse_handler(State(state): State<Arc<ServerState>>) -> Response {
-    crate::server::events::events_sse(axum::extract::State(state)).await
-}
-
-async fn stream_sse_handler(
-    State(state): State<Arc<ServerState>>,
-    AxumPath(stream_id): AxumPath<String>,
-) -> Response {
-    crate::server::events::stream_sse(axum::extract::State(state), AxumPath(stream_id)).await
-}
-
 async fn serve_host_resource_any(
     State(host_resources): State<Arc<HostResourceService>>,
     request: Request<Body>,
 ) -> Response {
     crate::server::host_resources::serve_host_resource(State(host_resources), request).await
-}
-
-async fn health() -> &'static str {
-    "ok"
-}
-
-async fn invoke_command(
-    State(state): State<Arc<ServerState>>,
-    AxumPath(command): AxumPath<String>,
-    request: Request<Body>,
-) -> Response {
-    // Content-Length pre-check: reject oversized bodies before buffering
-    // anything. Chunked requests without a Content-Length are still capped by
-    // the `to_bytes` limit below.
-    if let Some(content_length) = request.headers().get(header::CONTENT_LENGTH)
-        && let Some(length) = content_length
-            .to_str()
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-        && length > MAX_INVOKE_BODY_BYTES
-    {
-        return payload_too_large_response(&command);
-    }
-
-    let body_bytes =
-        match axum::body::to_bytes(request.into_body(), MAX_INVOKE_BODY_BYTES as usize).await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let message = error.to_string();
-            if error.into_inner().is::<http_body_util::LengthLimitError>() {
-                return payload_too_large_response(&command);
-            }
-            tracing::warn!("Failed to read invoke body for {command}: {message}");
-            return command_error_response(&CommandError::BadRequest(
-                "Failed to read invoke body".to_string(),
-            ));
-        }
-    };
-
-    let args: serde_json::Value = if body_bytes.is_empty() {
-        serde_json::Value::Null
-    } else {
-        match serde_json::from_slice(&body_bytes) {
-            Ok(value) => value,
-            Err(error) => {
-                return command_error_response(&CommandError::BadRequest(format!(
-                    "Invalid invoke arguments: {error}"
-                )));
-            }
-        }
-    };
-
-    let app_state = match state.app_state.get().await {
-        Ok(app_state) => app_state,
-        Err(error) => return command_error_response(&error),
-    };
-
-    match state.registry.invoke(&command, app_state, &args).await {
-        Ok(value) => json_response(StatusCode::OK, value),
-        Err(error) => command_error_response(&error),
-    }
-}
-
-/// 413 response for invoke bodies over [`MAX_INVOKE_BODY_BYTES`]. Uses the
-/// same JSON error shape as `command_error_response` so frontend error
-/// normalization keeps working.
-fn payload_too_large_response(command: &str) -> Response {
-    tracing::warn!("Invoke body for {command} exceeds the size limit");
-    Response::builder()
-        .status(StatusCode::PAYLOAD_TOO_LARGE)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            serde_json::json!({"BadRequest": "Invoke body too large"}).to_string(),
-        ))
-        .unwrap_or_else(|_| StatusCode::PAYLOAD_TOO_LARGE.into_response())
-}
-
-pub fn command_error_response(error: &CommandError) -> Response {
-    let status = command_error_status(error);
-    // Match the legacy Tauri error contract: the body is the serialized
-    // CommandError (e.g. `{"BadRequest":"..."}` or `{"UpstreamFailure":{...}}`),
-    // which the frontend error normalization understands.
-    let body = serde_json::to_vec(error).unwrap_or_else(|_| {
-        serde_json::json!({"InternalServerError": "Failed to serialize error"})
-            .to_string()
-            .into_bytes()
-    });
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .unwrap_or_else(|builder_error| {
-            tracing::error!("Failed to build error response: {builder_error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        })
-}
-
-fn command_error_status(error: &CommandError) -> StatusCode {
-    match error {
-        CommandError::BadRequest(_) => StatusCode::BAD_REQUEST,
-        CommandError::Conflict(_) => StatusCode::CONFLICT,
-        CommandError::NotFound(_) => StatusCode::NOT_FOUND,
-        CommandError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
-        CommandError::Cancelled(_) => StatusCode::BAD_REQUEST,
-        CommandError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
-        CommandError::UpstreamFailure(_) => StatusCode::BAD_GATEWAY,
-        CommandError::InternalServerError(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-fn json_response(status: StatusCode, body: Vec<u8>) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .unwrap_or_else(|error| {
-            tracing::error!("Failed to build JSON response: {error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        })
 }
 
 /// Smallest JSON body worth gzipping on the API façade.
@@ -487,25 +305,6 @@ async fn static_files(State(state): State<Arc<ServerState>>, request: Request<Bo
     serve_static_file(&state.web_root, request, relative).await
 }
 
-async fn redirect_legacy_root() -> axum::response::Redirect {
-    axum::response::Redirect::permanent("/legacy/")
-}
-
-async fn legacy_index(
-    State(legacy): State<Arc<LegacyWebState>>,
-    request: Request<Body>,
-) -> Response {
-    serve_static_file(&legacy.root, request, "index.html".to_string()).await
-}
-
-async fn legacy_asset(
-    State(legacy): State<Arc<LegacyWebState>>,
-    AxumPath(relative): AxumPath<String>,
-    request: Request<Body>,
-) -> Response {
-    serve_static_file(&legacy.root, request, relative).await
-}
-
 /// Serves a static file from `root` with SPA index.html fallback.
 async fn serve_static_file(root: &Path, request: Request<Body>, relative: String) -> Response {
     if request.method() != Method::GET && request.method() != Method::HEAD {
@@ -561,22 +360,12 @@ async fn serve_static_file(root: &Path, request: Request<Body>, relative: String
     StatusCode::NOT_FOUND.into_response()
 }
 
-/// `/api/*` is served entirely by the frontend fetch interceptor
-/// (`src/host/main/routes/`), which rewrites those calls into
-/// `POST /__tt/invoke/{command}`. A request that reaches the server means the
-/// interceptor has no route for it, so answer with the command-error shape the
-/// frontend already normalizes instead of letting the static fallback reply
-/// `200 text/html`.
+/// Answer unknown `/api/*` requests with a structured JSON 404 rather than
+/// falling through to the SPA `index.html` fallback.
 async fn api_route_not_found(request: Request<Body>) -> Response {
     let path = request.uri().path().to_string();
-    tracing::warn!(
-        "Unhandled {} {path}: no frontend interceptor route (server has no /api surface)",
-        request.method()
-    );
-    command_error_response(&CommandError::NotFound(format!(
-        "No API route: {} {path}",
-        request.method()
-    )))
+    tracing::warn!("Unhandled {} {path}: no matching /api/v1 route", request.method());
+    ApiError::not_found(format!("No API route: {} {path}", request.method())).into_response()
 }
 
 /// Metadata for `path` when it is a regular file.
@@ -970,56 +759,6 @@ fn percent_decode_path(value: &str) -> String {
         .into_owned()
 }
 
-#[derive(Debug, Deserialize)]
-struct TtFileQuery {
-    path: String,
-}
-
-/// GET /__tt/file?path=... — validated file access for `convertFileSrc`.
-/// Only files inside the data root (or the upload staging root) are served.
-/// Supports Last-Modified conditional requests (304) and single-range byte
-/// serving, like the static file path.
-async fn serve_tt_file(
-    State(state): State<Arc<ServerState>>,
-    Query(query): Query<TtFileQuery>,
-    request: axum::extract::Request,
-) -> Response {
-    let canonical = match crate::server::paths::validate_server_path(
-        &query.path,
-        &state.data_root,
-    )
-    .await
-    {
-        Ok(path) => path,
-        Err(error) => return command_error_response(&error),
-    };
-
-    let Some(metadata) = file_metadata(&canonical).await else {
-        return command_error_response(&CommandError::NotFound(format!(
-            "File not found: {}",
-            canonical.display()
-        )));
-    };
-
-    // Reuse the shared conditional/range/stream implementation; the only
-    // difference is that 404s carry the command error shape.
-    let head_only = request.method() == Method::HEAD;
-    let if_modified_since = request_header(&request, header::IF_MODIFIED_SINCE);
-    let range_header = request_header(&request, header::RANGE);
-    serve_file(
-        canonical,
-        metadata,
-        head_only,
-        if_modified_since,
-        range_header,
-        // `/__tt/file` serves user data through `convertFileSrc`: those bytes are
-        // consumed verbatim (and ranged), so they stay identity.
-        false,
-        None,
-    )
-    .await
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -1034,8 +773,8 @@ mod tests {
     };
 
     use super::{
-        AppStateSlot, ServerState, build_router_with_legacy, looks_like_asset_path,
-        parse_single_range, resolve_under_root,
+        AppStateSlot, ServerState, build_router, looks_like_asset_path, parse_single_range,
+        resolve_under_root,
     };
     use crate::server::config::SecurityConfig;
     use crate::server::security::{SecurityPolicy, SecurityState, SessionStore};
@@ -1055,7 +794,6 @@ mod tests {
     fn test_server_state(web_root: PathBuf) -> Arc<ServerState> {
         Arc::new(ServerState {
             events: Arc::new(crate::app::events::EventBus::new()),
-            registry: Arc::new(crate::server::dispatch::CommandRegistry::new()),
             app_state: AppStateSlot::new(),
             host_resources: Arc::new(
                 tt_application::services::host_resource_service::HostResourceService::new(
@@ -1100,15 +838,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serves_react_at_root_and_legacy_under_legacy_prefix() {
+    async fn serves_react_spa_and_rejects_traversal_or_unknown_api_routes() {
         let base = std::env::temp_dir().join(format!(
             "rusttavern-router-web-serving-{}",
             uuid::Uuid::new_v4()
         ));
         let web_root = base.join("web").join("dist");
-        let legacy_web_root = base.join("src");
         std::fs::create_dir_all(web_root.join("_app")).expect("create web root");
-        std::fs::create_dir_all(&legacy_web_root).expect("create legacy root");
         std::fs::write(
             web_root.join("index.html"),
             "<div id=\"root\">react-shell</div>",
@@ -1119,23 +855,9 @@ mod tests {
             "console.log('react-bundle');",
         )
         .expect("write react bundle");
-        std::fs::write(
-            legacy_web_root.join("index.html"),
-            "<html>legacy-shell</html>",
-        )
-        .expect("write legacy index");
-        std::fs::write(
-            legacy_web_root.join("app.js"),
-            "console.log('legacy-app');",
-        )
-        .expect("write legacy app");
         std::fs::write(base.join("secret"), "top-secret").expect("write secret");
 
-        let app = build_router_with_legacy(
-            test_server_state(web_root),
-            allow_all_security(),
-            legacy_web_root,
-        );
+        let app = build_router(test_server_state(web_root), allow_all_security());
 
         let response = get(&app, "/").await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -1145,34 +867,20 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert!(body_text(response).await.contains("react-bundle"));
 
-        let response = get(&app, "/legacy").await;
-        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::LOCATION)
-                .and_then(|value| value.to_str().ok()),
-            Some("/legacy/")
-        );
-
-        let response = get(&app, "/legacy/").await;
+        let response = get(&app, "/studio/deep/link").await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(body_text(response).await.contains("legacy-shell"));
+        assert!(body_text(response).await.contains("react-shell"));
 
-        let response = get(&app, "/legacy/app.js").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(body_text(response).await.contains("legacy-app"));
-
-        let response = get(&app, "/legacy/deep/link").await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert!(body_text(response).await.contains("legacy-shell"));
-
-        let response = get(&app, "/legacy/..%2Fsecret").await;
+        let response = get(&app, "/..%2F..%2Fsecret").await;
         assert!(response.status().is_client_error());
         assert!(!body_text(response).await.contains("top-secret"));
 
-        let response = get(&app, "/__tt/health").await;
+        let response = get(&app, "/api/v1/health").await;
         assert_eq!(response.status(), StatusCode::OK);
+
+        let response = get(&app, "/api/v1/does-not-exist").await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(body_text(response).await.contains("\"code\":\"not_found\""));
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -1,7 +1,6 @@
 mod app;
 mod infrastructure;
 mod observability_targets;
-mod presentation;
 mod product;
 mod server;
 

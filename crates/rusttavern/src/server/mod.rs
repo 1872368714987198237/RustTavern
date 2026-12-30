@@ -1,19 +1,16 @@
 //! HTTP server host: config -> runtime paths -> observability -> AppState -> axum router -> serve.
 //!
-//! This module replaces the Tauri shell (`app::host`) as the composition
-//! entry point. The frontend is served statically; commands are dispatched
-//! through `POST /__tt/invoke/{command}`; events stream through
-//! `GET /__tt/events` (SSE).
+//! Serves the React SPA (`web/dist`) statically, host resources, and the
+//! `/api/v1` REST + SSE façade.
 
-pub mod config;
 pub mod api;
-pub mod dispatch;
+pub mod config;
 pub mod events;
 pub mod host_resources;
 pub mod router;
 pub mod security;
-pub mod paths;
 pub mod stream;
+pub mod web_resources;
 
 use std::sync::Arc;
 
@@ -22,13 +19,12 @@ use clap::Parser;
 use crate::app::context::AppContext;
 use crate::app::events::EventBus;
 use crate::app::host_handles::HostHandles;
-use crate::app::{BackendReadiness, StartupProfile, spawn_initialization};
+use crate::app::{StartupProfile, spawn_initialization};
 use crate::infrastructure::logging::{devtools, llm_api_logs, tracing_runtime};
-use crate::presentation::web_resources::WebResourceServices;
 use crate::server::config::{CliOverrides, ServerConfig};
 use crate::server::router::{AppStateSlot, ServerState};
+use crate::server::web_resources::WebResourceServices;
 use tt_adapter_http::HttpClientPool;
-use tt_application::services::runtime_paths_service::RuntimePathsService;
 
 /// CLI entry point.
 #[derive(Debug, Parser)]
@@ -46,7 +42,7 @@ struct Cli {
     /// Config file path (default: <exe dir>/config.yaml)
     #[arg(long)]
     config: Option<std::path::PathBuf>,
-    /// Resources root override (contains default/ and src/scripts/templates/)
+    /// Resources root override (contains default/)
     #[arg(long)]
     resources: Option<std::path::PathBuf>,
     /// Primary web root override (contains the new frontend's index.html)
@@ -135,12 +131,11 @@ async fn run_server(
     //    before AppState so startup diagnostics are captured.
     let events = Arc::new(EventBus::new());
     let http_client_pool = Arc::new(HttpClientPool::new(crate::product::USER_AGENT));
-    let backend_log_store = Arc::new(devtools::BackendLogStore::new(events.clone()));
+    let backend_log_store = Arc::new(devtools::BackendLogStore::new());
     let backend_error_hub = Arc::new(crate::app::backend_errors::BackendErrorHub::new(
         events.clone(),
     ));
     let llm_api_log_store = Arc::new(llm_api_logs::LlmApiLogStore::new(
-        events.clone(),
         runtime_paths.log_root.clone(),
     ));
     let tracing_guard = tracing_runtime::init_tracing(
@@ -161,9 +156,8 @@ async fn run_server(
     }
 
     tracing::info!(
-        "Serving primary web root {} (legacy UI at {})",
-        config.web_root.display(),
-        config.legacy_web_root.display()
+        "Serving web root {}",
+        config.web_root.display()
     );
 
     // Purge stale logs before tracing opens new appenders. Failure is
@@ -183,26 +177,10 @@ async fn run_server(
         .map_err(|error| format!("Failed to apply request proxy settings: {error}"))?;
     llm_api_log_store.apply_settings(startup_profile.rusttavern_settings.dev.effective_llm_api_keep());
 
-    // 4. Host-bound resource services (host resources + user media + templates).
+    // 4. Host-bound resource services.
     let web_resources = WebResourceServices::install(&runtime_paths, &config, &startup_profile)?;
 
-    // 5. Managed handles shared with commands and composition.
-    let dev_observability = Arc::new(crate::app::dev_observability::DevObservabilityHub::new(
-        runtime_paths.clone(),
-        backend_log_store.clone(),
-        llm_api_log_store.clone(),
-    ));
-
-    let runtime_paths_service = Arc::new(RuntimePathsService::new(
-        tt_ports::runtime_paths::RuntimePathsSnapshot {
-            mode: tt_ports::runtime_paths::RuntimeModeInfo::Standard,
-            app_root: runtime_paths.app_root.clone(),
-            data_root: runtime_paths.data_root.clone(),
-        },
-        Arc::new(crate::infrastructure::runtime_paths_config_store::FilesystemRuntimePathConfigStore),
-    ));
-
-    let backend_readiness = Arc::new(BackendReadiness::new());
+    // 5. Managed handles shared with API routes and composition.
     let streams = crate::server::stream::StreamRegistry::new();
     let canonical_data_root = canonical_data_root(&runtime_paths.data_root);
 
@@ -213,19 +191,10 @@ async fn run_server(
     });
 
     let host_handles = HostHandles {
-        backend_errors: backend_error_hub.clone(),
-        backend_readiness: backend_readiness.clone(),
-        observability: dev_observability.clone(),
-        host_resources: web_resources.host_resources.clone(),
-        user_media: web_resources.user_media_service.clone(),
-        runtime_paths: runtime_paths_service,
-        templates: web_resources.bundled_templates.clone(),
-        resources: web_resources.resources.clone(),
-        streams: streams.clone(),
         data_root: canonical_data_root.clone(),
     };
 
-    // 6. AppState initialization (async; commands wait on the slot).
+    // 6. AppState initialization (async; API routes wait on the slot).
     let app_state_slot = AppStateSlot::new();
     spawn_initialization(
         app_context,
@@ -233,24 +202,19 @@ async fn run_server(
         app_state_slot.clone(),
         runtime_paths,
         startup_profile,
-        backend_readiness,
     );
 
-    // 7. Command registry.
-    let registry = Arc::new(crate::presentation::commands::registry::build_registry());
-
-    // 8. Security state (whitelist + auth + sessions).
+    // 7. Security state (whitelist + auth + sessions).
     let security = Arc::new(crate::server::security::SecurityState {
         policy: crate::server::security::SecurityPolicy::from_config(&config.security)
             .expect("security policy validated before startup"),
         sessions: crate::server::security::SessionStore::new(),
     });
 
-    // 9. Serve.
+    // 8. Serve.
     let (shutdown_tx, _) = tokio::sync::watch::channel(false);
     let server_state = Arc::new(ServerState {
         events: events.clone(),
-        registry,
         app_state: app_state_slot,
         host_resources: web_resources.host_resources.clone(),
         streams,
@@ -286,11 +250,7 @@ async fn run_server(
         open_browser(&config);
     }
 
-    let app = crate::server::router::build_router_with_legacy(
-        server_state,
-        security,
-        config.legacy_web_root.clone(),
-    );
+    let app = crate::server::router::build_router(server_state, security);
 
     axum::serve(
         listener,

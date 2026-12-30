@@ -39,15 +39,13 @@ futures-util = "0.3"
 reqwest = { workspace = true, features = ["http2", "json", "rustls", "socks", "stream"] }
 base64 = "0.22"
 bytes = "1"
-# Same feature as `zip` already enables, so flate2 is not rebuilt in a second
-# configuration: gzip-encoding for static frontend assets.
+# Gzip-encoding for static frontend assets and `/api/v1` JSON responses.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 rand = { workspace = true }
 uuid = { workspace = true }
 async-trait = "0.1"
 url = "2.4"
 percent-encoding = "2"
-zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mime_guess = "2.0.5"
 dunce = "1"
 http = "1"

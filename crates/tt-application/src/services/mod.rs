@@ -1,6 +1,5 @@
 // Application services
 pub mod avatar_service;
-pub mod background_service;
 pub mod bundled_template_service;
 pub mod character_service;
 pub mod chat_completion_service;
@@ -12,7 +11,6 @@ pub mod chat_service;
 pub mod chat_state_service;
 pub mod content_service;
 pub mod generation;
-pub mod group_chat_service;
 pub mod group_service;
 mod hashing;
 pub mod host_resource_service;
@@ -29,9 +27,7 @@ pub mod secret_service;
 mod settings_repair;
 pub mod settings_service;
 pub mod slash_command;
-pub mod theme_service;
 pub mod tokenization_service;
-pub mod user_directory_service;
 pub mod user_media_service;
 pub mod world_info_activation;
 pub mod world_info_service;

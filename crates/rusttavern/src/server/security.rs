@@ -5,14 +5,13 @@
 //! 1. IP whitelist — peer outside the allowed CIDRs is rejected with 403.
 //!    Entries may be a single IP, a CIDR range, or an upstream-style wildcard
 //!    (`192.168.1.*`).
-//! 2. CSRF header check — `/__tt/invoke/*`, `/__tt/stream/*`, every
-//!    state-changing `/api/v1/*` request and `/api/v1/stream/*` require the
-//!    `x-tt-invoke` header (same-origin fetch sets it; cross-site forms
-//!    cannot).
+//! 2. CSRF header check — every state-changing `/api/v1/*` request and
+//!    `/api/v1/stream/*` require the `x-tt-invoke` header (same-origin fetch
+//!    sets it; cross-site forms cannot).
 //! 3. Authentication — `authMode: basic` requires a valid session cookie or
 //!    `Authorization: Basic` credentials; a successful Basic login issues a
 //!    session cookie (HttpOnly + SameSite=Strict) on the response.
-//! 4. `/__tt/health` is exempt from authentication (whitelist still applies).
+//! 4. `/api/v1/health` is exempt from authentication (whitelist still applies).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -386,16 +385,16 @@ pub async fn auth_middleware(
 
     let path = request.uri().path();
 
-    // 2. CSRF header for state-changing endpoints (invoke writes, streams
-    //    subscribe, `/api/v1` writes). GET-only endpoints without side effects
-    //    (events, files, static assets) are exempt: cross-site requests cannot
-    //    attach the SameSite=Strict cookie anyway.
+    // 2. CSRF header for state-changing `/api/v1` endpoints and stream
+    //    subscriptions. GET-only endpoints without side effects (events,
+    //    static assets) are exempt: cross-site requests cannot attach the
+    //    SameSite=Strict cookie anyway.
     if is_csrf_protected(request.method(), path) && request.headers().get(CSRF_HEADER).is_none() {
         return StatusCode::FORBIDDEN.into_response();
     }
 
     // 3. Authentication (health endpoint is exempt).
-    if security.policy.auth_mode == AuthMode::Basic && path != "/__tt/health" {
+    if security.policy.auth_mode == AuthMode::Basic && path != "/api/v1/health" {
         let headers = request.headers();
         if let Some(token) = parse_cookie(headers, SESSION_COOKIE_NAME)
             && security.sessions.validate(&token)
@@ -422,9 +421,6 @@ pub async fn auth_middleware(
 }
 
 fn is_csrf_protected(method: &Method, path: &str) -> bool {
-    if path.starts_with("/__tt/invoke/") || path.starts_with("/__tt/stream/") {
-        return true;
-    }
     if path.starts_with("/api/v1/stream/") {
         return true;
     }
@@ -510,9 +506,9 @@ mod tests {
 
     fn test_router(security: Arc<SecurityState>) -> axum::Router {
         axum::Router::new()
-            .route("/__tt/invoke/ping", axum::routing::post(|| async { "pong" }))
-            .route("/__tt/health", axum::routing::get(|| async { "ok" }))
-            .route("/__tt/file", axum::routing::get(|| async { "file" }))
+            .route("/api/v1/ping", axum::routing::post(|| async { "pong" }))
+            .route("/api/v1/health", axum::routing::get(|| async { "ok" }))
+            .route("/api/v1/characters", axum::routing::get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(
                 security,
                 auth_middleware,
@@ -766,7 +762,6 @@ mod tests {
             auto_open_browser: false,
             resources_root: std::path::PathBuf::from("resources"),
             web_root: std::path::PathBuf::from("web"),
-            legacy_web_root: std::path::PathBuf::from("src"),
             security: SecurityConfig::default(),
         }
     }
@@ -798,7 +793,7 @@ mod tests {
         let response = test_router(security)
             .oneshot(request_with_peer(
                 "GET",
-                "/__tt/health",
+                "/api/v1/health",
                 ([192, 168, 1, 5], 9999).into(),
             ))
             .await
@@ -812,7 +807,7 @@ mod tests {
         let response = test_router(security)
             .oneshot(request_with_peer(
                 "GET",
-                "/__tt/health",
+                "/api/v1/health",
                 ([127, 0, 0, 1], 1234).into(),
             ))
             .await
@@ -826,7 +821,7 @@ mod tests {
         let response = test_router(security)
             .oneshot(request_with_peer(
                 "GET",
-                "/__tt/file",
+                "/api/v1/characters",
                 ([127, 0, 0, 1], 1234).into(),
             ))
             .await
@@ -850,7 +845,7 @@ mod tests {
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Basic {encoded}")).unwrap(),
         );
-        let mut request = request_with_peer("GET", "/__tt/file", ([127, 0, 0, 1], 1234).into());
+        let mut request = request_with_peer("GET", "/api/v1/characters", ([127, 0, 0, 1], 1234).into());
         *request.headers_mut() = headers;
 
         let response = test_router(security)
@@ -879,7 +874,7 @@ mod tests {
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Basic {encoded}")).unwrap(),
         );
-        let mut request = request_with_peer("GET", "/__tt/file", ([127, 0, 0, 1], 1234).into());
+        let mut request = request_with_peer("GET", "/api/v1/characters", ([127, 0, 0, 1], 1234).into());
         *request.headers_mut() = headers;
 
         let response = test_router(security)
@@ -899,7 +894,7 @@ mod tests {
             header::COOKIE,
             HeaderValue::from_str(&format!("tt_session={token}")).unwrap(),
         );
-        let mut request = request_with_peer("GET", "/__tt/file", ([127, 0, 0, 1], 1234).into());
+        let mut request = request_with_peer("GET", "/api/v1/characters", ([127, 0, 0, 1], 1234).into());
         *request.headers_mut() = headers;
 
         let response = test_router(security.clone())
@@ -915,7 +910,7 @@ mod tests {
         let response = test_router(security.clone())
             .oneshot(request_with_peer(
                 "POST",
-                "/__tt/invoke/ping",
+                "/api/v1/ping",
                 ([127, 0, 0, 1], 1234).into(),
             ))
             .await
@@ -925,7 +920,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(CSRF_HEADER, HeaderValue::from_static("1"));
         let mut request =
-            request_with_peer("POST", "/__tt/invoke/ping", ([127, 0, 0, 1], 1234).into());
+            request_with_peer("POST", "/api/v1/ping", ([127, 0, 0, 1], 1234).into());
         *request.headers_mut() = headers;
         let response = test_router(security.clone())
             .oneshot(request)
@@ -940,7 +935,7 @@ mod tests {
         let response = test_router(security)
             .oneshot(request_with_peer(
                 "GET",
-                "/__tt/file",
+                "/api/v1/characters",
                 ([127, 0, 0, 1], 1234).into(),
             ))
             .await
@@ -970,7 +965,7 @@ mod tests {
             header::COOKIE,
             HeaderValue::from_str(&format!("tt_session={token}")).unwrap(),
         );
-        let mut request = request_with_peer("GET", "/__tt/file", ([127, 0, 0, 1], 1234).into());
+        let mut request = request_with_peer("GET", "/api/v1/characters", ([127, 0, 0, 1], 1234).into());
         *request.headers_mut() = headers;
 
         let response = test_router(security.clone())
@@ -992,13 +987,6 @@ mod tests {
     }
 
     // `/api/v1`: reads are open, writes and stream subscriptions need the header.
-    #[test]
-    fn legacy_endpoints_keep_their_rule() {
-        assert!(is_csrf_protected(&Method::POST, "/__tt/invoke/get_version"));
-        assert!(is_csrf_protected(&Method::GET, "/__tt/stream/abc"));
-        assert!(!is_csrf_protected(&Method::GET, "/__tt/events"));
-    }
-
     #[test]
     fn api_v1_reads_are_open_and_writes_are_protected() {
         assert!(!is_csrf_protected(&Method::GET, "/api/v1/characters"));

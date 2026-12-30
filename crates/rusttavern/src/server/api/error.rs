@@ -2,18 +2,15 @@
 //!
 //! Every failure is answered as
 //! `{"error": {"code": "<stable code>", "message": "<text>"}}` with the
-//! matching HTTP status. The `{"BadRequest": "..."}` shape of `/__tt/invoke`
-//! belongs to the legacy frontend and is not reused here.
+//! matching HTTP status.
 
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Serialize;
 use ts_rs::TS;
 use tt_application::errors::ApplicationError;
 use tt_domain::errors::DomainError;
-
-use crate::presentation::errors::CommandError;
 
 /// A failure that is ready to be put on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,41 +91,63 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<CommandError> for ApiError {
-    fn from(error: CommandError) -> Self {
+impl From<ApplicationError> for ApiError {
+    fn from(error: ApplicationError) -> Self {
         let (status, code, message) = match error {
-            CommandError::BadRequest(message) => (StatusCode::BAD_REQUEST, "bad_request", message),
-            CommandError::Conflict(message) => (StatusCode::CONFLICT, "conflict", message),
-            CommandError::NotFound(message) => (StatusCode::NOT_FOUND, "not_found", message),
-            CommandError::Unauthorized(message) => {
-                (StatusCode::UNAUTHORIZED, "unauthorized", message)
+            ApplicationError::ValidationError(msg) => (StatusCode::BAD_REQUEST, "bad_request", msg),
+            ApplicationError::Conflict(msg) => (StatusCode::CONFLICT, "conflict", msg),
+            ApplicationError::NotFound(msg) => (StatusCode::NOT_FOUND, "not_found", msg),
+            ApplicationError::Unauthorized(msg) | ApplicationError::PermissionDenied(msg) => {
+                (StatusCode::UNAUTHORIZED, "unauthorized", msg)
             }
-            CommandError::Cancelled(message) => (StatusCode::BAD_REQUEST, "cancelled", message),
-            CommandError::TooManyRequests(message) => {
-                (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", message)
+            ApplicationError::RateLimited(msg) => {
+                (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", msg)
             }
-            CommandError::UpstreamFailure(failure) => (
+            ApplicationError::UpstreamFailure(failure) => (
                 StatusCode::BAD_GATEWAY,
                 "upstream_failure",
                 failure.to_string(),
             ),
-            CommandError::InternalServerError(message) => {
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
+            ApplicationError::Cancelled(msg) => (StatusCode::BAD_REQUEST, "cancelled", msg),
+            ApplicationError::Transient(msg) | ApplicationError::InternalError(msg) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal", msg)
             }
         };
         Self::new(status, code, message)
     }
 }
 
-impl From<ApplicationError> for ApiError {
-    fn from(error: ApplicationError) -> Self {
-        CommandError::from(error).into()
-    }
-}
-
 impl From<DomainError> for ApiError {
     fn from(error: DomainError) -> Self {
-        CommandError::from(error).into()
+        let (status, code, message) = match error {
+            DomainError::NotFound(msg) => (StatusCode::NOT_FOUND, "not_found", msg),
+            DomainError::InvalidData(msg) => (StatusCode::BAD_REQUEST, "bad_request", msg),
+            DomainError::Conflict(msg) => (StatusCode::CONFLICT, "conflict", msg),
+            DomainError::AuthenticationError(msg) => (StatusCode::UNAUTHORIZED, "unauthorized", msg),
+            DomainError::Cancelled(msg) => (StatusCode::BAD_REQUEST, "cancelled", msg),
+            DomainError::RateLimited { message } => {
+                (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", message)
+            }
+            DomainError::UpstreamFailure(failure) => (
+                StatusCode::BAD_GATEWAY,
+                "upstream_failure",
+                failure.to_string(),
+            ),
+            DomainError::WorkspacePathIsDirectory { path } => (
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                format!("Workspace path is a directory: {path}"),
+            ),
+            DomainError::WorkspaceWriteConflict { path, kind } => (
+                StatusCode::CONFLICT,
+                "conflict",
+                format!("Workspace write conflict at {path}: {kind}"),
+            ),
+            DomainError::Transient(msg) | DomainError::InternalError(msg) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal", msg)
+            }
+        };
+        Self::new(status, code, message)
     }
 }
 
@@ -138,6 +157,7 @@ mod tests {
     use axum::http::Request;
     use serde_json::json;
     use tower::ServiceExt;
+    use tt_domain::errors::GENERATION_CANCELLED_BY_USER_MESSAGE;
 
     use super::*;
 
@@ -164,19 +184,45 @@ mod tests {
     #[test]
     fn application_errors_map_to_their_codes() {
         let cases = [
-            (ApplicationError::ValidationError("e".into()), StatusCode::BAD_REQUEST, "bad_request"),
-            (ApplicationError::Conflict("e".into()), StatusCode::CONFLICT, "conflict"),
-            (ApplicationError::NotFound("e".into()), StatusCode::NOT_FOUND, "not_found"),
+            (
+                ApplicationError::ValidationError("e".into()),
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+            ),
+            (
+                ApplicationError::Conflict("e".into()),
+                StatusCode::CONFLICT,
+                "conflict",
+            ),
+            (
+                ApplicationError::NotFound("e".into()),
+                StatusCode::NOT_FOUND,
+                "not_found",
+            ),
             (
                 ApplicationError::Unauthorized("e".into()),
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
             ),
-            (ApplicationError::Cancelled("e".into()), StatusCode::BAD_REQUEST, "cancelled"),
+            (
+                ApplicationError::PermissionDenied("e".into()),
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+            ),
+            (
+                ApplicationError::Cancelled("e".into()),
+                StatusCode::BAD_REQUEST,
+                "cancelled",
+            ),
             (
                 ApplicationError::RateLimited("e".into()),
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_requests",
+            ),
+            (
+                ApplicationError::Transient("e".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
             ),
             (
                 ApplicationError::InternalError("e".into()),
@@ -200,15 +246,35 @@ mod tests {
         let mapped = ApiError::from(DomainError::InvalidData("e".into()));
         assert_eq!(mapped.status, StatusCode::BAD_REQUEST);
         assert_eq!(mapped.code, "bad_request");
+
+        let mapped = ApiError::from(DomainError::Conflict("busy".into()));
+        assert_eq!(mapped.status, StatusCode::CONFLICT);
+        assert_eq!(mapped.code, "conflict");
+
+        let mapped = ApiError::from(DomainError::generation_cancelled_by_user());
+        assert_eq!(mapped.status, StatusCode::BAD_REQUEST);
+        assert_eq!(mapped.code, "cancelled");
+        assert_eq!(mapped.message, GENERATION_CANCELLED_BY_USER_MESSAGE);
+
+        let mapped = ApiError::from(DomainError::WorkspaceWriteConflict {
+            path: "a.json".into(),
+            kind: tt_domain::errors::WorkspaceWriteConflictKind::AlreadyExists {
+                actual_sha256: "abc".into(),
+            },
+        });
+        assert_eq!(mapped.status, StatusCode::CONFLICT);
+        assert_eq!(mapped.code, "conflict");
     }
 
     #[tokio::test]
     async fn response_is_the_documented_json_shape() {
         let router: axum::Router = axum::Router::new().route(
             "/missing/{name}",
-            axum::routing::get(|axum::extract::Path(name): axum::extract::Path<String>| async move {
-                Err::<(), _>(ApiError::not_found(format!("character {name}")))
-            }),
+            axum::routing::get(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    Err::<(), _>(ApiError::not_found(format!("character {name}")))
+                },
+            ),
         );
         let response = router
             .oneshot(

@@ -48,7 +48,6 @@ use std::sync::Arc;
 use axum::Router;
 
 use crate::app::AppState;
-use crate::presentation::errors::CommandError;
 use crate::server::router::ServerState;
 
 pub use error::ApiError;
@@ -352,13 +351,7 @@ async fn health() -> &'static str {
 /// Resolves the initialised application state, or fails with
 /// `backend_unavailable` while the backend is still starting.
 pub(crate) async fn app_state(server: &ServerState) -> Result<Arc<AppState>, ApiError> {
-    match server.app_state.get().await {
-        Ok(state) => Ok(state),
-        Err(CommandError::InternalServerError(message)) if message.starts_with("Backend initialization") => {
-            Err(ApiError::backend_unavailable(message))
-        }
-        Err(error) => Err(error.into()),
-    }
+    server.app_state.get().await
 }
 
 /// One debug line per request, on the same target as legacy commands.
@@ -401,7 +394,6 @@ mod tests {
         app_state.set(Err("test backend is not started".to_string()));
         Arc::new(ServerState {
             events: Arc::new(crate::app::events::EventBus::new()),
-            registry: Arc::new(crate::server::dispatch::CommandRegistry::new()),
             app_state,
             host_resources: Arc::new(
                 tt_application::services::host_resource_service::HostResourceService::new(

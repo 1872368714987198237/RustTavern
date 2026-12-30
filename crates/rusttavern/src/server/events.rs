@@ -1,16 +1,8 @@
-//! `/__tt/events` and `/__tt/stream/{stream_id}` SSE endpoints.
+//! SSE stream helper for `StreamRegistry` fallback used by `/api/v1/stream/{stream_id}`.
 //!
-//! - `/__tt/events` streams every EventBus message to connected browsers.
-//!   The frontend `host-bridge.listen()` subscribes here and filters by
-//!   event name.
-//! - `/__tt/stream/{stream_id}` streams command events (chat completion etc.)
-//!   registered through `StreamRegistry`. The endpoint waits briefly for the
-//!   stream to appear so the frontend can subscribe before invoking the
-//!   command without losing the first events.
-//!
-//! Both endpoints terminate their connections when the server announces a
-//! graceful shutdown (`ServerState::shutdown`), so `axum::serve` can finish
-//! draining instead of waiting on the long-lived SSE connections forever.
+//! Terminates connections when the server announces a graceful shutdown
+//! (`ServerState::shutdown`), so `axum::serve` can finish draining instead of
+//! waiting on long-lived SSE connections forever.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -24,7 +16,6 @@ use axum::response::{IntoResponse, Response};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::app::events::EventMessage;
 use crate::server::router::ServerState;
 
 // An interval tick wakes the process even when an event frame went out in the
@@ -35,36 +26,7 @@ use crate::server::router::ServerState;
 const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
 const STREAM_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// GET /__tt/events — SSE stream of all backend events.
-pub async fn events_sse(State(state): State<Arc<ServerState>>) -> Response {
-    let receiver = state.events.subscribe();
-    let last_activity = Arc::new(AtomicU64::new(0));
-    let activity = last_activity.clone();
-    let events = BroadcastStream::new(receiver).filter_map(move |result| match result {
-        Ok(message) => {
-            activity.fetch_add(1, Ordering::Relaxed);
-            Some(format_sse_event(&message))
-        }
-        // Slow subscribers drop events; that is the documented trade-off for
-        // live observability events (durable state lives in repositories).
-        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => None,
-    });
-
-    let body = Body::from_stream(
-        // UFCS keeps `take_until` unambiguous: `filter_map`/`merge` come from
-        // `tokio_stream::StreamExt`, `take_until` from `futures_util::StreamExt`.
-        futures_util::StreamExt::take_until(
-            events
-                .map(Ok::<_, Infallible>)
-                .merge(keepalive_stream(last_activity)),
-            shutdown_future(state.shutdown.subscribe()),
-        ),
-    );
-
-    sse_response(body)
-}
-
-/// GET /__tt/stream/{stream_id} — SSE stream of command events.
+/// SSE stream of command/generation events registered in `StreamRegistry`.
 pub async fn stream_sse(
     State(state): State<Arc<ServerState>>,
     Path(stream_id): Path<String>,
@@ -181,19 +143,17 @@ fn stream_frame(
     }
 }
 
-fn format_sse_event(message: &EventMessage) -> String {
-    // The payload is pre-serialized once at publish time (single-line JSON);
-    // escape stray newlines defensively.
-    let payload = message.payload.replace('\n', "\\n");
-    format!("event: {}\ndata: {}\n\n", message.event, payload)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::app::events::EventBus;
+    use crate::app::events::{EventBus, EventMessage};
+
+    fn format_sse_event(message: &EventMessage) -> String {
+        let payload = message.payload.replace('\n', "\\n");
+        format!("event: {}\ndata: {}\n\n", message.event, payload)
+    }
 
     #[tokio::test]
     async fn shutdown_future_resolves_when_signaled() {

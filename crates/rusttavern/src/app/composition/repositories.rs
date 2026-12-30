@@ -4,7 +4,7 @@ use crate::app::context::AppContext;
 use crate::infrastructure::logging::llm_api_logs::LoggingChatCompletionRepository;
 use crate::infrastructure::repositories::file_content_repository::FileContentRepository;
 use crate::infrastructure::repositories::file_preset_repository::FilePresetRepository;
-use {tt_adapter_media::FileAvatarRepository, tt_adapter_media::FileBackgroundRepository};
+use tt_adapter_media::FileAvatarRepository;
 use tt_adapter_provider_http::HttpChatCompletionRepository;
 use {
     tt_adapter_storage_core::DataDirectory,
@@ -14,8 +14,6 @@ use {
     tt_adapter_storage_core::FileQuickReplyRepository,
     tt_adapter_storage_core::FileSecretRepository,
     tt_adapter_storage_core::FileSettingsRepository,
-    tt_adapter_storage_core::FileThemeRepository,
-    tt_adapter_storage_core::FileUserDirectoryRepository,
     tt_adapter_storage_core::chat_directory_identity::new_shared_chat_alias_store_for_user_dir,
 };
 use tt_adapter_storage_userdata::FileCharacterRepository;
@@ -24,7 +22,6 @@ use tt_adapter_tokenization::MiktikTokenizerRepository;
 use tt_domain::errors::DomainError;
 use tt_domain::models::settings::ChatBackupSettings;
 use tt_ports::repositories::avatar_repository::AvatarRepository;
-use tt_ports::repositories::background_repository::BackgroundRepository;
 use tt_ports::repositories::character_repository::CharacterRepository;
 use tt_ports::repositories::chat_completion_repository::ChatCompletionRepository;
 use tt_ports::repositories::chat_payload_commit_repository::ChatPayloadCommitRepository;
@@ -37,9 +34,7 @@ use tt_ports::repositories::prompt_cache_repository::PromptCacheRepository;
 use tt_ports::repositories::quick_reply_repository::QuickReplyRepository;
 use tt_ports::repositories::secret_repository::SecretRepository;
 use tt_ports::repositories::settings_repository::SettingsRepository;
-use tt_ports::repositories::theme_repository::ThemeRepository;
 use tt_ports::repositories::tokenizer_repository::TokenizerRepository;
-use tt_ports::repositories::user_directory_repository::UserDirectoryRepository;
 use tt_ports::repositories::world_info_repository::WorldInfoRepository;
 use tt_ports::settings::ChatBackupRuntime;
 
@@ -55,13 +50,10 @@ pub(in crate::app::composition) struct AppRepositories {
     pub(in crate::app::composition) chat_backup_runtime: Arc<dyn ChatBackupRuntime>,
     pub(in crate::app::composition) settings_repository: Arc<dyn SettingsRepository>,
     pub(in crate::app::composition) prompt_cache_repository: Arc<dyn PromptCacheRepository>,
-    pub(in crate::app::composition) user_directory_repository: Arc<dyn UserDirectoryRepository>,
     pub(in crate::app::composition) secret_repository: Arc<dyn SecretRepository>,
     pub(in crate::app::composition) content_repository: Arc<dyn ContentRepository>,
     pub(in crate::app::composition) avatar_repository: Arc<dyn AvatarRepository>,
     pub(in crate::app::composition) group_repository: Arc<dyn GroupRepository>,
-    pub(in crate::app::composition) background_repository: Arc<dyn BackgroundRepository>,
-    pub(in crate::app::composition) theme_repository: Arc<dyn ThemeRepository>,
     pub(in crate::app::composition) preset_repository: Arc<dyn PresetRepository>,
     pub(in crate::app::composition) quick_reply_repository: Arc<dyn QuickReplyRepository>,
     pub(in crate::app::composition) chat_completion_repository: Arc<dyn ChatCompletionRepository>,
@@ -115,9 +107,6 @@ pub(super) async fn build(
         FilePromptCacheRepository::new(data_root.join("_tauritavern").join("prompt-cache")),
     );
 
-    let user_directory_repository: Arc<dyn UserDirectoryRepository> =
-        Arc::new(FileUserDirectoryRepository::new(data_root.clone()));
-
     let secret_repository: Arc<dyn SecretRepository> = Arc::new(FileSecretRepository::new(
         default_user_dir.join("secrets.json"),
     ));
@@ -136,13 +125,6 @@ pub(super) async fn build(
         data_directory.groups().to_path_buf(),
         data_directory.group_chats().to_path_buf(),
     ));
-
-    let background_repository: Arc<dyn BackgroundRepository> = Arc::new(
-        FileBackgroundRepository::new(data_directory.default_user().join("backgrounds")),
-    );
-
-    let theme_repository: Arc<dyn ThemeRepository> =
-        Arc::new(FileThemeRepository::new(default_user_dir.join("themes")));
 
     let preset_repository: Arc<dyn PresetRepository> = Arc::new(FilePresetRepository::new(
         app_context.resources.clone(),
@@ -176,13 +158,10 @@ pub(super) async fn build(
         chat_backup_runtime,
         settings_repository,
         prompt_cache_repository,
-        user_directory_repository,
         secret_repository,
         content_repository,
         avatar_repository,
         group_repository,
-        background_repository,
-        theme_repository,
         preset_repository,
         quick_reply_repository,
         chat_completion_repository,

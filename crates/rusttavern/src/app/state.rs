@@ -8,7 +8,6 @@ use crate::app::host_handles::HostHandles;
 use crate::infrastructure::paths::RuntimePaths;
 use crate::server::api::sync_events::{RESOURCE_EVENT_CAPACITY, ResourceChangeEvent};
 use tt_application::services::avatar_service::AvatarService;
-use tt_application::services::background_service::BackgroundService;
 use tt_application::services::character_service::CharacterService;
 use tt_application::services::chat_completion_service::ChatCompletionService;
 use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
@@ -16,19 +15,15 @@ use tt_application::services::chat_payload_commit_service::ChatPayloadCommitServ
 use tt_application::services::chat_service::ChatService;
 use tt_application::services::content_service::ContentService;
 use tt_application::services::generation::GenerationService;
-use tt_application::services::group_chat_service::GroupChatService;
 use tt_application::services::group_service::GroupService;
 use tt_application::services::message_renderer::MessageRenderer;
-use tt_application::services::native_regex_service::NativeRegexService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::RegexService;
 use tt_application::services::quick_reply_service::QuickReplyService;
 use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::SettingsService;
 use tt_application::services::slash_command::SlashCommandService;
-use tt_application::services::theme_service::ThemeService;
 use tt_application::services::tokenization_service::TokenizationService;
-use tt_application::services::user_directory_service::UserDirectoryService;
 use tt_application::services::world_info_service::WorldInfoService;
 use tt_domain::errors::DomainError;
 
@@ -37,7 +32,7 @@ use super::{StartupProfile, composition};
 pub struct AppState {
     pub(crate) services: AppServices,
     pub(crate) lifecycle: AppLifecycle,
-    /// Host-bound handles used by presentation commands.
+    /// Host-bound handles used by API routes.
     pub(crate) host: HostHandles,
     /// Committed resource changes for multi-client invalidation.
     pub(crate) resource_events: tokio::sync::broadcast::Sender<ResourceChangeEvent>,
@@ -61,7 +56,6 @@ impl AppLifecycle {
 
 pub(crate) struct AppServices {
     pub(crate) avatar_service: Arc<AvatarService>,
-    pub(crate) background_service: Arc<BackgroundService>,
     pub(crate) character_service: Arc<CharacterService>,
     pub(crate) chat_completion_service: Arc<ChatCompletionService>,
     pub(crate) chat_history_coordinator: Arc<ChatHistoryCoordinator>,
@@ -70,9 +64,7 @@ pub(crate) struct AppServices {
     pub(crate) content_service: Arc<ContentService>,
     /// The generation state machine behind `/api/v1/generation/*`.
     pub(crate) generation_service: Arc<GenerationService>,
-    pub(crate) group_chat_service: Arc<GroupChatService>,
     pub(crate) group_service: Arc<GroupService>,
-    pub(crate) native_regex_service: Arc<NativeRegexService>,
     /// The regex feature of the new frontend: whose scripts apply, and
     /// running them over display or prompt text.
     pub(crate) regex_service: Arc<RegexService>,
@@ -84,9 +76,7 @@ pub(crate) struct AppServices {
     pub(crate) settings_service: Arc<SettingsService>,
     /// Slash commands: `POST /api/v1/slash/execute` and the command catalog.
     pub(crate) slash_command_service: Arc<SlashCommandService>,
-    pub(crate) theme_service: Arc<ThemeService>,
     pub(crate) tokenization_service: Arc<TokenizationService>,
-    pub(crate) user_directory_service: Arc<UserDirectoryService>,
     pub(crate) world_info_service: Arc<WorldInfoService>,
 }
 

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -9,10 +9,6 @@ use serde::Serialize;
 use tracing::Subscriber;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
-
-use crate::app::events::EventBus;
-
-pub const BACKEND_LOG_EVENT: &str = "rusttavern-backend-log";
 
 const BACKEND_LOG_BUFFER_LIMIT: usize = 800;
 const BACKEND_LOG_MAX_MESSAGE_BYTES: usize = 3072;
@@ -46,18 +42,14 @@ pub struct BackendLogEntry {
 }
 
 pub struct BackendLogStore {
-    events: std::sync::Arc<EventBus>,
     next_id: AtomicU64,
-    stream_enabled: AtomicBool,
     entries: Mutex<VecDeque<BackendLogEntry>>,
 }
 
 impl BackendLogStore {
-    pub fn new(events: std::sync::Arc<EventBus>) -> Self {
+    pub fn new() -> Self {
         Self {
-            events,
             next_id: AtomicU64::new(1),
-            stream_enabled: AtomicBool::new(false),
             entries: Mutex::new(VecDeque::new()),
         }
     }
@@ -66,17 +58,6 @@ impl BackendLogStore {
         BackendLogLayer {
             store: self.clone(),
         }
-    }
-
-    pub fn set_stream_enabled(&self, enabled: bool) {
-        self.stream_enabled.store(enabled, Ordering::Relaxed);
-    }
-
-    pub fn tail(&self, limit: usize) -> Vec<BackendLogEntry> {
-        let entries = self.entries.lock().unwrap();
-        let len = entries.len();
-        let start = len.saturating_sub(limit);
-        entries.iter().skip(start).cloned().collect::<Vec<_>>()
     }
 
     fn push(&self, mut entry: BackendLogEntry) {
@@ -88,18 +69,10 @@ impl BackendLogStore {
             entry.message = truncate_utf8(&entry.message, BACKEND_LOG_MAX_MESSAGE_BYTES);
         }
 
-        let should_stream = self.stream_enabled.load(Ordering::Relaxed);
-
-        {
-            let mut entries = self.entries.lock().unwrap();
-            entries.push_back(entry.clone());
-            if entries.len() > BACKEND_LOG_BUFFER_LIMIT {
-                entries.pop_front();
-            }
-        }
-
-        if should_stream {
-            self.events.publish(BACKEND_LOG_EVENT, entry);
+        let mut entries = self.entries.lock().unwrap();
+        entries.push_back(entry);
+        if entries.len() > BACKEND_LOG_BUFFER_LIMIT {
+            entries.pop_front();
         }
     }
 }

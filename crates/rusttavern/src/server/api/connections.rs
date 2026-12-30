@@ -1151,109 +1151,19 @@ async fn fetch_models(
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    use async_trait::async_trait;
     use serde_json::json;
-    use tt_application::services::bundled_template_service::BundledTemplateService;
-    use tt_application::services::host_resource_service::HostResourceService;
-    use tt_application::services::runtime_paths_service::RuntimePathsService;
-    use tt_application::services::user_media_service::UserMediaService;
     use tt_adapter_http::HttpClientPool;
-    use tt_domain::errors::DomainError;
-    use tt_ports::bundled_template::BundledTemplateStore;
-    use tt_ports::host_resource::{
-        HostResourceAssetStore, HostResourceSourceRequest, HostResourceStoreError,
-        OpenedHostResource,
-    };
-    use tt_ports::runtime_paths::{
-        RuntimeModeInfo, RuntimePathConfigInfo, RuntimePathConfigStore, RuntimePathsSnapshot,
-    };
-    use tt_ports::user_media::{UserMediaEntry, UserMediaStore, UserMediaStoreError};
 
     use crate::app::context::AppContext;
-    use crate::app::events::EventBus;
     use crate::app::host_handles::HostHandles;
-    use crate::app::{BackendReadiness, StartupProfile};
+    use crate::app::StartupProfile;
     use crate::infrastructure::assets::ResourceRoots;
-    use crate::infrastructure::logging::devtools::BackendLogStore;
     use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
     use crate::infrastructure::paths::RuntimePaths;
-    use crate::server::stream::StreamRegistry;
 
     use super::*;
-
-    struct EmptyHostStore;
-
-    impl HostResourceAssetStore for EmptyHostStore {
-        fn open(
-            &self,
-            _request: HostResourceSourceRequest<'_>,
-        ) -> Result<OpenedHostResource, HostResourceStoreError> {
-            Err(HostResourceStoreError::internal("no assets in tests"))
-        }
-    }
-
-    struct EmptyMediaStore;
-
-    #[async_trait]
-    impl UserMediaStore for EmptyMediaStore {
-        async fn write_file(
-            &self,
-            _relative_path: &Path,
-            _bytes: Vec<u8>,
-        ) -> Result<(), UserMediaStoreError> {
-            Err(UserMediaStoreError::internal("read-only test store"))
-        }
-
-        async fn ensure_folder(&self, _relative_folder: &Path) -> Result<(), UserMediaStoreError> {
-            Err(UserMediaStoreError::internal("read-only test store"))
-        }
-
-        async fn list_files(
-            &self,
-            _relative_folder: &Path,
-        ) -> Result<Vec<UserMediaEntry>, UserMediaStoreError> {
-            Ok(Vec::new())
-        }
-
-        async fn list_folders(&self) -> Result<Vec<String>, UserMediaStoreError> {
-            Ok(Vec::new())
-        }
-
-        async fn delete_file(&self, _relative_path: &Path) -> Result<(), UserMediaStoreError> {
-            Err(UserMediaStoreError::internal("read-only test store"))
-        }
-    }
-
-    struct EmptyRuntimePathsStore;
-
-    #[async_trait]
-    impl RuntimePathConfigStore for EmptyRuntimePathsStore {
-        fn load_config(
-            &self,
-            _app_root: &Path,
-        ) -> Result<Option<RuntimePathConfigInfo>, DomainError> {
-            Ok(None)
-        }
-
-        async fn request_data_root_change(
-            &self,
-            _app_root: &Path,
-            _current_data_root: &Path,
-            _raw_target: &str,
-        ) -> Result<(), DomainError> {
-            Err(DomainError::InvalidData("read-only test store".to_string()))
-        }
-    }
-
-    struct EmptyTemplateStore;
-
-    impl BundledTemplateStore for EmptyTemplateStore {
-        fn read_text(&self, _relative_path: &str) -> Result<String, DomainError> {
-            Err(DomainError::NotFound("no templates in tests".to_string()))
-        }
-    }
 
     async fn test_state(label: &str) -> (Arc<AppState>, PathBuf) {
         let root = std::env::temp_dir().join(format!(
@@ -1262,47 +1172,19 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("create test root");
         let runtime_paths = RuntimePaths {
-            app_root: root.clone(),
             data_root: root.join("data"),
             log_root: root.join("logs"),
         };
         let startup_profile =
             StartupProfile::load(&runtime_paths.data_root).expect("startup profile");
-        let events = Arc::new(EventBus::new());
-        let llm_api_log_store = Arc::new(LlmApiLogStore::new(
-            Arc::clone(&events),
-            runtime_paths.log_root.clone(),
-        ));
+        let llm_api_log_store = Arc::new(LlmApiLogStore::new(runtime_paths.log_root.clone()));
         let resources = Arc::new(ResourceRoots::new(root.clone()));
         let app_context = Arc::new(AppContext {
             http_client_pool: Arc::new(HttpClientPool::new("rusttavern-test")),
             llm_api_log_store: Arc::clone(&llm_api_log_store),
             resources: Arc::clone(&resources),
         });
-        let streams = StreamRegistry::new();
         let host_handles = HostHandles {
-            backend_errors: Arc::new(crate::app::backend_errors::BackendErrorHub::new(
-                Arc::clone(&events),
-            )),
-            backend_readiness: Arc::new(BackendReadiness::new()),
-            observability: Arc::new(crate::app::dev_observability::DevObservabilityHub::new(
-                runtime_paths.clone(),
-                Arc::new(BackendLogStore::new(Arc::clone(&events))),
-                Arc::clone(&llm_api_log_store),
-            )),
-            host_resources: Arc::new(HostResourceService::new(false, Arc::new(EmptyHostStore))),
-            user_media: Arc::new(UserMediaService::new(Arc::new(EmptyMediaStore))),
-            runtime_paths: Arc::new(RuntimePathsService::new(
-                RuntimePathsSnapshot {
-                    mode: RuntimeModeInfo::Standard,
-                    app_root: runtime_paths.app_root.clone(),
-                    data_root: runtime_paths.data_root.clone(),
-                },
-                Arc::new(EmptyRuntimePathsStore),
-            )),
-            templates: Arc::new(BundledTemplateService::new(Arc::new(EmptyTemplateStore))),
-            resources: Arc::clone(&resources),
-            streams,
             data_root: runtime_paths.data_root.clone(),
         };
         let state = Arc::new(

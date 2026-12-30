@@ -24,13 +24,10 @@ pub struct ServerConfig {
     pub port: u16,
     pub data_root: PathBuf,
     pub auto_open_browser: bool,
-    /// Directory that contains `default/` and `src/scripts/templates/`.
+    /// Directory that contains `default/`.
     pub resources_root: PathBuf,
     /// Directory that contains the frontend `index.html` (primary web root).
     pub web_root: PathBuf,
-    /// Directory that contains the legacy frontend `index.html` (served at
-    /// `/legacy`).
-    pub legacy_web_root: PathBuf,
     /// Security section: auth mode, credentials, IP whitelist.
     pub security: SecurityConfig,
 }
@@ -145,7 +142,7 @@ pub fn resolve_server_config(cli: &CliOverrides) -> Result<ServerConfig, String>
         .clone()
         .unwrap_or_else(|| resolve_default_resource_root(&exe_dir));
 
-    let (web_root, legacy_web_root) = resolve_web_roots(cli, &exe_dir, &repository_root());
+    let web_root = resolve_web_root(cli, &exe_dir, &repository_root());
 
     let auto_open_browser = !cli.no_open_browser && raw.auto_open_browser;
 
@@ -156,7 +153,6 @@ pub fn resolve_server_config(cli: &CliOverrides) -> Result<ServerConfig, String>
         auto_open_browser,
         resources_root,
         web_root,
-        legacy_web_root,
         security: raw.security,
     })
 }
@@ -218,57 +214,32 @@ fn repository_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// Release layout: `<exe_dir>/default/` + `<exe_dir>/src/scripts/templates/`.
+/// Release layout: `<exe_dir>/default/`.
 /// Dev fallback: repository root (cargo run from the workspace).
 fn resolve_default_resource_root(exe_dir: &Path) -> PathBuf {
-    if exe_dir.join("default").is_dir() && exe_dir.join("src").is_dir() {
+    if exe_dir.join("default").is_dir() {
         return exe_dir.to_path_buf();
     }
     repository_root()
 }
 
-/// Default legacy UI root. Release: `<exe_dir>/src` when it has an
-/// `index.html`. Dev fallback: repository `src/`.
-fn resolve_default_legacy_web_root(exe_dir: &Path, repo_root: &Path) -> PathBuf {
-    if exe_dir.join("src").join("index.html").is_file() {
-        return exe_dir.join("src");
-    }
-    repo_root.join("src")
-}
-
-/// Resolve the primary (React) and legacy (SillyTavern) web roots.
-///
-/// The primary root is served at `/`, the legacy root at `/legacy`. When the
-/// React bundle (`web/dist/index.html`) has not been built, the primary root
-/// falls back to the legacy root so a bare checkout keeps working.
-fn resolve_web_roots(cli: &CliOverrides, exe_dir: &Path, repo_root: &Path) -> (PathBuf, PathBuf) {
-    // `--resources` names the resource root (contains `default/` and `src/`),
-    // so the legacy web root is its `src/` subtree. Without the flag both
-    // resolve from the executable directory (release layout or dev checkout).
-    let legacy_web_root = match &cli.resources_root {
-        Some(root) => root.join("src"),
-        None => resolve_default_legacy_web_root(exe_dir, repo_root),
-    };
-
+/// Resolve the React web root (`web/dist`), served at `/`.
+fn resolve_web_root(cli: &CliOverrides, exe_dir: &Path, repo_root: &Path) -> PathBuf {
     let resources_web_dist = cli
         .resources_root
         .as_ref()
         .map(|root| root.join("web").join("dist"))
         .filter(|dist| dist.join("index.html").is_file());
 
-    let web_root = if let Some(dir) = &cli.web_root {
+    if let Some(dir) = &cli.web_root {
         dir.clone()
     } else if let Some(dist) = resources_web_dist {
         dist
     } else if exe_dir.join("web").join("dist").join("index.html").is_file() {
         exe_dir.join("web").join("dist")
-    } else if repo_root.join("web").join("dist").join("index.html").is_file() {
-        repo_root.join("web").join("dist")
     } else {
-        legacy_web_root.clone()
-    };
-
-    (web_root, legacy_web_root)
+        repo_root.join("web").join("dist")
+    }
 }
 
 /// Resolve runtime paths from the merged config, ensuring required directories
@@ -408,9 +379,8 @@ mod tests {
             ..CliOverrides::default()
         };
 
-        let (web_root, legacy_web_root) = resolve_web_roots(&cli, &exe_dir, &repo_root);
+        let web_root = resolve_web_root(&cli, &exe_dir, &repo_root);
         assert_eq!(web_root, root.join("custom-web"));
-        assert_eq!(legacy_web_root, repo_root.join("src"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -425,15 +395,14 @@ mod tests {
         std::fs::create_dir_all(&repo_root).expect("create repo dir");
 
         let cli = CliOverrides::default();
-        let (web_root, legacy_web_root) = resolve_web_roots(&cli, &exe_dir, &repo_root);
+        let web_root = resolve_web_root(&cli, &exe_dir, &repo_root);
         assert_eq!(web_root, exe_dist);
-        assert_eq!(legacy_web_root, repo_root.join("src"));
 
         // Repository checkout detection when the executable dir has no bundle.
         let repo_dist = repo_root.join("web").join("dist");
         std::fs::create_dir_all(&repo_dist).expect("create repo dist");
         std::fs::write(repo_dist.join("index.html"), "react").expect("write repo index");
-        let (web_root, _) = resolve_web_roots(&cli, &root.join("other-exe"), &repo_root);
+        let web_root = resolve_web_root(&cli, &root.join("other-exe"), &repo_root);
         assert_eq!(web_root, repo_dist);
 
         // `--resources` bundle wins over the executable and repository roots.
@@ -445,33 +414,22 @@ mod tests {
             resources_root: Some(resources.clone()),
             ..CliOverrides::default()
         };
-        let (web_root, legacy_web_root) = resolve_web_roots(&cli, &exe_dir, &repo_root);
+        let web_root = resolve_web_root(&cli, &exe_dir, &repo_root);
         assert_eq!(web_root, resources_dist);
-        assert_eq!(legacy_web_root, resources.join("src"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn web_root_falls_back_to_legacy_src_without_web_dist() {
-        let root = temp_root("web-dist-fallback");
+    fn web_root_defaults_to_repo_web_dist_when_unbuilt() {
+        let root = temp_root("web-dist-default");
         let exe_dir = root.join("exe");
         let repo_root = root.join("repo");
-        std::fs::create_dir_all(exe_dir.join("src")).expect("create legacy src");
-        std::fs::write(exe_dir.join("src").join("index.html"), "legacy")
-            .expect("write legacy index");
+        std::fs::create_dir_all(&exe_dir).expect("create exe dir");
         std::fs::create_dir_all(&repo_root).expect("create repo dir");
 
         let cli = CliOverrides::default();
-        let (web_root, legacy_web_root) = resolve_web_roots(&cli, &exe_dir, &repo_root);
-        assert_eq!(legacy_web_root, exe_dir.join("src"));
-        assert_eq!(web_root, legacy_web_root);
-
-        // Without an exe `src/index.html`, the repository `src/` wins and is
-        // still used as the primary fallback root.
-        let (web_root, legacy_web_root) =
-            resolve_web_roots(&cli, &root.join("no-src-exe"), &repo_root);
-        assert_eq!(legacy_web_root, repo_root.join("src"));
-        assert_eq!(web_root, legacy_web_root);
+        let web_root = resolve_web_root(&cli, &exe_dir, &repo_root);
+        assert_eq!(web_root, repo_root.join("web").join("dist"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

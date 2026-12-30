@@ -22,12 +22,6 @@ pub(super) fn response_raw_sse_path(log_root: &Path, id: u64) -> PathBuf {
     log_root.join(format!("llm-api-{id}.response.sse"))
 }
 
-pub(super) async fn load_meta(path: PathBuf) -> Result<LlmApiLogMeta, std::io::Error> {
-    let content = tokio::fs::read_to_string(path).await?;
-    serde_json::from_str::<LlmApiLogMeta>(&content)
-        .map_err(|error| std::io::Error::other(format!("Failed to parse meta JSON: {error}")))
-}
-
 pub(super) async fn persist_meta_file(
     log_root: &Path,
     meta: &LlmApiLogMeta,
