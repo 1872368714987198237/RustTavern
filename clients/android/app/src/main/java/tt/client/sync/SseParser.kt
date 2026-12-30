@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.sync
 
 /** One complete SSE message; `data` holds the JSON frame and `id` the SSE event id. */
 data class SseMessage(val event: String?, val data: String, val id: String? = null)

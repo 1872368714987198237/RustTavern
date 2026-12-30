@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.model
 
 enum class Link { CHECKING, ONLINE, OFFLINE }
 

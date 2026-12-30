@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,6 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tt.client.model.ConnectionsOverview
+import tt.client.model.QuickSwitchRequest
+import tt.client.model.REASONING_EFFORTS
+import tt.client.model.REASONING_LABELS
+import tt.client.model.parseReasoningEffort
+import tt.client.vm.ChatViewModel
 
 /** Top-bar quick switch: connection profile, model, preset, reasoning effort in one tap. */
 @OptIn(ExperimentalMaterial3Api::class)

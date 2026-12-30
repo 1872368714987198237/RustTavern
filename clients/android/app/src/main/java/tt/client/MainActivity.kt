@@ -11,6 +11,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import tt.client.ui.CharactersScreen
+import tt.client.ui.ChatScreen
+import tt.client.ui.RustTavernTheme
+import tt.client.ui.SettingsScreen
+import tt.client.vm.ChatViewModel
 
 /** Three destinations; no WebView anywhere in the view hierarchy. */
 class MainActivity : ComponentActivity() {

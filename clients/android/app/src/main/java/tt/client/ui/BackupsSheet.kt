@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +36,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tt.client.model.ColdBackup
+import tt.client.model.CreateBackupRequest
+import tt.client.model.MANUAL_BACKUP_REASON
+import tt.client.model.formatBackupSize
+import tt.client.vm.ChatViewModel
+import tt.client.vm.createBackup
+import tt.client.vm.createBackupForCurrentChat
+import tt.client.vm.loadBackups
+import tt.client.vm.restoreBackup
 
 /**
  * Cold backups sheet: instant manual snapshot plus one-click rollback with a

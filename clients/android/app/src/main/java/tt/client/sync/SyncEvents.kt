@@ -1,6 +1,9 @@
-package tt.client
+package tt.client.sync
 
 import org.json.JSONObject
+import tt.client.model.optIntOrNull
+import tt.client.model.optLongOrNull
+import tt.client.model.optStringOrNull
 
 /** Payload of a global SSE `resource_changed` frame from `GET /api/v1/events`. */
 data class ResourceChanged(

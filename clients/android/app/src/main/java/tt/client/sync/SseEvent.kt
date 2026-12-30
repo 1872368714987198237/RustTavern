@@ -1,6 +1,8 @@
-package tt.client
+package tt.client.sync
 
 import org.json.JSONObject
+import tt.client.model.jsonValueOrNull
+import tt.client.model.optStringOrNull
 
 sealed interface StreamFrame {
     data object Started : StreamFrame

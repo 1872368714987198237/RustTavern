@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +42,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
+import tt.client.data.Connection
+import tt.client.model.Link
+import tt.client.vm.ChatViewModel
+import tt.client.vm.scanLan
 
 /** Tavo-style drawer: the server connection, LAN discovery, and the settings document. */
 @Composable

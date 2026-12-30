@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import tt.client.model.ToolRun
+import tt.client.model.diceRollFromData
+import tt.client.model.optStringOrNull
 
 /** Native collapsible card for live / persisted tool runs inside a chat bubble. */
 @Composable

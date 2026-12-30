@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.data
 
 import android.content.Context
 import android.net.nsd.NsdManager

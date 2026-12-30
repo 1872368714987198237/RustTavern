@@ -9,6 +9,27 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tt.client.data.ApiException
+import tt.client.data.RustTavernApiClient
+import tt.client.model.CheckpointRequest
+import tt.client.model.Message
+import tt.client.model.PromptAssembleRequest
+import tt.client.model.ToolRun
+import tt.client.model.parseCheckpointResponse
+import tt.client.model.parseConflictDetails
+import tt.client.model.parsePromptInspectResponse
+import tt.client.model.parseWidgetCardsResponse
+import tt.client.model.toWireJson
+import tt.client.sync.SseMessage
+import tt.client.sync.SseParser
+import tt.client.sync.SyncSlice
+import tt.client.sync.chatTargetMatches
+import tt.client.sync.parseResourceChanged
+import tt.client.sync.parseResync
+import tt.client.sync.syncReconnectDelayMs
+import tt.client.sync.syncSlicesFor
+import tt.client.ui.cachedMarkdownBlocks
+import tt.client.ui.markdownCacheSize
 
 class Phase6AndroidUpgradeTest {
     /* ── #2/#3 target-scoped sync & generation_started ─────────────────── */

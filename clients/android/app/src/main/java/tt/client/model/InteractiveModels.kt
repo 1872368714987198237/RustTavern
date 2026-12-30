@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.model
 
 import org.json.JSONArray
 import org.json.JSONObject
