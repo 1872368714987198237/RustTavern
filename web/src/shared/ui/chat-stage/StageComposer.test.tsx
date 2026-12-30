@@ -25,7 +25,7 @@ function ControlledComposer({
 }
 
 function hasNonZeroHeight(input: HTMLElement): boolean {
-  const height = Number.parseFloat(input.style.height);
+  const height = Number.parseFloat(input.style.height || input.style.minHeight);
   return Number.isFinite(height) && height >= 44;
 }
 
