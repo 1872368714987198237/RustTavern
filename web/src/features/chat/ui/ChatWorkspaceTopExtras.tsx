@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { ChatMetadata } from '@/entities/chat';
 import { TopicPromptPopover } from './TopicPromptPopover';
 
-export interface ChatWorkspaceTopExtrasProps {
+interface ChatWorkspaceTopExtrasProps {
   interactiveTrigger?: ReactNode;
   topBarExtra?: ReactNode;
   topic: {

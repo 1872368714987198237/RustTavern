@@ -8,7 +8,7 @@ import { toast } from '@/shared/model/uiStore';
 import { errorMessage, getChat, type ChatDetail } from '../api';
 import { chatKeys } from './useChatQueries';
 
-export interface UseChatPaginationOptions {
+interface UseChatPaginationOptions {
   character: string | null;
   fileName: string | null;
   chat: ChatDetail | null;

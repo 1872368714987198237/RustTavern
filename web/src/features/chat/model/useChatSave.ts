@@ -12,7 +12,7 @@ import { parseChatConflict, type ChatConflictPayload } from '../lib/chatConflict
 import { useChatStore } from './chatStore';
 import { chatKeys, useCreateChat, useSaveChat } from './useChatQueries';
 
-export interface ChatSavePayload {
+interface ChatSavePayload {
   messages?: ChatMessage[];
   chatMetadata?: ChatMetadata;
   baseHash?: string | null;
@@ -24,7 +24,7 @@ export interface ChatConflictState extends ChatConflictPayload {
 
 export type ConflictResolution = 'reload' | 'overwrite' | 'branch';
 
-export interface UseChatSaveOptions {
+interface UseChatSaveOptions {
   character: string | null;
   fileName: string | null;
   chat: ChatDetail | null;

@@ -5,7 +5,7 @@ import { Button, Pill } from '@/shared/ui';
 import type { DiceRollRequest, DiceRollView } from '../lib/interactiveTypes';
 import { DiceRollCard } from './DiceRollCard';
 
-export interface DiceQuickTrayProps {
+interface DiceQuickTrayProps {
   onRoll: (request: DiceRollRequest) => Promise<DiceRollView>;
   recentRolls?: readonly DiceRollView[];
   maxRecent?: number;

@@ -77,9 +77,9 @@ function normalizeEntry(entry: z.output<typeof entryBase>) {
   };
 }
 
-export const inspectorEntrySchema = entryBase.transform(normalizeEntry);
+const inspectorEntrySchema = entryBase.transform(normalizeEntry);
 
-export const worldEntrySchema = entryBase
+const worldEntrySchema = entryBase
   .extend({
     uid: optionalNumber,
     world: optionalText,
@@ -103,7 +103,7 @@ export const worldEntrySchema = entryBase
     };
   });
 
-export const macroEffectSchema = z
+const macroEffectSchema = z
   .object({
     name: optionalText,
     macro_name: optionalText,
@@ -120,7 +120,7 @@ export const macroEffectSchema = z
     after: effect.after ?? effect.resolved ?? '',
   }));
 
-export const regexEffectSchema = z
+const regexEffectSchema = z
   .object({
     id: optionalText,
     name: optionalText,
@@ -139,7 +139,7 @@ export const regexEffectSchema = z
   }));
 
 /** The optional inspector fields of `/prompt/assemble`; each degrades to "absent" on older backends. */
-export const inspectorDataSchema = z
+const inspectorDataSchema = z
   .object({
     preset_entries: z.array(inspectorEntrySchema).catch([]),
     world_info_entries: z.array(worldEntrySchema).catch([]),

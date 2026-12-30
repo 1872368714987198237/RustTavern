@@ -2,7 +2,7 @@ import { cn } from '@/shared/lib/cn';
 import type { ToolRunView } from '../lib/interactiveTypes';
 import { ToolRunCard } from './ToolRunCard';
 
-export interface ToolRunListProps {
+interface ToolRunListProps {
   runs: readonly ToolRunView[];
   className?: string;
 }

@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import type { Chat } from '@/entities/chat';
 import { useChatStore, type ChatHostContext } from './chatStore';
 
-export interface UseChatWorkspaceSyncOptions {
+interface UseChatWorkspaceSyncOptions {
   character: string | null;
   activeFileName: string | null;
   chat: Chat | null;

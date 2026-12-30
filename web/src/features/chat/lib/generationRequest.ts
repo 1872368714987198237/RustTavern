@@ -1,7 +1,7 @@
 import type { ChatAttachment, JsonValue } from '@/generated';
 import type { GenerationOperation, GenerationStartRequest } from '../api';
 
-export interface GenerationStartInputs {
+interface GenerationStartInputs {
   character: string;
   chat: string | null;
   userName?: string | null;

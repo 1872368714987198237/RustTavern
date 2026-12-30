@@ -3,7 +3,7 @@ import { matchesInspectorQuery } from '../../model/promptInspect';
 import { SnippetBlock } from './InspectorBits';
 import { InspectorPanel } from './InspectorTabs';
 
-export interface PromptEffectsTabProps {
+interface PromptEffectsTabProps {
   macros: readonly MacroEffect[];
   regexes: readonly RegexEffect[];
   query: string;

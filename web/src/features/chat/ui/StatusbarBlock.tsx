@@ -4,7 +4,7 @@ import type { RenderHtmlBlock } from './ChatMessageItem';
 
 type StatusbarSegment = Extract<HtmlSegment, { kind: 'statusbar' }>;
 
-export interface StatusbarBlockProps {
+interface StatusbarBlockProps {
   segment: StatusbarSegment;
   messageId: number;
   renderHtmlBlock?: RenderHtmlBlock;

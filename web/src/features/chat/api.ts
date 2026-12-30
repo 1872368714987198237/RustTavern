@@ -64,7 +64,7 @@ export type ChatDetail = Chat & {
   has_more?: boolean;
 };
 
-export interface GetChatOptions {
+interface GetChatOptions {
   signal?: AbortSignal;
   /** Return only the last `tail` messages (optionally ending before `before`). */
   tail?: number;

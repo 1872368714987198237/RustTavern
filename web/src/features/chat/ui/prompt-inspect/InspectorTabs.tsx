@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/shared/lib/cn';
 
-export const INSPECT_TABS = [
+const INSPECT_TABS = [
   { id: 'timeline', label: '编排时间线' },
   { id: 'preset', label: '预设条目激活' },
   { id: 'world', label: '世界书命中' },

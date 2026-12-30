@@ -3,7 +3,7 @@ import { History, RotateCcw } from 'lucide-react';
 import { Button, Pill } from '@/shared/ui';
 import { isRecord, type InteractiveStateView, type StateSnapshotView } from '../lib/interactiveTypes';
 
-export interface StateInspectorTabProps {
+interface StateInspectorTabProps {
   state: InteractiveStateView;
   onApplyPatch: (patch: Record<string, unknown>) => Promise<void> | void;
   onRollback: (version: number) => Promise<void> | void;

@@ -20,7 +20,7 @@ import { useChatSend } from './useChatSend';
 import { chatKeys, useCreateChat } from './useChatQueries';
 import type { StartGenerationInput } from './useGenerationStream';
 
-export interface UseChatActionsOptions {
+interface UseChatActionsOptions {
   character: string | null;
   fileName: string | null;
   chat: ChatDetail | null;

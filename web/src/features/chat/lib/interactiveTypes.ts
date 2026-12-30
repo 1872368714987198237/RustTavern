@@ -6,7 +6,7 @@
 
 export type ReactionMode = 'queue' | 'auto' | 'silent';
 
-export interface DiceTermView {
+interface DiceTermView {
   kind: string;
   expression: string;
   negative: boolean;

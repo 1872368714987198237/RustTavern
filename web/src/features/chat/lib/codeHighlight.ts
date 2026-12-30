@@ -6,7 +6,7 @@
 
 export type TokenKind = 'kw' | 'str' | 'num' | 'com' | 'type' | 'fn' | 'op';
 
-export interface CodeToken {
+interface CodeToken {
   kind: TokenKind | null;
   value: string;
 }
@@ -147,7 +147,7 @@ function compile(language: string): { re: RegExp; kinds: TokenKind[] } | null {
 }
 
 /** Canonicalizes a language label or alias; unknown labels stay lowercased. */
-export function canonicalLanguage(raw: string | null | undefined): string | null {
+function canonicalLanguage(raw: string | null | undefined): string | null {
   const value = (raw ?? '').trim().toLowerCase();
   if (!value) return null;
   return LANGUAGE_ALIASES[value] ?? value;

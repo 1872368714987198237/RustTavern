@@ -7,7 +7,7 @@ import {
   type ToolToggleSettings,
 } from '../lib/interactiveTypes';
 
-export interface ToolsToggleTabProps {
+interface ToolsToggleTabProps {
   settings: ToolToggleSettings;
   extensions?: readonly ExtensionToolSummary[];
   onChange: (next: ToolToggleSettings) => void;

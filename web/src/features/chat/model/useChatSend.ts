@@ -11,7 +11,7 @@ import { applySlashEffects } from '../lib/slashEffects';
 import type { StartGenerationInput } from './generationStreamTypes';
 import { chatKeys } from './useChatQueries';
 
-export interface UseChatSendOptions {
+interface UseChatSendOptions {
   character: string | null;
   fileName: string | null;
   userName?: string | null;
