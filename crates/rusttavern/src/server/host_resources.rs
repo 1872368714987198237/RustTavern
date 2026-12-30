@@ -68,7 +68,9 @@ pub async fn serve_host_resource(
 
     let (parts, body) = response.into_parts();
     let mut builder = Response::builder().status(parts.status);
-    *builder.headers_mut().unwrap() = parts.headers;
+    if let Some(headers) = builder.headers_mut() {
+        *headers = parts.headers;
+    }
     let body = match body {
         HostResourcePayload::Bytes(bytes) => Body::from(bytes),
         // Streamed straight from the file handle instead of being materialised, so a

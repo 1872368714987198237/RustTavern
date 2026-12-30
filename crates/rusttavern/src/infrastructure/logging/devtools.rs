@@ -69,7 +69,7 @@ impl BackendLogStore {
             entry.message = truncate_utf8(&entry.message, BACKEND_LOG_MAX_MESSAGE_BYTES);
         }
 
-        let mut entries = self.entries.lock().unwrap();
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.push_back(entry);
         if entries.len() > BACKEND_LOG_BUFFER_LIMIT {
             entries.pop_front();

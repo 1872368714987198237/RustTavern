@@ -49,7 +49,7 @@ impl LlmApiLogStore {
         self.enforce_keep_limit();
 
         let index_snapshot = {
-            let index = self.index.lock().unwrap();
+            let index = self.index.lock().unwrap_or_else(|e| e.into_inner());
             index.iter().cloned().collect::<Vec<_>>()
         };
         let log_root = self.log_root.clone();
@@ -83,7 +83,7 @@ impl LlmApiLogStore {
         let keep = self.keep.load(Ordering::Relaxed) as usize;
 
         let (removed_ids, index_snapshot) = {
-            let mut index = self.index.lock().unwrap();
+            let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
             index.push_back(index_entry);
             let mut removed = Vec::new();
             while index.len() > keep {
@@ -131,7 +131,7 @@ impl LlmApiLogStore {
     fn enforce_keep_limit(&self) {
         let keep = self.keep.load(Ordering::Relaxed) as usize;
         let removed_ids = {
-            let mut index = self.index.lock().unwrap();
+            let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
             let mut removed = Vec::new();
             while index.len() > keep {
                 if let Some(entry) = index.pop_front() {

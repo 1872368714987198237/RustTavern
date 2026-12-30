@@ -85,7 +85,7 @@ impl HttpClientPool {
     ) -> Result<(), DomainError> {
         let proxy = proxy_from_settings(settings)?;
 
-        let mut state = self.state.write().unwrap();
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
         state.proxy = proxy;
         state.clients.clear();
         state.revision += 1;
@@ -103,7 +103,7 @@ impl HttpClientPool {
     ) -> Result<(Client, u64), DomainError> {
         loop {
             let (revision, proxy) = {
-                let state = self.state.read().unwrap();
+                let state = self.state.read().unwrap_or_else(|e| e.into_inner());
                 if let Some(client) = state.clients.get(&profile) {
                     return Ok((client.clone(), state.revision));
                 }
@@ -113,7 +113,7 @@ impl HttpClientPool {
 
             let client = build_profile_client(profile, proxy, &self.product_user_agent)?;
 
-            let mut state = self.state.write().unwrap();
+            let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
             if state.revision != revision {
                 continue;
             }
@@ -129,7 +129,7 @@ impl HttpClientPool {
     }
 
     pub fn git_blocking_client_builder(&self) -> BlockingClientBuilder {
-        let proxy = self.state.read().unwrap().proxy.clone();
+        let proxy = self.state.read().unwrap_or_else(|e| e.into_inner()).proxy.clone();
         let mut builder = BlockingClient::builder()
             .no_proxy()
             .connect_timeout(GIT_CONNECT_TIMEOUT)

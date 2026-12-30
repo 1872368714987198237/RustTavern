@@ -6,11 +6,14 @@
  * preserving `/content/colab-builds/rusttavern/target` and `~/.cargo`.
  */
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REMOTE_DIR = '/content/colab-builds/rusttavern';
+const COLAB_PY = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'colab-builder', 'scripts', 'colab_build.py');
 
 function parseArgs(argv) {
     const o = { mode: 'git', branch: 'colab/verify', remote: 'origin', retries: 2, cmd: '' };
@@ -26,18 +29,22 @@ function parseArgs(argv) {
 }
 
 function run(cmd, args, { allowFailure = false, capture = false } = {}) {
-    const isWin = process.platform === 'win32';
-    const actual = isWin && cmd === 'colab-build' ? 'colab-build.cmd' : cmd;
-    const res = spawnSync(actual, args, {
+    let actual = cmd;
+    let finalArgs = args;
+    if (cmd === 'colab-build' && fs.existsSync(COLAB_PY)) {
+        actual = 'python';
+        finalArgs = [COLAB_PY, ...args];
+    }
+    const res = spawnSync(actual, finalArgs, {
         cwd: REPO_ROOT,
         stdio: capture ? 'pipe' : 'inherit',
         encoding: 'utf8',
-        shell: isWin && actual.endsWith('.cmd'),
+        shell: false,
         env: { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
     });
     if (!allowFailure && res.status !== 0) {
         const detail = capture ? `\n${res.stderr || res.stdout || ''}` : '';
-        throw new Error(`Command failed (${res.status ?? 'signal'}): ${actual} ${args.join(' ')}${detail}`);
+        throw new Error(`Command failed (${res.status ?? 'signal'}): ${actual} ${finalArgs.join(' ')}${detail}`);
     }
     return res;
 }
