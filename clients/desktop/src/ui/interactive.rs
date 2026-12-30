@@ -18,7 +18,9 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
-pub use widgets::{dice_chips, die_colors, tone_color};
+pub use widgets::dice_chips;
+#[cfg(test)]
+pub use widgets::{die_colors, tone_color};
 use widgets::widget_card;
 
 fn show(value: &Value) -> String {

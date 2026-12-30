@@ -10,17 +10,18 @@ mod tests;
 mod types;
 
 pub use client::Client;
-pub use connection::{enc, client_id, ApiError, Connection};
+pub use connection::{client_id, ApiError, Connection};
+#[cfg(test)]
+pub use connection::enc;
 pub use interactive_types::{
-    AssembledMessage, Consumed, DiceResult, DiceRoll, DiceTerm, InteractiveState,
-    MacroEffectInspect, PresetEntryInspector, PromptAssemble, PromptBreakdown, PromptPart,
-    ReactionMode, RegexEffectInspect, Rolled, StateSnapshot, WidgetCardAction, WidgetCardBadge,
-    WidgetCardRow, WidgetCardsResponse, WidgetEvent, WidgetStateCard, WorldInfoEntryInspector,
+    DiceResult, DiceRoll, InteractiveState, PromptAssemble, ReactionMode, Rolled, WidgetCardAction,
+    WidgetCardsResponse, WidgetStateCard,
 };
 pub use sse::{GlobalEvent, ResourceChanged, StreamFrame};
 pub use types::{
-    save_chat_body, ActiveConnection, Assistant, AssistantName, BackupCreated, BackupItem,
-    BackupRestored, BackupsList, Character, Chat, ChatConflict, ChatSummary, CheckpointRequest,
-    CheckpointResponse, CherryImportSummary, CherryTopicSummary, Connections, Message, MessageExtra,
-    Profile, QuickSwitch, SavedChat, Started, ToolRun,
+    ActiveConnection, Assistant, BackupCreated, BackupItem, BackupRestored, BackupsList, Character,
+    Chat, ChatSummary, CheckpointRequest, CheckpointResponse, CherryImportSummary, Connections,
+    Message, MessageExtra, QuickSwitch, SavedChat, Started, ToolRun,
 };
+#[cfg(test)]
+pub use types::save_chat_body;

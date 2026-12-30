@@ -17,13 +17,17 @@ use types::EffectSender;
 
 pub mod chat_ops;
 pub mod sync;
+#[cfg(test)]
+mod tests;
 pub mod types;
 pub mod worker;
 
 pub use types::{
     Choice, ChatConflictState, Die, Drain, EFFORTS, Effect, Job, JobKind, Link, Live, Modal,
-    OPERATIONS, PromptTab, QUICK_DICE, RetryNotice, Tray, dice_groups, models, operation_label,
+    OPERATIONS, PromptTab, QUICK_DICE, Tray, dice_groups, models, operation_label,
 };
+#[cfg(test)]
+pub use types::RetryNotice;
 
 #[derive(Debug)]
 pub struct App {
