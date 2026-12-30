@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.model
 
 import org.json.JSONObject
 import java.util.Locale

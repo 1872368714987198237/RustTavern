@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.data
 
 import okhttp3.Call
 import okhttp3.Callback
@@ -11,6 +11,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import tt.client.model.Character
+import tt.client.model.Chat
+import tt.client.model.ChatSummary
+import tt.client.model.CheckpointRequest
+import tt.client.model.CheckpointResponse
+import tt.client.model.CreatedChat
+import tt.client.model.Message
+import tt.client.model.SavedChatResponse
+import tt.client.model.parseCheckpointResponse
+import tt.client.model.parseCreatedChat
+import tt.client.model.parsePersistedToolRuns
+import tt.client.model.parseSavedChatResponse
+import tt.client.model.toWireJson
+import tt.client.sync.SseMessage
+import tt.client.sync.SseParser
+import tt.client.sync.StreamFrame
+import tt.client.sync.parseFrame
+import tt.client.model.optStringOrNull
 
 /** Where `rusttavern` listens and how to authenticate. */
 data class Connection(val baseUrl: String, val username: String = "", val password: String = "") {
@@ -43,7 +61,7 @@ class RustTavernApiClient(
     /** A stream idles between tokens; it gets its own reader timeout. */
     private val streamClient = client.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()
 
-    private fun request(method: String, path: String, body: JSONObject? = null, stream: Boolean = false): Request {
+    internal fun request(method: String, path: String, body: JSONObject? = null, stream: Boolean = false): Request {
         val builder = Request.Builder()
             .url(connection.base + path)
             .header("x-tt-invoke", "1")
@@ -62,7 +80,7 @@ class RustTavernApiClient(
         return builder.build()
     }
 
-    private fun call(request: Request, onResult: (Result<String>) -> Unit): Call {
+    internal fun call(request: Request, onResult: (Result<String>) -> Unit): Call {
         val call = client.newCall(request)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = onResult(Result.failure(e))
@@ -77,7 +95,7 @@ class RustTavernApiClient(
         return call
     }
 
-    private fun <T> json(request: Request, read: (JSONObject) -> T, onResult: (Result<T>) -> Unit): Call =
+    internal fun <T> json(request: Request, read: (JSONObject) -> T, onResult: (Result<T>) -> Unit): Call =
         call(request) { result ->
             onResult(result.mapCatching { read(JSONObject(it)) })
         }
@@ -93,14 +111,14 @@ class RustTavernApiClient(
         )
     }
 
-    private fun path(vararg segments: String) = segments.joinToString("/") { s ->
+    internal fun path(vararg segments: String) = segments.joinToString("/") { s ->
         java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%2F", "/")
     }
 
-    private fun query(value: String): String =
+    internal fun query(value: String): String =
         java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun queryString(vararg pairs: Pair<String, String?>): String =
+    internal fun queryString(vararg pairs: Pair<String, String?>): String =
         pairs.mapNotNull { (key, value) -> value?.let { "${query(key)}=${query(it)}" } }
             .joinToString("&")
 
@@ -214,132 +232,6 @@ class RustTavernApiClient(
                 JSONArray(body).let { a -> (0 until a.length()).map(a::getString) }
             })
         }
-
-    /* ── Phase 5: cold backups ─────────────────────────────────────────── */
-
-    fun backups(onResult: (Result<List<ColdBackup>>) -> Unit): Call =
-        call(request("GET", "/api/v1/backups?scope=all")) { result ->
-            onResult(result.mapCatching { body -> parseColdBackups(JSONObject(body)) })
-        }
-
-    fun createBackup(request: CreateBackupRequest, onResult: (Result<Unit>) -> Unit): Call =
-        call(request("POST", "/api/v1/backups/create", request.toJson())) { result ->
-            onResult(result.mapCatching { Unit })
-        }
-
-    fun restoreBackup(backupId: String, onResult: (Result<Unit>) -> Unit): Call =
-        call(request("POST", "/api/v1/backups/restore", restoreBackupBody(backupId))) { result ->
-            onResult(result.mapCatching { Unit })
-        }
-
-    /* ── Wave A: connections, assistant topics ─────────────────────────── */
-
-    fun connections(onResult: (Result<ConnectionsOverview>) -> Unit): Call =
-        json(request("GET", "/api/v1/connections"), ::parseConnectionsOverview, onResult)
-
-    fun quickSwitch(switchRequest: QuickSwitchRequest, onResult: (Result<ConnectionsOverview>) -> Unit): Call =
-        json(
-            request("POST", "/api/v1/connections/quick-switch", switchRequest.toJson()),
-            ::parseConnectionsOverview,
-            onResult,
-        )
-
-    fun ensureAssistant(
-        createChat: Boolean = true,
-        title: String? = null,
-        systemPrompt: String? = null,
-        onResult: (Result<AssistantEnsure>) -> Unit,
-    ): Call {
-        val body = JSONObject().put("create_chat", createChat)
-        title?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("title", it) }
-        systemPrompt?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("system_prompt", it) }
-        return json(request("POST", "/api/v1/assistant/ensure", body), ::parseAssistantEnsure, onResult)
-    }
-
-    /* ── Wave B: dice, interactive state, widget events ────────────────── */
-
-    fun rollDice(roll: DiceRollRequest, onResult: (Result<DiceRollResponse>) -> Unit): Call =
-        json(request("POST", "/api/v1/dice/roll", roll.toJson()), ::parseDiceRollResponse, onResult)
-
-    fun interactiveState(character: String, chat: String, onResult: (Result<InteractiveState>) -> Unit): Call {
-        val query = queryString("character" to character, "chat" to chat)
-        return json(request("GET", "/api/v1/interactive/state?$query"), ::parseInteractiveState, onResult)
-    }
-
-    fun interactiveCards(character: String, chat: String, onResult: (Result<WidgetCardsResponse>) -> Unit): Call {
-        val query = queryString("character" to character, "chat" to chat)
-        return json(request("GET", "/api/v1/interactive/cards?$query"), ::parseWidgetCardsResponse, onResult)
-    }
-
-    fun promptAssemble(payload: PromptAssembleRequest, onResult: (Result<PromptInspectResponse>) -> Unit): Call =
-        json(request("POST", "/api/v1/prompt/assemble", payload.toJson()), ::parsePromptInspectResponse, onResult)
-
-    fun patchInteractiveState(request: StatePatchRequest, onResult: (Result<InteractiveState>) -> Unit): Call =
-        json(request("PATCH", "/api/v1/interactive/state", request.toJson()), ::parseInteractiveState, onResult)
-
-    fun rollbackInteractiveState(
-        character: String,
-        chat: String,
-        targetVersion: Long,
-        onResult: (Result<InteractiveState>) -> Unit,
-    ): Call {
-        val body = JSONObject()
-            .put("character", character)
-            .put("chat", chat)
-            .put("target_version", targetVersion)
-        return json(request("POST", "/api/v1/interactive/state/rollback", body), ::parseInteractiveState, onResult)
-    }
-
-    fun interactiveEvents(
-        character: String,
-        chat: String,
-        pendingOnly: Boolean? = null,
-        onResult: (Result<WidgetEventsResponse>) -> Unit,
-    ): Call {
-        val query = queryString(
-            "character" to character,
-            "chat" to chat,
-            "pending_only" to pendingOnly?.toString(),
-        )
-        return json(request("GET", "/api/v1/interactive/events?$query"), ::parseWidgetEventsResponse, onResult)
-    }
-
-    fun recordInteractiveEvent(
-        event: WidgetEventRecordRequest,
-        onResult: (Result<WidgetEventRecordResponse>) -> Unit,
-    ): Call = json(
-        request("POST", "/api/v1/interactive/events", event.toJson()),
-        ::parseWidgetEventRecordResponse,
-        onResult,
-    )
-
-    fun consumeInteractiveEvents(
-        character: String,
-        chat: String,
-        eventIds: List<String>? = null,
-        onResult: (Result<WidgetEventsConsumeResponse>) -> Unit,
-    ): Call {
-        val body = JSONObject().put("character", character).put("chat", chat)
-        if (eventIds != null) {
-            body.put("event_ids", JSONArray().apply { eventIds.forEach { put(it) } })
-        }
-        return json(
-            request("POST", "/api/v1/interactive/events/consume", body),
-            ::parseWidgetEventsConsumeResponse,
-            onResult,
-        )
-    }
-
-    /** Settles a delegated (`tool_call_request` with delegated=true) tool call. */
-    fun submitToolResult(
-        generationId: String,
-        request: ToolResultSubmitRequest,
-        onResult: (Result<Boolean>) -> Unit,
-    ): Call = json(
-        request("POST", "/api/v1/generation/${path(generationId)}/tool-result", request.toJson()),
-        { it.optBoolean("accepted", false) },
-        onResult,
-    )
 
     /**
      * Reads `GET /api/v1/stream/{id}` on OkHttp's dispatcher until the

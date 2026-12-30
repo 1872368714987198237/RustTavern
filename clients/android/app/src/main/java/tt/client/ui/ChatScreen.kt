@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
@@ -51,6 +51,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.delay
+import tt.client.model.ChatConflict
+import tt.client.model.Link
+import tt.client.model.Message
+import tt.client.model.ReactionMode
+import tt.client.model.RetryNotice
+import tt.client.model.retryRemainingMs
+import tt.client.vm.ChatViewModel
+import tt.client.vm.checkpointAt
+import tt.client.vm.clearWidgetEvents
+import tt.client.vm.continueGeneration
+import tt.client.vm.deleteMessage
+import tt.client.vm.dismissConflict
+import tt.client.vm.editMessage
+import tt.client.vm.impersonate
+import tt.client.vm.loadOlderMessages
+import tt.client.vm.regenerateMessage
+import tt.client.vm.resolveConflictKeepLocal
+import tt.client.vm.resolveConflictLoadLatest
+import tt.client.vm.resolveConflictSaveAsBranch
+import tt.client.vm.send
+import tt.client.vm.setReactionMode
+import tt.client.vm.triggerReactionToEvents
 
 /**
  * The chat: top bar with quick-switch / interactive / prompt inspector

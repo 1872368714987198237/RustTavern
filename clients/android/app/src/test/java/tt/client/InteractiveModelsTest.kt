@@ -8,6 +8,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tt.client.model.DiceRollRequest
+import tt.client.model.ReactionMode
+import tt.client.model.diceRollFromData
+import tt.client.model.parseDiceRoll
+import tt.client.model.parseDiceRollResponse
+import tt.client.model.parseInteractiveState
+import tt.client.model.parsePersistedToolRuns
 
 class InteractiveModelsTest {
     @Test

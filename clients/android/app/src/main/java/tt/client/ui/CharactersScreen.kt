@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +33,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tt.client.vm.ChatViewModel
+import tt.client.vm.createAssistantTopic
 
 /**
  * Cherry Studio style: the character library on the left, the selected

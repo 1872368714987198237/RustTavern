@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,6 +40,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tt.client.model.ToolRun
+import tt.client.vm.impersonate
 
 /**
  * One bubble: author line, collapsible reasoning, tool run cards, Markdown body,

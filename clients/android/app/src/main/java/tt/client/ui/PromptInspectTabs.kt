@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,157 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-enum class PromptInspectTab(val label: String) {
-    TIMELINE("时间线"),
-    PRESET("预设条目"),
-    WORLD_INFO("世界书"),
-    MACROS("宏与正则"),
-    WIRE("原始载荷"),
-}
-
-/**
- * Material 3 bottom sheet for `POST /api/v1/prompt/assemble`: shows the
- * outgoing message timeline, preset entries, world-info activations, macro /
- * regex effects and the raw wire payload preview.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PromptInspectSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tab by remember { mutableStateOf(PromptInspectTab.TIMELINE) }
-    LaunchedEffect(Unit) { vm.loadPromptInspect() }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Panel,
-        contentColor = TextMain,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            val inspect = vm.promptInspect
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Prompt 与载荷检查器",
-                        fontWeight = FontWeight.Bold,
-                        color = TextMain,
-                        fontSize = 17.sp,
-                    )
-                    val summary = when {
-                        vm.promptInspectBusy -> "正在组装 Prompt…"
-                        inspect != null -> "${inspect.totalTokens} / ${inspect.maxContext} tokens · ${inspect.messages.size} 条消息"
-                        else -> "POST /api/v1/prompt/assemble"
-                    }
-                    Text(
-                        summary,
-                        color = Muted,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    "刷新",
-                    color = Accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AccentSoft)
-                        .clickable(enabled = !vm.promptInspectBusy) { vm.loadPromptInspect() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            vm.promptInspectError?.let { message ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ErrorRed.copy(alpha = 0.15f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        message,
-                        color = ErrorRed,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "重试",
-                        color = Accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clickable(enabled = !vm.promptInspectBusy) { vm.loadPromptInspect() }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-            if (inspect != null) {
-                PromptTabs(tab) { tab = it }
-                Spacer(Modifier.height(12.dp))
-                when (tab) {
-                    PromptInspectTab.TIMELINE -> TimelineTab(inspect)
-                    PromptInspectTab.PRESET -> PresetTab(inspect)
-                    PromptInspectTab.WORLD_INFO -> WorldInfoTab(inspect)
-                    PromptInspectTab.MACROS -> MacroRegexTab(inspect)
-                    PromptInspectTab.WIRE -> WireTab(inspect)
-                }
-            } else if (!vm.promptInspectBusy) {
-                EmptyInspect("尚未加载 Prompt 检查结果，点击右上角「刷新」重试。")
-            }
-        }
-    }
-}
+import tt.client.model.PromptInspectResponse
 
 @Composable
-private fun PromptTabs(selected: PromptInspectTab, onSelect: (PromptInspectTab) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Hover)
-            .horizontalScroll(rememberScrollState())
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        PromptInspectTab.entries.forEach { item ->
-            val active = item == selected
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (active) AccentSoft else Color.Transparent)
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    item.label,
-                    color = if (active) Accent else Muted,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyInspect(message: String) {
+internal fun EmptyInspect(message: String) {
     Text(
         message,
         color = Muted,
@@ -240,7 +93,7 @@ private fun InspectSection(title: String) {
 }
 
 @Composable
-private fun TimelineTab(inspect: PromptInspectResponse) {
+internal fun TimelineTab(inspect: PromptInspectResponse) {
     InspectSection("发送给上游的 ${inspect.messages.size} 条消息（最旧在前）")
     if (inspect.messages.isEmpty()) {
         EmptyInspect("没有组装出任何消息。")
@@ -295,7 +148,7 @@ private fun TimelineTab(inspect: PromptInspectResponse) {
 }
 
 @Composable
-private fun PresetTab(inspect: PromptInspectResponse) {
+internal fun PresetTab(inspect: PromptInspectResponse) {
     InspectSection("预设条目 ${inspect.presetEntries.size} 条")
     if (inspect.presetEntries.isEmpty()) {
         EmptyInspect("没有预设条目信息。")
@@ -362,7 +215,7 @@ private fun PresetTab(inspect: PromptInspectResponse) {
 }
 
 @Composable
-private fun WorldInfoTab(inspect: PromptInspectResponse) {
+internal fun WorldInfoTab(inspect: PromptInspectResponse) {
     InspectSection("世界书条目 ${inspect.worldInfoEntries.size} 条")
     if (inspect.worldInfoEntries.isEmpty()) {
         EmptyInspect("没有世界书条目信息。")
@@ -427,7 +280,7 @@ private fun WorldInfoTab(inspect: PromptInspectResponse) {
 }
 
 @Composable
-private fun MacroRegexTab(inspect: PromptInspectResponse) {
+internal fun MacroRegexTab(inspect: PromptInspectResponse) {
     InspectSection("宏改写 ${inspect.macroEffects.size} 条")
     if (inspect.macroEffects.isEmpty()) {
         EmptyInspect("没有宏改写记录。")
@@ -514,7 +367,7 @@ private fun MacroRegexTab(inspect: PromptInspectResponse) {
 }
 
 @Composable
-private fun WireTab(inspect: PromptInspectResponse) {
+internal fun WireTab(inspect: PromptInspectResponse) {
     val clipboard = LocalClipboardManager.current
     val payload = inspect.wirePayloadText()
     Row(verticalAlignment = Alignment.CenterVertically) {

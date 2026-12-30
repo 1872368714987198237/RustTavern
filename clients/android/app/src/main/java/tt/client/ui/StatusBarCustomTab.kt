@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import android.content.Context
 import android.net.Uri

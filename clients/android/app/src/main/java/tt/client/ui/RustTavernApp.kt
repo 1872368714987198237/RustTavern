@@ -1,7 +1,8 @@
-package tt.client
+package tt.client.ui
 
 import android.app.Application
 import android.content.Context
+import tt.client.data.Connection
 
 /** Process-wide: the saved connection, on the main thread only. */
 class RustTavernApp : Application() {

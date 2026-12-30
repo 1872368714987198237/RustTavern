@@ -6,6 +6,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tt.client.model.QuickSwitchRequest
+import tt.client.model.ReactionMode
+import tt.client.model.StatePatchRequest
+import tt.client.model.parseConnectionsOverview
+import tt.client.model.parseReasoningEffort
 
 class QuickSwitchTest {
     @Test

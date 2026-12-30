@@ -1,4 +1,4 @@
-package tt.client
+package tt.client.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tt.client.model.DiceRoll
 
 /** Tactile D&D / COC dice card with kept/dropped chips and NAT 20 / NAT 1 badges. */
 @OptIn(ExperimentalLayoutApi::class)

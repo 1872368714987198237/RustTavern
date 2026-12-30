@@ -3,6 +3,12 @@ package tt.client
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import tt.client.sync.SseMessage
+import tt.client.sync.SseParser
+import tt.client.sync.StreamFrame
+import tt.client.sync.parseFrame
+import tt.client.ui.Block
+import tt.client.ui.parseMarkdown
 
 class SseParserTest {
     private fun parse(vararg lines: String): List<SseMessage> {
