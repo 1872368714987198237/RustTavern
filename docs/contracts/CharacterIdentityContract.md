@@ -41,7 +41,9 @@ JS 侧的边界规则：
 
 核心实现位置：
 
-- `src/host/main/services/characters/character-identity.js`
+- `crates/tt-domain/src/models/filename.rs`
+- `crates/rusttavern/src/server/api/characters.rs`
+- `web/src/features/characters/`
 
 持续开发约束：
 

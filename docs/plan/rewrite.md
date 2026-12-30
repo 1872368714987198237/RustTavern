@@ -9,7 +9,7 @@
 2. 你确认过的决定进 §1 的表，带日期。
 3. 要改决定：在 §1 加一行"变更"，说明改了什么、为什么；不覆盖旧行。
 4. 我发现说法互相矛盾时，只在 §9"待确认"里问一次，不自行猜。
-5. **工作节奏（12-17 定）**：一个阶段的代码在本地全部写完，期间只用 `scripts/local-rust-check.mjs` 做静态校验（手机上没有 cargo），不推送；阶段完成后再统一 push + build（CI + Termux 包），省 CI 额度。
+5. **工作节奏（12-17 定）**：一个阶段的代码在本地全部写完，期间只用 `colab-build`（云端增量编译与测试）与 `scripts/check-rust-crate-boundaries.mjs` 做静态校验（手机上没有 cargo），不推送；阶段完成后再统一 push + build（CI + Termux 包），省 CI 额度。
 6. **开发期间不碰正在使用的安装（12-17 定）**：`~/tauritavern-termux-arm64` 的二进制、前端 `src/`、`config.yaml`、`data/` 一律不动、不覆盖、不替换——那是你在用的环境。要试新构建时，装到独立目录（如 `~/rusttavern-next/`），用数据**副本**，用不同端口；何时切换由你说了算。
 
 ---
@@ -59,8 +59,8 @@
 
 | 决定 | 日期 |
 | --- | --- |
-| 前端 **React 19** + TypeScript 严格模式 + Vite + Tailwind CSS v4 + TanStack Query + Zustand（按域拆分细粒度 store）+ TanStack Virtual + Vitest，高解耦、小文件、FSD 五层硬边界（见 §6 与 `docs/frontend/handbook/REACT.md`） | 12-18 / 12-26 |
-| 新前端技术手册与护栏：`docs/frontend/handbook/REACT.md` + `scripts/check-frontend-guardrails.mjs`（同时守护旧 `src/` 与新 `web/src/`） | 12-26 |
+| 前端 **React 19** + TypeScript 严格模式 + Vite + Tailwind CSS v4 + TanStack Query + Zustand（按域拆分细粒度 store）+ TanStack Virtual + Vitest，高解耦、小文件、FSD 五层硬边界（见 §6 与 `docs/frontend/REACT.md`） | 12-18 / 12-26 |
+| 新前端技术手册与护栏：`docs/frontend/REACT.md` + `scripts/check-frontend-guardrails.mjs`（同时守护旧 `src/` 与新 `web/src/`） | 12-26 |
 | UI 对标：结构学 **Tavo**，聊天沉浸感学 **猫箱**，纯对话效率与桌面质感融合 **Cherry Studio / RikkaHub**（顶栏模型/预设胶囊、折叠推理面板、Token 胶囊、代码块一键复制、按需 KaTeX 数学公式） | 12-17 / 12-26 |
 | **状态栏完整运行**：HTML 代码块（状态栏）在新前端里连同 JavaScript 一起运行，并**兼容酒馆助手的脚本 API**（规范见 `docs/frontend/statusbar-runtime/`）。用户知悉并接受风险；"只渲染不执行脚本"已否决 | 12-17 |
 | **BS BioTracker 直接放弃**，以后也不做原生等价物 | 12-17 |
@@ -84,7 +84,7 @@
 | 12-17 | 新增 `docs/frontend/statusbar-runtime/`：酒馆助手 API 目录（由 `scripts/statusbar-api-catalog.mjs` 从其类型声明抽出）与运行时约定 |
 | 12-17 | **MVU 相关不适配**（用户决定，后果无所谓）。状态栏的用户验收用新建角色卡 **黑杰克**（首条消息 = HTML 21 点游戏 + 宿主自检，`tests/fixtures/characters/黑杰克.json`） |
 | 12-18 晚 | **推送纪律**再改：按地基检查点推送（A–E 写完就推），CI 失败邮件是"还在干活"的信号；不加静默编译工作流 |
-| 12-18 下午 | **前端框架 Vue 3 → React**（用户决定，工作迁移到电脑上时提出）。`web/` 尚不存在，没有代码要改；要改的是 `docs/frontend/handbook/CONVENTIONS.md`（改成 React 约定）、`scripts/check-frontend-guardrails.mjs`（改成 React 规则）、§5/§6 的文字。硬边界（五层依赖、≤ 250 行、请求只经 `api.ts`、状态栏运行时设计、类型由 Rust 导出）不变。技术栈待给用户一页设计确认（§9） |
+| 12-18 下午 | **前端框架 Vue 3 → React**（用户决定，工作迁移到电脑上时提出）。`web/` 尚不存在，没有代码要改；要改的是 `docs/frontend/REACT.md`（改成 React 约定）、`scripts/check-frontend-guardrails.mjs`（改成 React 规则）、§5/§6 的文字。硬边界（五层依赖、≤ 250 行、请求只经 `api.ts`、状态栏运行时设计、类型由 Rust 导出）不变。技术栈待给用户一页设计确认（§9） |
 | 12-18 下午 | **工作迁移到电脑上的另一个 agent**。交接总入口 `docs/plan/HANDOFF.md`；手机时期"不跑 cargo"的规则作废，改为"本地 clippy + test 全绿再推"。G/H/I 由 swarm 留下半成品在 `agent/g` `agent/h` `agent/i` 分支（未编译） |
 | 12-26 | **Phase 2（G / H / I）与 Phase 3（React 19 + 状态栏运行时）全部完成并完成真机实测验收**：云端环境补齐 Phase 2 G/H/I（含 GLM-5.4 异构二审与 `ts-rs` 12 导出 111 个 DTO），在用户明确免确认授权下落地 `web/` React 19 新前端与状态栏同源无沙箱运行时，融合 Cherry Studio / RikkaHub 对话细节，并新增零 WebView 原生客户端方案与起步工程（`docs/plan/native-clients.md`、`clients/desktop/`、`clients/android/`）；真服务器 `/api/v1` 冒烟 49/49 全绿，内置浏览器实测 `黑杰克.json` 21 点可玩且宿主自检 15/15 全绿 |
 | 12-26 | **Phase 5（B/S + Thin-Client）完成并发布 `v2.2.0`**：Cherry Studio v1.x/v0.x/单文件/Markdown 导入（`POST /api/v1/import/cherry-studio` + dry-run 模态框，保留推理）、多端无冲突同步（`X-RT-Client-Id`、无冲突 `PATCH /api/v1/settings`、`/api/v1/events` SSE `resource_changed` 带 `id: <revision>` + `resync` + 远端更新横幅）、移除旧版自动更新器错误弹窗、冷备份与一键可视化回滚（`/api/v1/backups*` 原子恢复 + 安全快照 + 三端「冷备份」抽屉）、移动端 IME 全选删除锁死修复与回归测试、可控自动重试（`rusttavern_auto_retry`、CJK 感知 `min_tokens`、`max_retries`、延迟/退避、可中止 `retry_scheduled` SSE 倒计时）、2-Pane 自动保存预设工坊（600ms 防抖整预设保存 + 切换/卸载 flush、拖拽与上下重排、快捷宏胶囊、采样标签）、5 标签 Prompt & Payload 检查器（`编排时间线` / `预设条目激活` / `世界书命中` / `宏与正则效果` / `原始 API Payload`，脱敏 payload，全新安装回退默认 prompt 顺序）、桌面端升级 Zed GPUI 0.3.0 + `gpui-kit 1.1.0`、Android 端 Phase 5 实时 SSE 同步/自动重试倒计时/冷备份 sheet 并完成 Gradle APK 构建。验证：84 条 `/api/v1` 路由、200 个 `ts-rs` 类型、1,222+ Rust 测试、620 契约测试、346 Vitest、107/107 实机冒烟、0 控制台/页面错误，5 平台产物云端编译并发布于 `v2.2.0` |
@@ -283,7 +283,7 @@ web/src/
 
 - 依赖只能向下：`app → pages → features → entities → shared`；features 彼此不可见；`scripts/check-frontend-guardrails.mjs` 强制校验
 - 单文件 ≤ 250 行（`generated/` 与测试除外）；每个 feature 一页 ≤ 60 行 README；改一个 feature 只需读它自己的文件夹 + 接口
-- 写法硬约定在 `docs/frontend/handbook/REACT.md`
+- 写法硬约定在 `docs/frontend/REACT.md`
 
 ---
 
@@ -336,7 +336,7 @@ web/src/
 
 Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都已在 12-17 答复并记入 §1.3。
 
-**已确认并落地（12-26）**：用户明确授权免确认推进 Phase 3 React 19 技术栈（React 19 + TypeScript 严格模式 + Vite + Tailwind CSS v4 + TanStack Query + Zustand + TanStack Virtual + Vitest），已成文于 `docs/frontend/handbook/REACT.md` 并全部实施验收完毕。
+**已确认并落地（12-26）**：用户明确授权免确认推进 Phase 3 React 19 技术栈（React 19 + TypeScript 严格模式 + Vite + Tailwind CSS v4 + TanStack Query + Zustand + TanStack Virtual + Vitest），已成文于 `docs/frontend/REACT.md` 并全部实施验收完毕。
 
 ---
 
@@ -358,7 +358,7 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 1. `AGENTS.md`（规则）
 2. `docs/plan/phase2-worklog.md`（Phase 2 工作日志）
 3. 本文件 §0（协作规则）、§1（已锁定决定）、§3（正则设计，含 §3.8 存放位置）、§4（Prompt 组装范围）、§5（目标架构）、§9（应为"无待确认"）、§10、§11（Phase 2 设计；§11.5 是用户规则的形状盘点，做 B 步前必读）
-3. 要动哪块，再读 `docs/architecture/BackendStructure.md` 和对应代码；前端才读 `docs/frontend/handbook/`
+3. 要动哪块，再读 `docs/architecture/BackendStructure.md` 和对应代码；前端才读 `docs/frontend/REACT.md`
 
 ### 10.3 工具与它们的盲区
 

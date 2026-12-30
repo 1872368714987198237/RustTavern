@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> `main` 与 `dev` 分支已同步至 **`v2.3.0`（Phase 1–6）**，并于 **2026-12-30** 完成仓库瘦身与 Clean Architecture 收口：旧 SillyTavern 前端已彻底退役，`server/api/` 薄处理器提取与零直接 FS IO 完成，仓库从约 648K 行 / 2,854 文件缩减至约 220K 行 / ~1,350 文件（-65%+）。新 WebUI 是唯一前端，挂载在 `/`；SillyTavern 磁盘数据格式（PNG 角色卡、JSONL 聊天、`settings.json`、预设、世界书、QuickReply）与 `web/` 中的酒馆助手（JS-Slash-Runner）状态栏运行时 100% 保留。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
+> `main` 与 `dev` 分支已同步至 **`v2.3.0`（Phase 1–6）**，并于 **2026-12-30** 完成仓库瘦身与 Clean Architecture 收口：旧 SillyTavern 前端已彻底退役，`server/api/` 薄处理器提取与零直接 FS IO 完成，仓库从约 648K 行 / 2,854 文件缩减至约 220K 行 / ~1,350 文件（-65%+）。新 WebUI 是唯一前端，挂载在 `/`；SillyTavern 磁盘数据格式（PNG 角色卡、JSONL 聊天、`settings.json`、预设、世界书、QuickReply）与 `web/` 中的酒馆助手（JS-Slash-Runner）状态栏运行时 100% 保留。设计与演进记录见 [`docs/plan/HANDOFF.md`](docs/plan/HANDOFF.md)、[`docs/plan/rewrite.md`](docs/plan/rewrite.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
 
 **RustTavern** 是一个面向纯对话与互动叙事体验（替代 SillyTavern / Cherry Studio / RikkaHub）的高性能本地 AI 对话平台：
 **全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、多轮流式工具环、D&D/COC 骰子与 BM25 长对话检索、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互、可视化与 H5 小游戏/单文件 JS 扩展宿主**（React 19 + TypeScript 严格模式），并附带零 WebView 原生客户端（Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** + Android / 鸿蒙 4.2 Jetpack Compose）。

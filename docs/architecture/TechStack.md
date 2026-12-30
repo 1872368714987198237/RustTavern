@@ -1,184 +1,62 @@
 # RustTavern 技术栈
 
-本文档说明 RustTavern 当前采用的主要技术、架构约束和工程守护。它不是完整依赖清单；精确版本以 `package.json`、`Cargo.toml` 和各 crate 的 `Cargo.toml` 为准。
+本文档说明 RustTavern 当前采用的核心技术栈、架构约束与工程守护入口（精确版本以 `Cargo.toml` 与 `web/package.json` 为准）。
 
 ## 1. 项目定位
 
-RustTavern 将 SillyTavern 1.18.0 前端移植为浏览器 WebUI，并用 Rust HTTP 服务器后端替代上游 Node/Express 后端。终端启动一条命令后，任意设备浏览器即可访问。
+RustTavern 是面向多端客户端的高性能 Rust HTTP 服务端 + 现代 React 19 WebUI：
 
-核心取舍：
-
-- 保留上游前端体验、数据格式、资源路径和扩展可观察行为。
-- 后端采用 Rust workspace crate 拆分，Clean Architecture 是最高层架构约束。
-- 前端通过宿主注入层（Host Kernel）拦截 `fetch` 与 `jQuery.ajax`，把上游同源请求转到本地 Rust HTTP 服务器。
-- 新的 RustTavern 扩展能力优先暴露在 `window.__RUSTTAVERN__.api.*`，不污染上游 `/api/*` 兼容层。
+- **零旧前端包袱**：已彻底退役旧 SillyTavern jQuery 前端与 `/__tt/invoke` RPC 适配层，全部能力统一通过 `/api/v1/*` REST & SSE 门面提供。
+- **原位数据兼容**：完整保留 SillyTavern 磁盘数据格式（PNG 角色卡、JSONL 聊天、世界书、预设、快捷回复、`settings.json`），可直接沿用现有数据目录。
+- **后端重计算、前端轻量渲染**：Prompt 组装、世界书激活、正则管线、宏展开、Markdown 安全渲染与分词计数均在 Rust 后端完成；前端状态栏保留同源无沙箱 `<iframe>` 完整 JS 运行时以兼容酒馆助手生态。
 
 ## 2. 基础运行栈
 
-| 技术 | 当前用途 |
+| 层级 | 核心技术 |
 | --- | --- |
-| Rust stable / edition 2024 | Rust 后端、workspace crate、native integration |
-| axum (0.8) | HTTP 服务器、路由、SSE 事件/流、graceful shutdown |
-| tower / tower-http | 中间件（认证/白名单/CSRF）、静态文件/SPA fallback |
-| clap | CLI 参数（`--host`/`--port`/`--data-root`/`--config`） |
-| serde_yaml | `config.yaml` 解析 |
-| Cargo workspace | 后端 crate 边界、依赖方向、focused tests |
-| Node.js `>=22.12.0` | 前端工具链与 guard scripts |
-| pnpm | JavaScript 包管理与项目脚本 |
-| Rspack | 前端 core/optional vendor bundle 构建 |
-| TypeScript | Host Kernel 类型检查 |
+| **Rust 后端** | Rust stable / edition 2024、Cargo workspace（12 crate）、`axum 0.8`、`tower` / `tower-http`、`tokio`、`clap`、`serde` / `serde_json` / `serde_yaml`、`reqwest`、`miktik`、`tracing`、`thiserror`、`ts-rs` |
+| **React WebUI (`web/`)** | React 19、TypeScript `strict`、Vite 8、Tailwind CSS v4、TanStack Query v5、TanStack Virtual、Zustand、Zod、KaTeX、Mermaid、Vitest + Testing Library |
+| **原生客户端 (`clients/`)** | Desktop（Rust GPUI）、Android（Kotlin Jetpack Compose），与 WebUI 共享 `/api/v1` 契约 |
+| **胶水脚本与工具链** | Node.js `>=22.12.0`（纯 `.mjs` ESM）、`pnpm`、`colab-build`（云端增量 Rust 编译/测试） |
 
-## 3. 后端架构
+## 3. 后端架构（Clean Architecture）
 
-后端以 Clean Architecture 为主轴：越靠近领域语义的代码越靠内，越依赖框架、文件系统、网络、平台 API 的代码越靠外，源码依赖只能从外层指向内层。
+依赖方向严格单向：`rusttavern`（HTTP 宿主）→ `tt-application`（用例编排）→ `tt-ports`（端口 Trait）→ `tt-contracts` → `tt-domain`（零 IO 纯模型）；各 `tt-adapter-*` 实现 `tt-ports`。
 
-当前主要 crate：
+- `server/api/*.rs` 保持薄 HTTP 适配层，严禁出现 `std::fs::` / `tokio::fs::` 直接磁盘 IO（由硬护栏阻断）。
+- 错误统一经 `DomainError` → `ApplicationError` → `ApiError`（线协议 `{"error":{"code","message"}}`）。
+- 详细边界与模块清单见 [BackendStructure.md](BackendStructure.md)。
 
-| crate | 职责 |
-| --- | --- |
-| `rusttavern` | HTTP server host（axum）、commands、composition root、host-bound infrastructure |
-| `tt-domain` | 领域模型、值对象、领域错误、纯规则 |
-| `tt-contracts` | 跨 crate DTO、事件、payload、host resource 契约 |
-| `tt-ports` | repository / gateway / runtime trait |
-| `tt-application` | use case、service、job coordinator、policy 编排 |
-| `tt-adapter-http` | 共享 HTTP client pool/profile/helper |
-| `tt-adapter-provider-http` | LLM、SD、Translate、TTS、provider metadata 的 HTTP repository |
-| `tt-adapter-tokenization` | tokenizer concrete repository |
-| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统 helper、chat/settings/user/theme/secret 等基础存储 |
-| `tt-adapter-storage-userdata` | character、world info、agent workspace/profile、skill local package store、PNG card metadata |
-| `tt-adapter-media` | avatar/background/user media/image metadata、browser-visible host resource file store |
-| `tt-adapter-extension` | third-party extension 发现、安装、版本检查、更新、分支查询/切换、删除与移动；Gitoxide smart HTTP 与 embedded worktree |
-| `tt-adapter-sync` | LAN Sync、TT-Sync v2 runtime、client/server、sync jobs |
-| `tt-adapter-archive` | data archive import/export executor、archive path safety |
+## 4. 前后端通信与类型安全
 
-详细边界以 `docs/architecture/BackendStructure.md` 为准。
+- **统一门面**：86 条 `/api/v1/*` JSON 与 SSE 路由（含 gzip 压缩、IP 白名单、CSRF `x-tt-invoke: 1` 头与可选 Basic Auth），详见 [../api/v1.md](../api/v1.md)。
+- **自动类型同步**：Rust `ts-rs` 导出 207+ 类型至 `web/src/generated/`，前端严禁手写漂移 DTO。
+- **跨层隔离**：Web 端严格遵守 FSD 五层依赖（`app → pages → features → entities → shared → generated`），`features` 间零直接 import，HTTP 请求仅经 `shared/api/` 与各 feature 的 `api.ts`。
 
-## 4. Rust 依赖分组
-
-| 依赖 | 主要用途 |
-| --- | --- |
-| `axum` / `tower` / `tower-http` | HTTP 服务器、中间件、静态文件/SPA fallback |
-| `clap` / `serde_yaml` | CLI 与 `config.yaml` |
-| `serde` / `serde_json` | DTO、SillyTavern 兼容数据格式 |
-| `tokio` / `tokio-util` | 异步任务、文件 IO、取消与运行时能力 |
-| `reqwest` / `hyper-util` / `tokio-tungstenite` | provider HTTP、stream、移动端 HTTP client 适配 |
-| `gix` / `gix-transport` | third-party extension Git smart HTTP、embedded repository/worktree |
-| `tracing` / `tracing-subscriber` / `tracing-appender` | 后端日志、过滤、rolling file、Dev observability |
-| `thiserror` | 分层错误类型 |
-| `async-trait` | repository / gateway async trait |
-| `miktik` | tokenizer 计数与编解码 |
-| `image` / `mime_guess` | 角色卡、媒体、图片 metadata |
-| `zip` / `tar` / `flate2` / `async-compression` | skill、archive、Dev bundle、压缩数据处理 |
-| `axum` / `axum-server` / `ttsync-*` | LAN Sync / TT-Sync v2 |
-| `uuid` / `chrono` / `rand` | 标识、时间、随机值 |
-
-当前主存储不是 SQLite。用户数据以 SillyTavern 兼容文件布局为主，必要的 RustTavern 私有状态放在 `_tauritavern` 下。
-
-## 5. 前端技术栈
-
-前端主体来自 SillyTavern 1.18.0，保留其 HTML/CSS/JavaScript 组织方式和上游依赖生态。
-
-常见技术：
-
-| 技术 | 用途 |
-| --- | --- |
-| jQuery / jQuery UI | DOM、事件、legacy UI 行为 |
-| Bootstrap | UI 组件和响应式布局 |
-| Handlebars | 模板渲染 |
-| Showdown | Markdown 渲染 |
-| DOMPurify | HTML 净化 |
-| Highlight.js | 代码高亮 |
-| localForage | 浏览器侧存储 |
-| Vue | 本项目前端扩展新增引入 |
-
-RustTavern 自己维护的前端集成层位于 `src/host/main/*`，按 `context/kernel/services/adapters/routes` 拆分：
-
-- `context` 暴露稳定 Host Kernel facade 和类型。
-- `kernel` 放纯逻辑，例如策略、追踪、键生成、格式化。
-- `services` 放有状态能力。
-- `adapters` 触碰 `window`、DOM 或上游 SillyTavern 对象。
-- `routes` 处理被 host 接管的同源请求。
-
-## 6. 前后端通信
-
-兼容流量的主要链路：
-
-```text
-SillyTavern frontend / extension / script
-  -> same-origin fetch / jQuery.ajax
-  -> src/host/main/interceptors.js
-  -> src/host/main/routes/*
-  -> context.safeInvoke(...)
-  -> src/host-bridge.js（HTTP invoke）
-  -> POST /__tt/invoke/{command}
-  -> rusttavern presentation command
-  -> tt-application service
-  -> tt-ports trait
-  -> tt-adapter-* concrete implementation
-```
-
-维护原则：
-
-- `/api/*` 只承载上游 SillyTavern 兼容行为。
-- RustTavern 新能力优先走 `window.__RUSTTAVERN__.api.*`。
-- Rust command 名是内部实现细节，不是扩展作者的稳定 API。
-- 浏览器子资源使用真实 URL/Response 语义，不用 base64 伪装资源加载。
-
-## 7. 数据与兼容性
-
-RustTavern 的数据兼容目标是浏览器、扩展和用户数据可观察的 SillyTavern 语义，而不是 Node/Express 内部实现。
-
-必须保持稳定的内容包括：
-
-- `default-user`、`characters`、`chats`、`group chats` 等目录语义。
-- `User Avatars`、`QuickReplies`、`OpenAI Settings`、`TextGen Settings` 等大小写和空格。
-- 聊天 JSONL、角色卡 PNG metadata、世界书、预设、主题、用户目录等格式。
-- 第三方扩展资源路径和 host resource 响应语义。
-
-数据目录选择与当前状态见 `docs/state/DataDirectorySelection.md`。
-
-## 8. 工程守护
-
-常用入口：
+## 5. 工程守护与验证入口
 
 ```bash
-pnpm run check
-pnpm test
-pnpm run check:frontend
-pnpm run check:types
-pnpm run test:contracts
+# Rust（经 colab-build 在云端执行，本机无本地 cargo）
+colab-build run C:\code\RustTavern -- cargo clippy --workspace --all-targets -- -D warnings
+colab-build run C:\code\RustTavern --no-sync -- cargo test --workspace
+
+# Web 前端
+pnpm --dir web run check
+
+# 边界护栏与契约测试
 pnpm run check:rust-boundaries
-pnpm run test:rust
-pnpm run check:rust:dev
+pnpm run check:logging-boundaries
+pnpm run check:frontend
+pnpm run test:contracts
 ```
 
-架构相关 guard：
+- `scripts/check-rust-crate-boundaries.mjs`：硬护栏校验 crate 依赖方向与 `server/api/` 零直连 FS IO；软预警输出超长文件治理提示（非阻断）。
+- `scripts/check-frontend-guardrails.mjs`：硬护栏校验 `web/src/` FSD 边界、请求出口与禁浏览器 Markdown/正则规则；软预警提示单文件超 250 行。
+- `scripts/check-logging-boundaries.mjs`：守卫 `tracing` 统一日志边界。
+- `scripts/api-v1-smoke.mjs`：对运行中服务端执行 115 项端到端 HTTP/SSE 冒烟校验。
 
-- `scripts/check-rust-crate-boundaries.mjs` 守住 Rust crate 依赖方向。
-- `scripts/check-frontend-guardrails.mjs` 守住前端注入层边界。
-- `scripts/check-logging-boundaries.mjs` 守住 logging target 使用边界。
-- `tsconfig.host.json` 为 Host Kernel 提供 TypeScript 检查。
+## 6. 平台与分发
 
-## 9. 平台与分发
-
-服务器形态：
-
-- 终端启动：`rusttavern(.exe) [--host 0.0.0.0] [--port 8000] [--data-root <dir>] [--config <file>]`
-- 任意设备浏览器访问 WebUI（默认 `http://127.0.0.1:8000`）。
-- 分发：`scripts/build-server.mjs` 产出 zip（binary + `src/` + `default/` + `src/scripts/templates/`），见 `release/RustTavern-{platform}-{arch}.zip`。
-- Linux：AppImage / DEB / RPM，以及从源码构建的 Nix flake（`nix/package.nix`）。
-- flatpak：`packaging/flatpak/`（图标暂缺——已知限制）。
-
-数据目录：默认 `<exe_dir>/data`（dev 下为仓库根 `data/`）；可用 `--data-root` 覆盖，`config.yaml` 的 `dataRoot` 字段优先级其次。
-
-## 10. 相关文档
-
-| 主题 | 文档 |
-| --- | --- |
-| 后端 Clean Architecture 与 crate 边界 | `docs/architecture/BackendStructure.md` |
-| 前端集成结构 | `docs/architecture/FrontendGuide.md` |
-| Host ABI / 请求拦截 / 资源契约 | `docs/architecture/FrontendHostContract.md` |
-| 当前实现状态 | `docs/state/README.md` |
-| Linux 分发与 Nix | `docs/state/LinuxRepository.md` |
-| 扩展 API | `docs/api/README.md` |
-| Agent 架构 | `docs/architecture/agent/AgentArchitecture.md` |
+- 启动：`rusttavern(.exe) [--host 0.0.0.0] [--port 8000] [--data-root <dir>] [--resources <dir>] [--config <file>]`
+- 打包：`scripts/build-server.mjs` 与 `scripts/pack-termux.mjs` 统一打包 `rusttavern` 二进制 + `web/dist` + `default/`。
+- Linux 分发（APT / RPM / Nix）详见 [../state/LinuxRepository.md](../state/LinuxRepository.md)。

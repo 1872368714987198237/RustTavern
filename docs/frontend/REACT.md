@@ -1,7 +1,6 @@
 # React 前端架构约定（Phase 3）
 
-> 状态：已锁定（2026-12-18 用户决定前端框架由 Vue 3 改为 React）。`web/src/` 的所有代码按本文执行。
-> 旧的 Vue 手册（`vue/`、`pinia/`、`vue-router/`）和 `CONVENTIONS.md` 只作参考；硬边界不变。
+> 状态：已锁定并全面落地。`web/src/` 的所有代码按本文执行。
 > 本文与 `scripts/check-frontend-guardrails.mjs` 同步；CI 执行 `pnpm run check:frontend`，违规即失败。
 
 ---
@@ -94,7 +93,7 @@ web/src/
 
 ## 8. 提交前检查
 
-1. `node scripts/check-frontend-guardrails.mjs`（React Web 规则 + 旧前端宿主规则）
-2. `pnpm run check:frontend`
+1. `pnpm run check:frontend`（`scripts/check-frontend-guardrails.mjs`：React Web FSD 边界与软体积预警）
+2. `pnpm --dir web run check`（`tsc --noEmit` + Vitest + Vite build）
 3. `pnpm run test:contracts`（改动影响契约时）
-4. 自查：无跨层 import、无跨 feature import、文件 ≤ 250 行、无手写 DTO、无浏览器端 Markdown/正则。
+4. 自查：无跨层 import、无跨 feature import、文件 ≤ 250 行（软预警）、无手写 DTO、无浏览器端 Markdown/正则。

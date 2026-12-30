@@ -87,20 +87,17 @@ Rust 仍保留 JSONL tail/before 读取，因为 Agent 和扩展可能只需要�
 
 ## 7. 代码边界
 
-前端：
+前端（`web/`）：
 
-- `src/script.js`：角色聊天 canonical load/save、DOM truncation、Show More、保存队列。
-- `src/scripts/group-chats.js`：群聊 canonical load/save。
-- `src/scripts/chat-payload-transport.js`：完整 payload transport 公共入口。
-- `src/scripts/app/chat/transport.js`：完整 payload Tauri transport。
-- `src/host/main/api/chat.js`：扩展历史分页 API 与 `windowInfo()`。
+- `web/src/features/chat/api.ts`：聊天加载、保存、分页与 checkpoint HTTP 封装（`/api/v1/chats/*`）。
+- `web/src/features/chat/model/`：分页状态、并发保存乐观锁（`base_hash` / `409`）与消息列表虚拟化状态。
 
 Rust：
 
-- DTO / service：`tt-application`。
+- DTO / service：`tt-application`（`chat_service`、`chat_payload_commit_service`、`chat_history_coordinator`）。
 - repository ports：`tt-ports`。
 - JSONL 具体 I/O：`tt-adapter-storage-core`。
-- Rust commands：`rusttavern` presentation 层。
+- HTTP 适配层：`crates/rusttavern/src/server/api/chats/`。
 - 分页读取实现暂位于 `windowed_payload.rs` 与 `windowed_payload_io.rs`；文件名是内部历史命名，不代表前端 window mode。
 
 ## 8. 验证重点

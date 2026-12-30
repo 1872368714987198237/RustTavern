@@ -34,13 +34,10 @@
 
 该文件是 **启动引导配置**，不属于常规 settings；目的是避免“必须先知道 data_root，才能去读 settings”的自举循环。服务器模式仍读取其中的 `data_root`，但不再写入新值（见 2.3）。
 
-### 2.3 设置面板（服务器模式下受限）
+### 2.3 服务器模式配置方式
 
-- 位置：`src/scripts/app/setting/setting-panel/settings-popup.js`
-- `System -> Data Directory`（折叠区块）通过 `src/host-bridge.js` 的 `openDialog(...)` 打开系统目录选择器；服务器模式下 `plugin:dialog|open` 返回 `null`，选择器不可用，该 UI 入口实际不可用（`set_data_root`/`get_runtime_paths` 命令仍注册）。
-- 服务器模式更改数据目录请使用 `--data-root` 或 `config.yaml` 的 `dataRoot`。
-
-结论：**数据目录切换只能在重启后生效**。
+- 服务器模式下更改数据目录请使用 CLI 参数 `--data-root` 或 `config.yaml` 中的 `dataRoot` 字段。
+- 结论：**数据目录切换在重启后生效**。
 
 ## 3. 当前已支持的语义
 
@@ -116,6 +113,5 @@
 ## 6. 关键代码位置
 
 - `crates/rusttavern/src/infrastructure/paths.rs`
-- `crates/rusttavern/src/presentation/commands/runtime_paths_commands.rs`
-- `src/scripts/app/setting/setting-panel/settings-popup.js`
-- `src/host-bridge.js`
+- `crates/rusttavern/src/server/config.rs`
+- `crates/tt-application/src/services/runtime_paths_service.rs`
