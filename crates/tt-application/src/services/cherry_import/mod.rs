@@ -8,9 +8,12 @@
 //! - single-conversation exports (`{ messages: [...] }`) and
 //!   `{ format: "markdown", title, content }` wrappers.
 
+mod importer;
 mod parser;
 #[cfg(test)]
 mod tests;
+
+pub use importer::{BuiltinAssistantSpec, CherryImportOutcome, execute_cherry_import};
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
