@@ -42,7 +42,7 @@ jobs:
           - label: linux-x64
             os: ubuntu-latest
           - label: macos-arm64
-            os: macos-14
+            os: macos-15
           - label: android-arm64
             os: ubuntu-latest
             android: true
@@ -88,7 +88,10 @@ jobs:
         with:
           workspaces: ". -> target"
 
-      - run: pnpm install --frozen-lockfile
+      - name: Install JS dependencies (root + web)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir web install --frozen-lockfile
 
       # Desktop: build-server.mjs builds the React frontend into web/dist, runs
       # the cargo release build, and stages binary + web/dist + default/ +
@@ -108,7 +111,6 @@ jobs:
           CXX_aarch64_linux_android: aarch64-linux-android24-clang++
           AR_aarch64_linux_android: llvm-ar
         run: |
-          pnpm --dir web install --frozen-lockfile
           pnpm --dir web run build
           cargo ndk -t arm64-v8a --platform 24 build --release -p rusttavern
 
