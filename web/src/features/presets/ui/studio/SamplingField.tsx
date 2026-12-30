@@ -17,7 +17,7 @@ export function SamplingField({ label, fieldKey, value, onChange, kind = 'number
   const base = STUDIO_FIELD;
   if (kind === 'switch') {
     return (
-      <label className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-line bg-white/4 px-3 text-sm text-fg">
+      <label className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 text-sm text-fg">
         <span className="text-xs font-medium text-fg-muted">{label}</span>
         <input
           type="checkbox"

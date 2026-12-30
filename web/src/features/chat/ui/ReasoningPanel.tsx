@@ -11,7 +11,7 @@ export function ReasoningPanel({ reasoning, open = false, className }: Reasoning
   return (
     <details
       className={cn(
-        'rounded-xl border border-line bg-white/4 px-2.5 py-1.5 text-xs',
+        'rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs',
         className,
       )}
       open={open}

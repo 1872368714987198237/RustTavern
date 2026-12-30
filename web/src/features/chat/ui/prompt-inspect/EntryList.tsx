@@ -32,7 +32,7 @@ export function EntryList<T extends InspectorEntry>({ label, entries, query, ren
       ) : null}
       <ol className="flex flex-col gap-2" aria-label={label}>
         {visible.map((entry) => (
-          <li key={`${entry.identifier}-${entry.name}`} className="rounded-2xl border border-line bg-white/3 p-3">
+          <li key={`${entry.identifier}-${entry.name}`} className="rounded-2xl border border-line bg-surface p-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-sm font-medium text-fg">{renderTitle(entry)}</span>
               <code className="max-w-40 truncate text-[0.6875rem] text-fg-faint">{entry.identifier}</code>

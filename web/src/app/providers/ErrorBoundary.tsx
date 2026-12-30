@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="mt-5 flex justify-center gap-2">
             <button
               type="button"
-              className="h-9 rounded-full border border-line px-4 text-sm font-medium hover:bg-white/10"
+              className="h-9 rounded-full border border-line px-4 text-sm font-medium hover:bg-surface-hover"
               onClick={() => this.setState({ error: null })}
             >
               重试

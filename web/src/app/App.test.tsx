@@ -145,7 +145,7 @@ describe('App routing', () => {
     window.history.replaceState(null, '', '#/settings');
     useUiStore.setState({ route: '/settings' });
     render(<App />);
-    expect(await screen.findByText('状态栏运行时')).toBeInTheDocument();
+    expect(await screen.findByText(/状态栏运行时/)).toBeInTheDocument();
   });
 });
 

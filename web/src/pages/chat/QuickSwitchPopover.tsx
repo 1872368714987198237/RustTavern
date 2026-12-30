@@ -10,7 +10,7 @@ import { Button, ToggleRow } from '@/shared/ui';
 import { cn } from '@/shared/lib/cn';
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
+  'w-full rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
 
 export interface QuickSwitchPopoverProps {
   overview: ConnectionsOverviewResponse | null;
@@ -80,7 +80,7 @@ export function QuickSwitchPopover({
           type="button"
           onClick={onClose}
           aria-label="关闭快速切换"
-          className="grid size-7 place-items-center rounded-full text-fg-muted transition-colors hover:bg-white/8 hover:text-fg"
+          className="grid size-7 place-items-center rounded-full text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
         >
           <X size={14} aria-hidden="true" />
         </button>
@@ -111,7 +111,7 @@ export function QuickSwitchPopover({
                           'flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors',
                           isActive
                             ? 'border-accent/60 bg-accent-soft text-fg'
-                            : 'border-line bg-white/4 text-fg-muted hover:bg-white/8 hover:text-fg',
+                            : 'border-line bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg',
                         )}
                       >
                         <span className="min-w-0">
@@ -145,7 +145,7 @@ export function QuickSwitchPopover({
                       'max-w-full truncate rounded-full border px-2.5 py-1 font-mono text-xs transition-colors',
                       currentModel === item
                         ? 'border-accent bg-accent-soft text-accent-hover'
-                        : 'border-line bg-white/5 text-fg-muted hover:text-fg',
+                        : 'border-line bg-surface text-fg-muted hover:text-fg',
                     )}
                   >
                     {item}
@@ -211,7 +211,7 @@ export function QuickSwitchPopover({
                     'rounded-lg border px-2 py-1.5 text-xs transition-colors',
                     effort === option
                       ? 'border-accent bg-accent-soft text-accent-hover'
-                      : 'border-line bg-white/4 text-fg-muted hover:text-fg',
+                      : 'border-line bg-surface text-fg-muted hover:text-fg',
                   )}
                 >
                   {REASONING_LABELS[option]}
@@ -220,7 +220,7 @@ export function QuickSwitchPopover({
             </div>
           </Section>
 
-          <div className="overflow-hidden rounded-xl border border-line bg-white/4">
+          <div className="overflow-hidden rounded-xl border border-line bg-surface">
             <ToggleRow
               title="显示推理过程"
               description="在消息中展示模型返回的推理内容"

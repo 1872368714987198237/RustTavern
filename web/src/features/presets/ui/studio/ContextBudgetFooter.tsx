@@ -32,7 +32,7 @@ export function ContextBudgetFooter({ prompts, sampling }: ContextBudgetFooterPr
       aria-label="上下文预算"
       className="sticky bottom-0 -mx-1 shrink-0 space-y-2 border-t border-line bg-canvas/95 px-1 pt-2 backdrop-blur-sm"
     >
-      <div aria-hidden="true" className="flex h-1.5 gap-px overflow-hidden rounded-full bg-white/8">
+      <div aria-hidden="true" className="flex h-1.5 gap-px overflow-hidden rounded-full bg-surface-active">
         <span
           className={cn(SEGMENT, budget.tone === 'danger' ? 'bg-danger' : 'bg-accent')}
           style={{ width: share(budget.prompts, scale) }}

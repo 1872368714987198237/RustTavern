@@ -86,7 +86,7 @@ export function DiceQuickTray({ onRoll, recentRolls, maxRecent = 5, className }:
                 'min-h-9 rounded-full border px-3 text-xs font-medium transition-colors duration-150',
                 formula === item.formula
                   ? 'border-accent/60 bg-accent-soft text-fg shadow-[0_0_12px_rgba(124,92,255,0.2)]'
-                  : 'border-line bg-white/5 text-fg-muted hover:bg-white/10 hover:text-fg',
+                  : 'border-line bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg',
               )}
             >
               {item.label}
@@ -103,7 +103,7 @@ export function DiceQuickTray({ onRoll, recentRolls, maxRecent = 5, className }:
             value={formula}
             onChange={(event) => setFormula(event.target.value)}
             placeholder="如 2d6+3、2d20kh1+5"
-            className="h-10 rounded-xl border border-line bg-black/30 px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+            className="h-10 rounded-xl border border-line bg-input px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
@@ -113,7 +113,7 @@ export function DiceQuickTray({ onRoll, recentRolls, maxRecent = 5, className }:
             value={label}
             onChange={(event) => setLabel(event.target.value)}
             placeholder="如 力量检定（可选）"
-            className="h-10 rounded-xl border border-line bg-black/30 px-3 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+            className="h-10 rounded-xl border border-line bg-input px-3 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
           />
         </label>
       </div>
@@ -128,7 +128,7 @@ export function DiceQuickTray({ onRoll, recentRolls, maxRecent = 5, className }:
             value={dc}
             onChange={(event) => setDc(event.target.value)}
             placeholder="可选"
-            className="h-10 rounded-xl border border-line bg-black/30 px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+            className="h-10 rounded-xl border border-line bg-input px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
@@ -140,7 +140,7 @@ export function DiceQuickTray({ onRoll, recentRolls, maxRecent = 5, className }:
             value={targetUnder}
             onChange={(event) => setTargetUnder(event.target.value)}
             placeholder="可选（掷骰 ≤ 目标）"
-            className="h-10 rounded-xl border border-line bg-black/30 px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+            className="h-10 rounded-xl border border-line bg-input px-3 font-mono text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
           />
         </label>
       </div>

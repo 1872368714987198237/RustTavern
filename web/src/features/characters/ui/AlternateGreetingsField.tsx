@@ -62,7 +62,7 @@ export function AlternateGreetingsField({ value, onChange, disabled = false }: A
                   rows={3}
                   disabled={disabled}
                   placeholder={`备用开场白 ${index + 1}…`}
-                  className="w-full resize-y rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
+                  className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
                   onChange={(event) => updateAt(index, event.target.value)}
                 />
               </label>

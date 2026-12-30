@@ -79,7 +79,7 @@ export function ConnectionModelsField({
                   'max-w-full truncate rounded-full border px-2.5 py-1 font-mono text-xs transition-colors',
                   draft.model === model
                     ? 'border-accent bg-accent-soft text-accent-hover'
-                    : 'border-line bg-white/5 text-fg-muted hover:text-fg',
+                    : 'border-line bg-surface text-fg-muted hover:text-fg',
                 )}
               >
                 {model}

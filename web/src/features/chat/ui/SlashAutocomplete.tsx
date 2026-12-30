@@ -82,7 +82,7 @@ export function SlashAutocomplete({
               onClick={() => state.select(command)}
               className={cn(
                 'flex w-full flex-col gap-0.5 rounded-xl px-2.5 py-2 text-left transition-colors duration-100',
-                active ? 'bg-accent-soft' : 'hover:bg-white/6',
+                active ? 'bg-accent-soft' : 'hover:bg-surface-hover',
               )}
             >
               <span className="flex min-w-0 items-baseline gap-2">

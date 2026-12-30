@@ -112,7 +112,7 @@ export function ContextTokenBar({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((previous) => !previous)}
-        className="glass flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border border-line px-3 text-xs text-fg transition-colors hover:bg-white/10"
+        className="glass flex min-h-9 items-center gap-2 whitespace-nowrap rounded-full border border-line px-3 text-xs text-fg transition-colors hover:bg-surface-hover"
       >
         <span className="font-medium">{formatTokens(safeTotal)} / {formatTokens(safeMax)}</span>
         <span className={cn('font-medium', TONE[tone].text)}>{percent}%</span>
@@ -124,7 +124,7 @@ export function ContextTokenBar({
           aria-valuenow={Math.min(percent, 100)}
           aria-valuetext={`${percent}%`}
           data-tone={tone}
-          className="h-1.5 w-12 overflow-hidden rounded-full bg-white/10"
+          className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-active"
         >
           <span
             className={cn('block h-full rounded-full transition-[width] duration-300', TONE[tone].bar)}

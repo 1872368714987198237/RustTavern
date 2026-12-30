@@ -56,7 +56,7 @@ export function CherryImportSource({
             'flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed px-4 py-4 transition-colors focus-within:border-accent',
             dragActive
               ? 'border-accent bg-accent-soft'
-              : 'border-line-strong bg-white/3 hover:bg-white/6',
+              : 'border-line-strong bg-surface hover:bg-surface-hover',
           )}
         >
           <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-hover">
@@ -94,7 +94,7 @@ export function CherryImportSource({
           rows={5}
           placeholder='{"topics":[...]}'
           disabled={busy !== null}
-          className="w-full resize-y rounded-xl border border-line bg-white/5 px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
+          className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
         />
       </label>
       <div className="flex justify-end">

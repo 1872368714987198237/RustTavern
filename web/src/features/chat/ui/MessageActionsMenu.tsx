@@ -31,7 +31,7 @@ function MenuItem({
       onClick={onClick}
       className={cn(
         'flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors',
-        danger ? 'text-danger hover:bg-danger-soft' : 'text-fg hover:bg-white/8',
+        danger ? 'text-danger hover:bg-danger-soft' : 'text-fg hover:bg-surface-hover active:bg-surface-active',
       )}
     >
       <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">

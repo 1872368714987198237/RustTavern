@@ -39,7 +39,7 @@ export function GroupMemberEditor({ members, availableCharacters, onChange }: Gr
             return (
               <li
                 key={avatar}
-                className="flex items-center gap-2 rounded-xl border border-line bg-white/4 px-2 py-1.5"
+                className="flex items-center gap-2 rounded-xl border border-line bg-surface px-2 py-1.5"
               >
                 <Avatar name={name} src={characterAvatarUrl(avatar) ?? undefined} size="sm" />
                 <span className="min-w-0 flex-1 truncate text-sm text-fg">{name}</span>
@@ -85,7 +85,7 @@ export function GroupMemberEditor({ members, availableCharacters, onChange }: Gr
                 type="button"
                 aria-label={`添加 ${character.name}`}
                 onClick={() => onChange(addMember(members, character.avatar))}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/5 py-1 pr-3 pl-1 text-xs text-fg-muted transition-colors hover:bg-white/10 hover:text-fg"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-1 pr-3 pl-1 text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
               >
                 <Avatar
                   name={character.name}

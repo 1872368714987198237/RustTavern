@@ -48,7 +48,7 @@ function JsonNode({ name, value, depth, defaultOpen }: JsonNodeProps) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-[0.6875rem] text-fg-muted hover:bg-white/5"
+        className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left font-mono text-[0.6875rem] text-fg-muted hover:bg-surface-hover"
       >
         {open ? (
           <ChevronDown size={12} aria-hidden="true" />

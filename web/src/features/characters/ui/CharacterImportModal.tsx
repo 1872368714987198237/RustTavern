@@ -172,7 +172,7 @@ export function CharacterImportModal({ open, onClose, onStartChat }: CharacterIm
         <div className="flex flex-col gap-2">
           <label
             htmlFor={inputId}
-            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-white/3 px-4 py-4 transition-colors hover:bg-white/6 focus-within:border-accent"
+            className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-line-strong bg-surface px-4 py-4 transition-colors hover:bg-surface-hover focus-within:border-accent"
           >
             <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-hover">
               {busy ? <Spinner /> : <Upload size={18} aria-hidden="true" />}
@@ -211,7 +211,7 @@ export function CharacterImportModal({ open, onClose, onStartChat }: CharacterIm
               rows={5}
               placeholder='{"spec":"chara_card_v2","data":{"name":"…"}}'
               disabled={busy}
-              className="w-full resize-y rounded-xl border border-line bg-white/5 px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
+              className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none disabled:opacity-60"
             />
           </label>
           <div className="flex justify-end">

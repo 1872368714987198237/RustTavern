@@ -11,7 +11,7 @@ import {
 import { RegexRuns } from './RegexRuns';
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
 const LABEL = 'mb-1 block text-xs font-medium text-fg-muted';
 
 const PLACEMENT_OPTIONS: readonly { value: RegexPlacement; label: string }[] = [
@@ -195,7 +195,7 @@ export function RegexTestBench() {
           </div>
           <pre
             aria-label="转换结果"
-            className="max-h-56 overflow-auto rounded-xl border border-line bg-black/30 p-3 font-mono text-xs break-words whitespace-pre-wrap text-fg"
+            className="max-h-56 overflow-auto rounded-xl border border-line bg-input p-3 font-mono text-xs break-words whitespace-pre-wrap text-fg"
           >
             {result.text}
           </pre>

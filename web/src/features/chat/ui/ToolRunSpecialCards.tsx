@@ -36,7 +36,7 @@ export function StateRunCard({ run, className }: { run: ToolRunView; className?:
       ) : null}
       <details className="mt-2">
         <summary className="cursor-pointer text-xs text-fg-muted select-none">查看 JSON</summary>
-        <div className="mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-line bg-black/25 p-2">
+        <div className="mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-line bg-input p-2">
           <JsonTree value={data?.state ?? run.data} defaultOpen />
         </div>
       </details>
@@ -79,7 +79,7 @@ export function RecallRunCard({ run, className }: { run: ToolRunView; className?
       ) : (
         <ul className="mt-2 space-y-1.5">
           {hits.map((hit) => (
-            <li key={hit.index} className="rounded-xl border border-line bg-black/25 px-2.5 py-1.5">
+            <li key={hit.index} className="rounded-xl border border-line bg-input px-2.5 py-1.5">
               <div className="flex items-center gap-1.5">
                 <Pill size="xs" tone="accent">
                   楼层 #{hit.index + 1}
@@ -116,7 +116,7 @@ export function CalcRunCard({ run, className }: { run: ToolRunView; className?: 
     >
       <RunHeader run={run} status={<StatusBadge ok={run.ok} />} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <code className="rounded-lg border border-line bg-black/25 px-2 py-1 font-mono text-xs text-fg-muted">
+        <code className="rounded-lg border border-line bg-input px-2 py-1 font-mono text-xs text-fg-muted">
           {expression}
         </code>
         <span className="text-fg-faint">=</span>

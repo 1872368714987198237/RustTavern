@@ -100,19 +100,31 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             value={draft}
             rows={4}
             onChange={(event) => setDraft(event.target.value)}
-            className="w-full resize-y rounded-xl border border-line bg-black/30 p-2 text-sm text-fg outline-none focus:border-accent"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setEditing(false);
+              } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !actionsDisabled && draft.trim().length > 0) {
+                event.preventDefault();
+                void saveEdit();
+              }
+            }}
+            className="w-full resize-y rounded-xl border border-line bg-input p-2.5 text-sm text-fg outline-none focus:border-accent"
           />
-          <div className="mt-2 flex justify-end gap-2">
-            <Button size="sm" variant="ghost" disabled={actionsDisabled} onClick={() => setEditing(false)}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              disabled={actionsDisabled || draft.trim().length === 0}
-              onClick={() => void saveEdit()}
-            >
-              保存
-            </Button>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="hidden text-[0.6875rem] text-fg-faint sm:inline">Ctrl/⌘ + Enter 保存 · Esc 取消</span>
+            <div className="ml-auto flex gap-2">
+              <Button size="sm" variant="ghost" disabled={actionsDisabled} onClick={() => setEditing(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                disabled={actionsDisabled || draft.trim().length === 0}
+                onClick={() => void saveEdit()}
+              >
+                保存
+              </Button>
+            </div>
           </div>
         </div>
       ) : (
@@ -155,8 +167,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       {!editing ? (
         <div
           className={cn(
-            'flex w-full flex-wrap items-center gap-1 px-1',
+            'flex w-full flex-wrap items-center gap-1 px-1 transition-opacity duration-150',
             side === 'right' ? 'justify-end' : 'justify-start',
+            !showSwipes && 'lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100',
           )}
         >
           {message.is_system && message.is_user ? (

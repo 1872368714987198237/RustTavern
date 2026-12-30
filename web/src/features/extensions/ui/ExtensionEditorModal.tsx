@@ -10,7 +10,7 @@ export interface ExtensionEditorModalProps {
 }
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 /** Editor for one single-file Pi JS extension with live syntax feedback. */
 export function ExtensionEditorModal({ initial, onClose, onSubmit }: ExtensionEditorModalProps) {

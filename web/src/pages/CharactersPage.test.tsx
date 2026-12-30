@@ -73,14 +73,16 @@ describe('CharactersPage', () => {
   it('switches between 角色卡 and 群聊 tabs and enters a group by selecting its first member', async () => {
     renderPage();
 
-    const cardsTab = screen.getByRole('tab', { name: '角色卡' });
-    const groupsTab = screen.getByRole('tab', { name: '群聊' });
-    expect(cardsTab).toHaveAttribute('aria-selected', 'true');
+    const cardsLink = screen.getByRole('link', { name: '角色卡' });
+    const groupsLink = screen.getByRole('link', { name: '群聊' });
+    expect(cardsLink).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByRole('button', { name: '查看 爱丽丝' })).toBeInTheDocument();
 
-    fireEvent.click(groupsTab);
-    expect(groupsTab).toHaveAttribute('aria-selected', 'true');
-    expect(cardsTab).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(groupsLink);
+    window.location.hash = '#/characters/groups';
+    useUiStore.setState({ route: '/characters/groups' });
+    await waitFor(() => expect(groupsLink).toHaveAttribute('aria-current', 'page'));
+    expect(cardsLink).not.toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('茶话会')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '查看 爱丽丝' })).not.toBeInTheDocument();
 

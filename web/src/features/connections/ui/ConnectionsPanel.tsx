@@ -116,7 +116,7 @@ export function ConnectionsPanel() {
         <div>
           <h2 className="text-sm font-semibold text-fg">连接档案</h2>
           <p className="mt-0.5 text-xs text-fg-muted">
-            管理多个服务商连接档案；API 密钥只保存在后端 secrets，不会发送到浏览器。
+            管理多个大模型服务商连接；API 密钥仅保存在本地服务端密钥库中，绝不回传浏览器。
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -125,7 +125,8 @@ export function ConnectionsPanel() {
             刷新
           </Button>
           <Button size="sm" onClick={openCreate}>
-            <Plus size={14} aria-hidden="true" />+ 新建连接档案
+            <Plus size={14} aria-hidden="true" />
+            新建连接档案
           </Button>
         </div>
       </div>
@@ -150,15 +151,15 @@ export function ConnectionsPanel() {
             <GlassCard className="flex items-start gap-2 border-warning/30 bg-warning-soft p-3 text-xs text-warning">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
               <p>
-                当前 API 源为 <code className="font-mono">{overview.active.source || '未设置'}</code>；
-                启用任意连接档案后会切换为 <code className="font-mono">custom</code>。
+                当前未启用自定义连接档案（当前来源：{overview.active.source || '未设置'}）；
+                点击下方任意档案的「启用」即可切换。
               </p>
             </GlassCard>
           ) : null}
 
           {profiles.length === 0 ? (
             <GlassCard className="p-4 text-sm text-fg-muted">
-              <p>还没有连接档案。点击“+ 新建连接档案”添加第一个服务商连接。</p>
+              <p>还没有连接档案。点击右上角「新建连接档案」添加第一个模型服务商连接。</p>
             </GlassCard>
           ) : (
             <ul className="grid gap-3 xl:grid-cols-2" aria-label="连接档案列表">

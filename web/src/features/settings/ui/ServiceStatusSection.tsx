@@ -28,7 +28,7 @@ export function ServiceStatusSection() {
       <GlassCard className="divide-y divide-line overflow-hidden">
         <ListRow
           leading={
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/6 text-fg-muted">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-surface text-fg-muted">
               <Server size={18} aria-hidden="true" />
             </span>
           }

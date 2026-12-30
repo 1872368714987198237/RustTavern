@@ -106,7 +106,7 @@ describe('SettingsPanel', () => {
       .mockResolvedValueOnce(makeSettings({ userName: 'Bob', nudge: 'Next nudge' }));
     render(<SettingsPanel />);
 
-    const nudge = await screen.findByLabelText('续写提示词（continue_nudge_prompt）');
+    const nudge = await screen.findByLabelText('续写引导提示词');
     const nudgeForm = nudge.closest('form')!;
     fireEvent.change(nudge, { target: { value: 'Next nudge' } });
     fireEvent.click(within(nudgeForm).getByRole('button', { name: '保存' }));
@@ -117,7 +117,7 @@ describe('SettingsPanel', () => {
     );
     await waitFor(() => expect(within(nudgeForm).getByRole('button', { name: '保存' })).toBeDisabled());
 
-    const userName = screen.getByLabelText('用户名（name1）');
+    const userName = screen.getByLabelText('我的称呼');
     const nameForm = userName.closest('form')!;
     fireEvent.change(userName, { target: { value: '  Bob  ' } });
     fireEvent.click(within(nameForm).getByRole('button', { name: '保存' }));

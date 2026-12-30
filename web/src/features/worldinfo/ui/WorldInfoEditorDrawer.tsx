@@ -1,31 +1,24 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Plus } from 'lucide-react';
+import { Plus, Save, X } from 'lucide-react';
 import { toast } from '@/shared/model/uiStore';
-import { Button, Spinner } from '@/shared/ui/Button';
+import { Button } from '@/shared/ui/Button';
 import { Drawer } from '@/shared/ui/Drawer';
-import { EmptyState } from '@/shared/ui/EmptyState';
 import { GlassCard } from '@/shared/ui/GlassCard';
-import { ListRow } from '@/shared/ui/ListRow';
-import { Pill } from '@/shared/ui/Pill';
+import { IconButton } from '@/shared/ui/IconButton';
 import { useSaveWorldInfo, useWorldInfoBook } from '../model/useWorldInfoQueries';
 import type { WorldInfoEntry } from '../types';
-import {
-  createDraftEntry,
-  fromDraftEntry,
-  splitKeywords,
-  toDraftEntry,
-  WorldInfoEntryEditor,
-  type DraftWorldInfoEntry,
-} from './WorldInfoEntryEditor';
+import { createDraftEntry, fromDraftEntry, toDraftEntry, type DraftWorldInfoEntry } from './WorldInfoEntryEditor';
+import { WorldInfoEditorBody } from './WorldInfoEditorBody';
 
 export interface WorldInfoEditorDrawerProps {
   open: boolean;
   name: string | null;
   isNew?: boolean;
+  inline?: boolean;
   onClose: () => void;
 }
 
-export function WorldInfoEditorDrawer({ open, name, isNew = false, onClose }: WorldInfoEditorDrawerProps) {
+export function WorldInfoEditorDrawer({ open, name, isNew = false, inline = false, onClose }: WorldInfoEditorDrawerProps) {
   const bookQuery = useWorldInfoBook(open && !isNew ? name : null);
   const saveMutation = useSaveWorldInfo();
   const [draft, setDraft] = useState<DraftWorldInfoEntry[] | null>(null);
@@ -45,21 +38,19 @@ export function WorldInfoEditorDrawer({ open, name, isNew = false, onClose }: Wo
   }, [open, name, isNew, bookQuery.data]);
 
   const saving = saveMutation.isPending;
-
-  const handleChange = (next: DraftWorldInfoEntry) => {
-    setDraft((previous) => (previous ? previous.map((entry) => (entry.uid === next.uid ? next : entry)) : previous));
-  };
+  const handleChange = (next: DraftWorldInfoEntry) =>
+    setDraft((prev) => (prev ? prev.map((e) => (e.uid === next.uid ? next : e)) : prev));
 
   const handleAdd = () => {
     const base = draft ?? [];
-    const nextUid = base.reduce((max, entry) => Math.max(max, entry.uid), -1) + 1;
+    const nextUid = base.reduce((max, e) => Math.max(max, e.uid), -1) + 1;
     setDraft([...base, createDraftEntry(nextUid)]);
     setSelectedUid(nextUid);
   };
 
   const handleDelete = (uid: number) => {
     if (!draft) return;
-    const next = draft.filter((entry) => entry.uid !== uid);
+    const next = draft.filter((e) => e.uid !== uid);
     setDraft(next);
     if (selectedUid === uid) setSelectedUid(next[0]?.uid ?? null);
   };
@@ -78,22 +69,61 @@ export function WorldInfoEditorDrawer({ open, name, isNew = false, onClose }: Wo
     try {
       await saveMutation.mutateAsync({ name, entries });
       toast.success('世界书已保存', { description: name });
-      onClose();
+      if (!inline) onClose();
     } catch (error) {
       toast.error('保存世界书失败', { description: error instanceof Error ? error.message : '请求失败' });
     }
   };
 
   const loading = open && (name === null || (isNew ? draft === null : bookQuery.isPending || draft === null));
-  const selected = draft?.find((entry) => entry.uid === selectedUid) ?? null;
   const loadError = bookQuery.error instanceof Error ? bookQuery.error.message : '请求失败';
+  const title = name ? `${isNew ? '新建' : '编辑'}世界书 · ${name}` : '世界书编辑器';
+
+  const body = (
+    <WorldInfoEditorBody
+      draft={draft}
+      selectedUid={selectedUid}
+      loading={loading}
+      isError={bookQuery.isError && open}
+      loadError={loadError}
+      onRetry={() => void bookQuery.refetch()}
+      onSelectUid={setSelectedUid}
+      onChange={handleChange}
+      onDelete={handleDelete}
+      onAdd={inline ? handleAdd : undefined}
+    />
+  );
+
+  if (inline) {
+    if (!open) return null;
+    return (
+      <GlassCard className="overflow-hidden">
+        <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-fg">{title}</h3>
+            {draft ? <p className="text-xs text-fg-muted">{draft.length} 个条目</p> : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button size="sm" pending={saving} onClick={() => void handleSave()}>
+              <Save size={14} aria-hidden="true" />
+              {saving ? '保存中…' : '保存'}
+            </Button>
+            <IconButton label="关闭编辑器" size="sm" onClick={onClose}>
+              <X size={16} aria-hidden="true" />
+            </IconButton>
+          </div>
+        </header>
+        <div className="p-3">{body}</div>
+      </GlassCard>
+    );
+  }
 
   return (
     <Drawer
       open={open}
       onClose={onClose}
       variant="side"
-      title={name ? `${isNew ? '新建' : '编辑'}世界书 · ${name}` : '世界书编辑器'}
+      title={title}
       description={draft ? `${draft.length} 个条目` : undefined}
       onSave={name !== null ? () => void handleSave() : undefined}
       saveLabel={saving ? '保存中…' : '保存'}
@@ -106,68 +136,7 @@ export function WorldInfoEditorDrawer({ open, name, isNew = false, onClose }: Wo
         ) : undefined
       }
     >
-      {bookQuery.isError && open ? (
-        <div className="flex flex-col items-center gap-3 px-4 py-14 text-center" role="alert">
-          <p className="text-sm text-danger">加载世界书失败：{loadError}</p>
-          <Button size="sm" variant="secondary" onClick={() => void bookQuery.refetch()}>
-            重试
-          </Button>
-        </div>
-      ) : loading ? (
-        <div className="grid place-items-center py-16">
-          <Spinner className="size-6 text-fg-muted" />
-        </div>
-      ) : draft !== null ? (
-        <div className="space-y-3 px-1 pb-2">
-          <div className="flex items-center justify-between px-2 pt-1">
-            <span className="text-xs text-fg-muted">共 {draft.length} 个条目</span>
-            <span className="text-[0.6875rem] text-fg-faint">点击条目编辑</span>
-          </div>
-
-          {draft.length === 0 ? (
-            <EmptyState
-              icon={<BookOpen size={20} aria-hidden="true" />}
-              title="还没有条目"
-              description="点击下方「添加条目」，为这本世界书写入第一条设定。"
-            />
-          ) : (
-            <GlassCard className="divide-y divide-line overflow-hidden">
-              {draft.map((entry) => (
-                <ListRow
-                  key={entry.uid}
-                  onClick={() => setSelectedUid(entry.uid)}
-                  className={entry.uid === selectedUid ? 'bg-accent-soft hover:bg-accent-soft' : undefined}
-                  title={entry.comment.trim() || `条目 #${entry.uid}`}
-                  description={
-                    entry.keyText.trim()
-                      ? splitKeywords(entry.keyText).join(' · ')
-                      : entry.constant
-                        ? '常驻条目'
-                        : '未设置关键词'
-                  }
-                  trailing={
-                    <Pill
-                      size="xs"
-                      tone={entry.disable ? 'neutral' : entry.constant ? 'accent' : 'success'}
-                    >
-                      {entry.disable ? '已禁用' : entry.constant ? '常驻' : '关键词'}
-                    </Pill>
-                  }
-                />
-              ))}
-            </GlassCard>
-          )}
-
-          {selected ? (
-            <WorldInfoEntryEditor
-              key={selected.uid}
-              entry={selected}
-              onChange={handleChange}
-              onDelete={() => handleDelete(selected.uid)}
-            />
-          ) : null}
-        </div>
-      ) : null}
+      {body}
     </Drawer>
   );
 }

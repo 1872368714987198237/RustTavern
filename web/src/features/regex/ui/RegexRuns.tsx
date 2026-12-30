@@ -16,7 +16,7 @@ export function RegexRuns({ runs }: { runs: ScriptRun[] }) {
   return (
     <ul
       aria-label="规则运行结果"
-      className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white/3"
+      className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface"
     >
       {runs.map((run, index) => {
         const summary = summarizeRun(run);

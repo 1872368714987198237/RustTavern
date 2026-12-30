@@ -76,7 +76,7 @@ export function fromDraftEntry(draft: DraftWorldInfoEntry): WorldInfoEntry | nul
 }
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 const LABEL = 'block text-xs font-medium text-fg-muted';
 
 export interface WorldInfoEntryEditorProps {
@@ -92,7 +92,7 @@ export function WorldInfoEntryEditor({ entry, onChange, onDelete }: WorldInfoEnt
   };
 
   return (
-    <section className="space-y-3 rounded-2xl border border-line bg-white/3 p-3">
+    <section className="space-y-3 rounded-2xl border border-line bg-surface p-3">
       <header className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-fg">条目 #{entry.uid}</h3>
@@ -191,7 +191,7 @@ export function WorldInfoEntryEditor({ entry, onChange, onDelete }: WorldInfoEnt
         </select>
       </div>
 
-      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white/3">
+      <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
         <ToggleRow
           title="常驻 (constant)"
           description="不需要关键词匹配，始终加入上下文"

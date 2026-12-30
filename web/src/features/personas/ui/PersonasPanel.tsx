@@ -17,7 +17,7 @@ import {
 } from '../types';
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
+  'w-full rounded-xl border border-line bg-input px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
 
 export function PersonasPanel() {
   const [personas, setPersonas] = useState<PersonaSummary[]>([]);
@@ -115,7 +115,7 @@ export function PersonasPanel() {
   const dirty = description !== snapshot.description;
 
   return (
-    <div className="space-y-4">
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-start">
       <GlassCard className="space-y-4 p-4">
         <div className="flex items-center gap-3">
           <Avatar
@@ -139,7 +139,7 @@ export function PersonasPanel() {
         <form onSubmit={(event) => void handleSaveDescription(event)} className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="persona-description" className="text-xs font-medium text-fg-muted">
-              人设描述（power_user.persona_description）
+              人设设定描述
             </label>
             <Button
               type="submit"
@@ -155,12 +155,11 @@ export function PersonasPanel() {
             rows={4}
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder="描述 {{user}} 在人设中的身份、外貌或背景…"
+            placeholder="描述你在故事中的身份、外貌或背景设定…"
             className={FIELD}
           />
           <p className="text-xs text-fg-faint">
-            用户名来自 <code className="font-mono">name1</code>；描述同时写入当前头像的{' '}
-            <code className="font-mono">persona_descriptions</code>。
+            描述会自动关联到当前选中的头像，并在对话时作为你的角色背景注入提示词。
           </p>
         </form>
       </GlassCard>
@@ -179,7 +178,7 @@ export function PersonasPanel() {
           </Button>
         </div>
         <p className="text-xs text-fg-muted">
-          头像来自 <code className="font-mono">GET /api/v1/personas</code>；点击切换当前人设并同步用户名与描述。
+          点击任意头像即可切换当前使用的人设，并自动同步称呼与设定描述。
         </p>
 
         {personas.length === 0 ? (
@@ -187,7 +186,7 @@ export function PersonasPanel() {
             <EmptyState
               icon={<UserRound size={22} aria-hidden="true" />}
               title="还没有人设头像"
-              description="在 User Avatars 目录添加头像后，可在这里选择并切换人设。"
+              description="在数据目录的 User Avatars 文件夹放入图片后，即可在这里切换人设。"
             />
           </GlassCard>
         ) : (
@@ -203,7 +202,7 @@ export function PersonasPanel() {
                   aria-pressed={active}
                   aria-label={`选择人设 ${name}`}
                   disabled={pending !== null || active}
-                  className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-white/5 disabled:cursor-default disabled:hover:bg-transparent"
+                  className="flex min-h-14 w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-hover active:bg-surface-active disabled:cursor-default disabled:hover:bg-transparent"
                 >
                   <Avatar name={name} src={avatarUrl(persona.avatar)} size="md" />
                   <span className="min-w-0 flex-1">

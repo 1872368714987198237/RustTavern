@@ -30,7 +30,7 @@ export function AttachmentTray({
         title={`添加图片或文本附件（最多 ${MAX_ATTACHMENTS} 个）`}
         disabled={!canAddMore}
         onClick={() => inputRef.current?.click()}
-        className="glass flex h-8 items-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-white/10 hover:text-fg disabled:pointer-events-none disabled:opacity-40"
+        className="glass flex h-8 items-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40"
       >
         <Paperclip size={14} aria-hidden="true" />
         附件
@@ -61,7 +61,7 @@ export function AttachmentTray({
               className="size-8 shrink-0 rounded-lg object-cover"
             />
           ) : (
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white/6 text-fg-muted">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface text-fg-muted">
               <FileText size={15} aria-hidden="true" />
             </span>
           )}
@@ -70,7 +70,7 @@ export function AttachmentTray({
             type="button"
             aria-label={`移除附件 ${attachment.name}`}
             onClick={() => onRemove(attachment.id)}
-            className="grid size-5 shrink-0 place-items-center rounded-full text-fg-faint transition-colors hover:bg-white/10 hover:text-fg"
+            className="grid size-5 shrink-0 place-items-center rounded-full text-fg-faint transition-colors hover:bg-surface-hover hover:text-fg"
           >
             <X size={12} aria-hidden="true" />
           </button>

@@ -31,9 +31,9 @@ function ChatRows({
           <li key={summary.file_name}>
             <ListRow
               onClick={() => onSelect(summary.file_name)}
-              className={cn('rounded-xl', active && 'bg-white/8')}
+              className={cn('rounded-xl', active && 'bg-accent-soft/80 ring-1 ring-accent/20')}
               leading={
-                <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/6 text-fg-muted">
+                <span className={cn('grid size-9 shrink-0 place-items-center rounded-full', active ? 'bg-accent-soft text-accent-hover' : 'bg-surface text-fg-muted')}>
                   <MessageSquare size={16} aria-hidden="true" />
                 </span>
               }

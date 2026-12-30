@@ -44,7 +44,7 @@ export function PromptTimelineTab({ messages, query }: PromptTimelineTabProps) {
                 <RoleBadge role={message.role} />
                 {message.name ? <span className="truncate text-xs text-fg-muted">{message.name}</span> : null}
                 {message.source ? (
-                  <span className="rounded-full bg-white/8 px-2 py-0.5 text-[0.6875rem] text-fg-muted">{message.source}</span>
+                  <span className="rounded-full bg-surface-active px-2 py-0.5 text-[0.6875rem] text-fg-muted">{message.source}</span>
                 ) : null}
               </>
             }

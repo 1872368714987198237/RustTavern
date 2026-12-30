@@ -22,7 +22,7 @@ export interface GroupEditorModalProps {
 }
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 /** Create/edit a group chat: name, description, ordered members, activation strategy, self-responses. */
 export function GroupEditorModal({
@@ -127,7 +127,7 @@ export function GroupEditorModal({
                     'flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 transition-colors',
                     active
                       ? 'border-accent/60 bg-accent-soft text-fg'
-                      : 'border-line bg-white/4 text-fg-muted hover:bg-white/8',
+                      : 'border-line bg-surface text-fg-muted hover:bg-surface-hover',
                   )}
                 >
                   <input
@@ -148,7 +148,7 @@ export function GroupEditorModal({
           </div>
         </fieldset>
 
-        <div className="overflow-hidden rounded-xl border border-line bg-white/4">
+        <div className="overflow-hidden rounded-xl border border-line bg-surface">
           <ToggleRow
             title="允许连续自我回应"
             description="允许同一角色连续回应自己刚发出的消息"

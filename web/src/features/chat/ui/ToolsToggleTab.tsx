@@ -88,7 +88,7 @@ export function ToolsToggleTab({ settings, extensions, onChange }: ToolsToggleTa
         ) : (
           <ul className="space-y-1.5">
             {activeExtensions.map((ext) => (
-              <li key={ext.id} className="rounded-xl border border-line bg-white/4 px-3 py-2">
+              <li key={ext.id} className="rounded-xl border border-line bg-surface px-3 py-2">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-xs font-medium text-fg">{ext.name}</span>
                   <span className="ml-auto truncate font-mono text-[0.6875rem] text-fg-faint">{ext.id}</span>

@@ -52,7 +52,7 @@ export function WidgetEventQueueBar({
                 <span
                   key={item.id}
                   title={`${item.source}/${item.event}`}
-                  className="inline-flex shrink-0 items-center rounded-full border border-line bg-white/5 px-2.5 py-1 text-xs text-fg"
+                  className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface px-2.5 py-1 text-xs text-fg"
                 >
                   {eventIcon(item)} {item.summary.trim() || item.event}
                 </span>
@@ -83,7 +83,7 @@ export function WidgetEventQueueBar({
         <div
           role="group"
           aria-label="回应模式"
-          className="inline-flex rounded-full border border-line bg-black/25 p-0.5"
+          className="inline-flex rounded-full border border-line bg-input p-0.5"
         >
           {MODES.map((item) => (
             <button

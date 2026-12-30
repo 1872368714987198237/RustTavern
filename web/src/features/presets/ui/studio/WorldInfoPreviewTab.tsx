@@ -16,7 +16,7 @@ export interface WorldInfoPreviewTabProps {
 const SAMPLES = ['战斗', '角色设定', '21点'] as const;
 
 const CHIP =
-  'min-h-8 rounded-full border border-line bg-white/5 px-3 text-xs text-fg-muted transition-colors hover:border-accent/50 hover:text-fg';
+  'min-h-8 rounded-full border border-line bg-surface px-3 text-xs text-fg-muted transition-colors hover:border-accent/50 hover:text-fg';
 
 /** 「世界书激活预览」tab: which entries of the books in scope fire for a sample of chat text. */
 export function WorldInfoPreviewTab({ maxContext }: WorldInfoPreviewTabProps) {
@@ -38,7 +38,7 @@ export function WorldInfoPreviewTab({ maxContext }: WorldInfoPreviewTabProps) {
             value={text}
             onChange={(event) => setText(event.target.value)}
             placeholder="粘贴一段聊天内容，或点下面的关键词，检测哪些世界书条目会被激活…"
-            className="min-h-32 w-full resize-y rounded-2xl border border-line bg-white/5 p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
+            className="min-h-32 w-full resize-y rounded-2xl border border-line bg-surface p-3 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
           />
         </label>
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷关键词">

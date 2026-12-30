@@ -6,6 +6,7 @@ import {
   useCreateChat,
 } from '@/features/chat';
 import { toast, useUiStore } from '@/shared/model/uiStore';
+import { ChatCharacterStrip } from './ChatCharacterStrip';
 
 /** Middle-column chat list (desktop) / drawer content (phone). */
 export function ChatListPanel() {
@@ -34,7 +35,8 @@ export function ChatListPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="px-3 pt-3">
+      <ChatCharacterStrip />
+      <div className="px-3 pt-2.5">
         <NewAssistantTopicButton className="w-full" onCreated={closeDrawer} />
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">

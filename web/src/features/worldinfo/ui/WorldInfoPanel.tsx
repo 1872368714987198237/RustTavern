@@ -1,11 +1,13 @@
 import { useId, useState } from 'react';
 import { BookOpen, FlaskConical, Plus, Trash2 } from 'lucide-react';
+import { useMediaQuery } from '@/shared/lib/useMediaQuery';
 import { toast } from '@/shared/model/uiStore';
 import { Button, Spinner } from '@/shared/ui/Button';
 import { EmptyState } from '@/shared/ui/EmptyState';
 import { GlassCard } from '@/shared/ui/GlassCard';
 import { IconButton } from '@/shared/ui/IconButton';
 import { ListRow } from '@/shared/ui/ListRow';
+import { MasterDetailLayout } from '@/shared/ui/MasterDetailLayout';
 import { Modal } from '@/shared/ui/Modal';
 import { useDeleteWorldInfo, useWorldInfoList } from '../model/useWorldInfoQueries';
 import { WorldInfoActivateModal } from './WorldInfoActivateModal';
@@ -17,12 +19,13 @@ interface EditorTarget {
 }
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-input px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60';
 
 export function WorldInfoPanel() {
   const createInputId = useId();
   const booksQuery = useWorldInfoList();
   const deleteMutation = useDeleteWorldInfo();
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
 
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [activateOpen, setActivateOpen] = useState(false);
@@ -112,28 +115,56 @@ export function WorldInfoPanel() {
           description="创建一本世界书，用关键词为角色与场景补充设定。"
         />
       ) : (
-        <GlassCard className="divide-y divide-line overflow-hidden">
-          {books.map((book) => (
-            <div key={book.name} className="flex items-center gap-1 pr-2">
-              <ListRow
-                className="flex-1"
-                onClick={() => setEditor({ name: book.name, isNew: false })}
-                leading={<BookOpen size={18} className="shrink-0 text-accent-hover" aria-hidden="true" />}
-                title={book.name}
-                description={book.entryCount !== undefined ? `${book.entryCount} 个条目` : '点击查看与编辑条目'}
-                trailing={<span className="text-xs text-fg-faint">编辑</span>}
+        <MasterDetailLayout
+          hasSelection={editor !== null}
+          list={
+            <GlassCard className="divide-y divide-line overflow-hidden">
+              {books.map((book) => {
+                const selected = editor?.name === book.name;
+                return (
+                  <div key={book.name} className={selected ? 'flex items-center gap-1 bg-accent-soft/60 pr-2' : 'flex items-center gap-1 pr-2'}>
+                    <ListRow
+                      className="flex-1"
+                      onClick={() => setEditor({ name: book.name, isNew: false })}
+                      leading={<BookOpen size={18} className="shrink-0 text-accent-hover" aria-hidden="true" />}
+                      title={book.name}
+                      description={book.entryCount !== undefined ? `${book.entryCount} 个条目` : '点击查看与编辑条目'}
+                      trailing={<span className="text-xs text-fg-faint">{selected ? '编辑中' : '编辑'}</span>}
+                    />
+                    <IconButton
+                      label={`删除 ${book.name}`}
+                      size="sm"
+                      tone="ghost"
+                      onClick={() => setDeleteTarget(book.name)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </IconButton>
+                  </div>
+                );
+              })}
+            </GlassCard>
+          }
+          detail={
+            isDesktop ? (
+              <WorldInfoEditorDrawer
+                inline
+                open={editor !== null}
+                name={editor?.name ?? null}
+                isNew={editor?.isNew ?? false}
+                onClose={() => setEditor(null)}
               />
-              <IconButton
-                label={`删除 ${book.name}`}
-                size="sm"
-                tone="ghost"
-                onClick={() => setDeleteTarget(book.name)}
-              >
-                <Trash2 size={16} aria-hidden="true" />
-              </IconButton>
-            </div>
-          ))}
-        </GlassCard>
+            ) : null
+          }
+          emptyDetail={
+            <GlassCard className="p-8">
+              <EmptyState
+                icon={<BookOpen size={22} aria-hidden="true" />}
+                title="选择一本世界书"
+                description="在左侧点击任意世界书，即可在右侧实时查看与编辑关键词条目。"
+              />
+            </GlassCard>
+          }
+        />
       )}
 
       <Modal
@@ -202,12 +233,14 @@ export function WorldInfoPanel() {
         <p>删除后文件会从服务器移除，使用它的聊天将不再激活这本书。</p>
       </Modal>
 
-      <WorldInfoEditorDrawer
-        open={editor !== null}
-        name={editor?.name ?? null}
-        isNew={editor?.isNew ?? false}
-        onClose={() => setEditor(null)}
-      />
+      {!isDesktop ? (
+        <WorldInfoEditorDrawer
+          open={editor !== null}
+          name={editor?.name ?? null}
+          isNew={editor?.isNew ?? false}
+          onClose={() => setEditor(null)}
+        />
+      ) : null}
       <WorldInfoActivateModal open={activateOpen} onClose={() => setActivateOpen(false)} />
     </section>
   );

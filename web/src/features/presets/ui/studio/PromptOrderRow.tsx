@@ -69,7 +69,7 @@ export function PromptOrderRow({
       }}
       className={cn(
         'rounded-2xl border p-2.5 transition-colors',
-        selected ? 'border-accent/50 bg-accent-soft/40' : 'border-line bg-white/3',
+        selected ? 'border-accent/50 bg-accent-soft/40' : 'border-line bg-surface',
         dragging && 'opacity-50',
         !entry.enabled && 'opacity-60',
       )}

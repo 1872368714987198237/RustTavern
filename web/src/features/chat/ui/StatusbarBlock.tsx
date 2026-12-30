@@ -20,7 +20,7 @@ export function StatusbarBlock({ segment, messageId, renderHtmlBlock }: Statusba
     );
   }
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-line bg-black/30">
+    <div className="my-2 overflow-hidden rounded-xl border border-line bg-input">
       <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5">
         <Pill size="xs" tone="accent">
           HTML 代码块

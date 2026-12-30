@@ -48,14 +48,14 @@ export function MessageAttachments({ extra }: MessageAttachmentsProps) {
       {texts.map((file) => (
         <details
           key={file.id}
-          className="rounded-xl border border-line bg-black/25 px-2.5 py-1.5 text-xs"
+          className="rounded-xl border border-line bg-input px-2.5 py-1.5 text-xs"
         >
           <summary className="flex cursor-pointer list-none items-center gap-1.5 text-fg-muted">
             <FileText size={14} aria-hidden="true" className="shrink-0" />
             <span className="truncate font-medium text-fg">{file.name}</span>
             <span className="ml-auto shrink-0 text-[0.6875rem] text-fg-faint">文本附件</span>
           </summary>
-          <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-black/30 p-2 font-mono text-[0.6875rem] whitespace-pre-wrap text-fg-muted">
+          <pre className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-input p-2 font-mono text-[0.6875rem] whitespace-pre-wrap text-fg-muted">
             {file.text_content}
           </pre>
         </details>

@@ -22,7 +22,7 @@ export function PromptEffectsTab({ macros, regexes, query }: PromptEffectsTabPro
       ) : (
         <ul className="flex flex-col gap-2" aria-label="宏效果">
           {visibleMacros.map((effect, index) => (
-            <li key={`${effect.name}-${index}`} className="rounded-2xl border border-line bg-white/3 p-3">
+            <li key={`${effect.name}-${index}`} className="rounded-2xl border border-line bg-surface p-3">
               <div className="flex items-center gap-2">
                 <code className="font-mono text-xs text-accent-hover">{effect.name}</code>
               </div>
@@ -41,7 +41,7 @@ export function PromptEffectsTab({ macros, regexes, query }: PromptEffectsTabPro
       ) : (
         <ul className="flex flex-col gap-2" aria-label="正则命中">
           {visibleRegexes.map((effect) => (
-            <li key={effect.id} className="flex items-center gap-2 rounded-2xl border border-line bg-white/3 px-3 py-2">
+            <li key={effect.id} className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
               <span className="min-w-0 flex-1 truncate text-sm text-fg">{effect.name}</span>
               <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs tabular-nums text-accent-hover">{effect.hits} 次命中</span>
             </li>

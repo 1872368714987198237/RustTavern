@@ -493,6 +493,7 @@ describe('ChatWorkspace', () => {
     expect(startCalls()[1]?.body).toMatchObject({ operation: 'continue' });
     await waitFor(() => expect(useChatStore.getState().streaming).toBeNull());
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '扮演用户' }));
     await waitFor(() => expect(startCalls().length).toBe(3));
     expect(startCalls()[2]?.body).toMatchObject({ operation: 'impersonate' });
@@ -505,6 +506,7 @@ describe('ChatWorkspace', () => {
     renderWorkspace({ onChatSelected });
     await screen.findByText('rendered Greeting');
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '创建分支' }));
     await waitFor(() =>
       expect(calls.find((call) => call.url === '/api/v1/generation/branch')?.body).toEqual({
@@ -518,6 +520,7 @@ describe('ChatWorkspace', () => {
     await waitFor(() => expect(calls.some((call) => call.url === '/api/v1/chats/Alice')).toBe(true));
     expect(onChatSelected).toHaveBeenCalledWith('New.jsonl');
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '查看提示词' }));
     expect(await screen.findByRole('heading', { name: '提示词检查' })).toBeInTheDocument();
     expect(await screen.findByText('99 tokens')).toBeInTheDocument();

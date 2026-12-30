@@ -11,7 +11,7 @@ import { WORLD_INFO_POSITION_LABELS, type WorldInfoActivationEntry } from '../ty
 
 const DEFAULT_MESSAGES = '雨后的巷口，路灯把水洼照成一片碎金。\n我撑着伞问她：这里离茶馆还有多远？';
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 function positionLabel(position: string): string {
   return WORLD_INFO_POSITION_LABELS[position] ?? position;

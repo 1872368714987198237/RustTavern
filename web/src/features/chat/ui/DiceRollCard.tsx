@@ -18,7 +18,7 @@ function resultTone(roll: DiceRollView): string {
   if (roll.is_critical_failure) return 'bg-danger-soft text-danger';
   if (roll.success === true) return 'bg-success-soft text-success';
   if (roll.success === false) return 'bg-danger-soft text-danger';
-  return 'bg-white/8 text-fg-muted';
+  return 'bg-surface-active text-fg-muted';
 }
 
 function resultPillText(roll: DiceRollView): string | null {
@@ -58,7 +58,7 @@ export function DiceRollCard({ roll, compact = false, className }: DiceRollCardP
           🎲
         </span>
         <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">{title}</h3>
-        <span className="rounded-md border border-line bg-black/30 px-1.5 py-0.5 font-mono text-[0.6875rem] text-fg-muted">
+        <span className="rounded-md border border-line bg-input px-1.5 py-0.5 font-mono text-[0.6875rem] text-fg-muted">
           {roll.normalized}
         </span>
         {roll.secret ? (
@@ -94,7 +94,7 @@ export function DiceRollCard({ roll, compact = false, className }: DiceRollCardP
               <span
                 key={`const-${termIndex}`}
                 className={cn(
-                  'rounded-lg border border-line bg-white/5 px-2 py-0.5 font-mono text-xs',
+                  'rounded-lg border border-line bg-surface px-2 py-0.5 font-mono text-xs',
                   term.negative ? 'text-danger' : 'text-fg-muted',
                 )}
               >
@@ -107,7 +107,7 @@ export function DiceRollCard({ roll, compact = false, className }: DiceRollCardP
           return (
             <div
               key={`dice-${termIndex}`}
-              className="flex flex-wrap items-center gap-1 rounded-xl border border-line/80 bg-black/25 px-1.5 py-1"
+              className="flex flex-wrap items-center gap-1 rounded-xl border border-line/80 bg-input px-1.5 py-1"
             >
               <span className="px-1 font-mono text-[0.6875rem] text-fg-faint">
                 {term.negative ? '-' : ''}
@@ -124,7 +124,7 @@ export function DiceRollCard({ roll, compact = false, className }: DiceRollCardP
                       'inline-flex min-w-7 items-center justify-center rounded-lg border px-1.5 py-0.5 font-mono text-xs tabular-nums',
                       isKept
                         ? 'border-accent/50 bg-accent-soft font-semibold text-fg shadow-[0_0_12px_rgba(124,92,255,0.25)]'
-                        : 'border-transparent bg-white/4 text-fg-faint line-through opacity-70',
+                        : 'border-transparent bg-surface text-fg-faint line-through opacity-70',
                     )}
                   >
                     [{value}]

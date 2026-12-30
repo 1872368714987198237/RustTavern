@@ -336,6 +336,7 @@ describe('ChatPage Wave C productivity wiring', () => {
     expect(await screen.findByRole('button', { name: /打招呼/ })).toBeInTheDocument();
     expect(await screen.findByText('210 / 4.1k')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     const dialog = await screen.findByRole('dialog', { name: '搜索聊天' });
     fireEvent.change(within(dialog).getByRole('searchbox', { name: '搜索关键词' }), {
@@ -403,6 +404,7 @@ describe('ChatPage Wave C productivity wiring', () => {
     renderPage();
     await waitFor(() => expect(screen.getByText('你好，旅人')).toBeInTheDocument());
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '并排对比' }));
     const dialog = await screen.findByRole('dialog', { name: '多模型并排对比' });
     const gptOption = await within(dialog).findByRole('button', { name: /GPT-4/ });
@@ -446,6 +448,7 @@ describe('ChatPage Wave C productivity wiring', () => {
     renderPage();
     await waitFor(() => expect(screen.getByText('你好，旅人')).toBeInTheDocument());
 
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
     fireEvent.click(screen.getByRole('button', { name: '冷备份' }));
     const dialog = await screen.findByRole('dialog', { name: '冷备份' });
     expect(await within(dialog).findByText('manual')).toBeInTheDocument();

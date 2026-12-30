@@ -150,13 +150,13 @@ export function StatusBarFrame({
       className={cn('overflow-hidden rounded-2xl border border-line bg-card/70', className)}
       data-statusbar-frame={frameName}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-white/4 px-3 py-2">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2">
         <div className="flex min-w-0 items-center gap-2 text-xs text-fg-muted">
           <span className="truncate font-medium text-fg">{title}</span>
           <span className="hidden shrink-0 text-fg-faint sm:inline">{previewActive ? '交互预览' : 'HTML 源码'}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <div role="group" aria-label="状态栏显示方式" className="flex items-center gap-0.5 rounded-full bg-white/6 p-0.5">
+          <div role="group" aria-label="状态栏显示方式" className="flex items-center gap-0.5 rounded-full bg-surface p-0.5">
             <button
               type="button"
               className={cn(segmentedBase, previewActive ? 'bg-accent text-white' : 'text-fg-muted hover:text-fg')}
@@ -169,7 +169,7 @@ export function StatusBarFrame({
             </button>
             <button
               type="button"
-              className={cn(segmentedBase, !previewActive ? 'bg-white/12 text-fg' : 'text-fg-muted hover:text-fg')}
+              className={cn(segmentedBase, !previewActive ? 'bg-surface-active text-fg' : 'text-fg-muted hover:text-fg')}
               aria-pressed={!previewActive}
               onClick={() => setView('source')}
             >

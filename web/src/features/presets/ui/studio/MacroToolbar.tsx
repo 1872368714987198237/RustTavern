@@ -47,7 +47,7 @@ export function MacroToolbar({ textareaRef, value, onChange }: MacroToolbarProps
           key={macro}
           type="button"
           onClick={() => insert(macro)}
-          className="min-h-8 rounded-full border border-line bg-white/5 px-2.5 font-mono text-xs text-accent-hover transition-colors hover:border-accent/50 hover:bg-accent-soft"
+          className="min-h-8 rounded-full border border-line bg-surface px-2.5 font-mono text-xs text-accent-hover transition-colors hover:border-accent/50 hover:bg-accent-soft"
         >
           {macro}
         </button>

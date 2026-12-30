@@ -11,9 +11,10 @@ export interface ChatProductivityActionsProps {
   onExport: (format: ChatExportFormat) => void;
 }
 
-const CHIP = 'stage-chip disabled:cursor-not-allowed disabled:opacity-40';
+const TOOL_ITEM =
+  'flex min-h-10 items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-left text-xs font-medium text-fg transition-colors hover:bg-surface-hover active:bg-surface-active disabled:cursor-not-allowed disabled:opacity-40';
 
-/** Compact Wave C productivity chips appended to the quick-action row. */
+/** Productivity tool actions mounted inside the expandable "更多工具" panel. */
 export function ChatProductivityActions({
   hasCharacter,
   hasChat,
@@ -25,44 +26,29 @@ export function ChatProductivityActions({
 }: ChatProductivityActionsProps) {
   return (
     <>
-      <button type="button" className={CHIP} onClick={onOpenSearch}>
-        <Search size={16} aria-hidden="true" />
-        <span>搜索</span>
+      <button type="button" className={TOOL_ITEM} onClick={onOpenSearch}>
+        <Search size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">搜索</span>
       </button>
-      <button
-        type="button"
-        className={CHIP}
-        disabled={!hasCharacter}
-        onClick={onOpenBranches}
-      >
-        <GitBranch size={16} aria-hidden="true" />
-        <span>分支树</span>
+      <button type="button" className={TOOL_ITEM} disabled={!hasCharacter} onClick={onOpenBranches}>
+        <GitBranch size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">分支树</span>
       </button>
-      <button type="button" className={CHIP} onClick={onOpenCompare}>
-        <Columns2 size={16} aria-hidden="true" />
-        <span>并排对比</span>
+      <button type="button" className={TOOL_ITEM} onClick={onOpenCompare}>
+        <Columns2 size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">并排对比</span>
       </button>
-      <button type="button" className={CHIP} disabled={!hasChat} onClick={onOpenBackups}>
-        <Database size={16} aria-hidden="true" />
-        <span>冷备份</span>
+      <button type="button" className={TOOL_ITEM} disabled={!hasChat} onClick={onOpenBackups}>
+        <Database size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">冷备份</span>
       </button>
-      <button
-        type="button"
-        className={CHIP}
-        disabled={!hasChat}
-        onClick={() => onExport('markdown')}
-      >
-        <FileText size={16} aria-hidden="true" />
-        <span>导出 MD</span>
+      <button type="button" className={TOOL_ITEM} disabled={!hasChat} onClick={() => onExport('markdown')}>
+        <FileText size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">导出 MD</span>
       </button>
-      <button
-        type="button"
-        className={CHIP}
-        disabled={!hasChat}
-        onClick={() => onExport('json')}
-      >
-        <FileJson size={16} aria-hidden="true" />
-        <span>导出 JSON</span>
+      <button type="button" className={TOOL_ITEM} disabled={!hasChat} onClick={() => onExport('json')}>
+        <FileJson size={15} className="shrink-0 text-fg-muted" aria-hidden="true" />
+        <span className="truncate">导出 JSON</span>
       </button>
     </>
   );

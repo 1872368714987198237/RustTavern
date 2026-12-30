@@ -71,7 +71,7 @@ export function RegexRuleList({ rules, pendingIndex, onToggle }: RegexRuleListPr
           <div key={rule.index} className="flex min-w-0 items-start gap-3 px-4 py-3">
             <span
               aria-hidden="true"
-              className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-white/6 font-mono text-xs text-fg-muted"
+              className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-surface font-mono text-xs text-fg-muted"
             >
               {rule.index + 1}
             </span>
@@ -93,7 +93,7 @@ export function RegexRuleList({ rules, pendingIndex, onToggle }: RegexRuleListPr
                 aria-busy={pendingIndex === rule.index || undefined}
                 disabled={disabled}
                 onClick={() => onToggle(rule.index, !rule.disabled)}
-                className="grid size-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-white/6 disabled:pointer-events-none disabled:opacity-50"
+                className="grid size-9 shrink-0 place-items-center rounded-full transition-colors hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50"
               >
                 <SwitchKnob checked={!rule.disabled} />
               </button>

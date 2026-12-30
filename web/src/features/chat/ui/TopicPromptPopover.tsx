@@ -72,7 +72,7 @@ export function TopicPromptPopover({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? setOpen(false) : openPopover())}
-        className="glass flex h-10 max-w-44 items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-white/10"
+        className="glass flex h-10 max-w-44 items-center gap-1.5 rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover"
       >
         <SlidersHorizontal size={14} aria-hidden="true" />
         <span className="truncate">{topicDisplayTitle(topic.title, chat)}</span>
@@ -90,7 +90,7 @@ export function TopicPromptPopover({
               type="button"
               aria-label="关闭话题设置"
               onClick={() => setOpen(false)}
-              className="grid size-8 place-items-center rounded-full text-fg-muted hover:bg-white/8 hover:text-fg"
+              className="grid size-8 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
             >
               <X size={15} aria-hidden="true" />
             </button>
@@ -103,7 +103,7 @@ export function TopicPromptPopover({
               value={title}
               placeholder="未命名话题"
               onChange={(event) => setTitle(event.target.value)}
-              className="h-10 rounded-xl border border-line bg-black/30 px-3 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+              className="h-10 rounded-xl border border-line bg-input px-3 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-fg-muted">
@@ -114,7 +114,7 @@ export function TopicPromptPopover({
               value={systemPrompt}
               placeholder="留空则使用默认助手提示词"
               onChange={(event) => setSystemPrompt(event.target.value)}
-              className="resize-y rounded-xl border border-line bg-black/30 px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+              className="resize-y rounded-xl border border-line bg-input px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
             />
           </label>
           <ChatPromptOverridesSection
@@ -129,7 +129,7 @@ export function TopicPromptPopover({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="h-9 rounded-full px-3.5 text-sm text-fg-muted hover:bg-white/6 hover:text-fg"
+              className="h-9 rounded-full px-3.5 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg"
             >
               取消
             </button>

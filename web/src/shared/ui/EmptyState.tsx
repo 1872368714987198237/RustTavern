@@ -18,7 +18,7 @@ export function EmptyState({
     <div className={cn('flex flex-col items-center justify-center px-6 py-14 text-center', className)}>
       <div
         aria-hidden="true"
-        className="mb-4 grid size-14 place-items-center rounded-full border border-dashed border-line-strong bg-white/3 text-fg-faint"
+        className="mb-4 grid size-14 place-items-center rounded-full border border-dashed border-line-strong bg-surface text-fg-faint"
       >
         {icon}
       </div>

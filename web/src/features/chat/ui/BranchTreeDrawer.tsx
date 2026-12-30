@@ -112,7 +112,7 @@ function BranchRow({ chat, active, nested, busy, onSelectChat, onCreateBranch }:
         type="button"
         aria-current={active ? 'true' : undefined}
         onClick={() => onSelectChat(fileName)}
-        className={cn('w-full rounded-2xl border px-3 py-2 text-left transition-colors', active ? 'border-accent/60 bg-accent-soft' : 'border-transparent hover:bg-white/6')}
+        className={cn('w-full rounded-2xl border px-3 py-2 text-left transition-colors', active ? 'border-accent/60 bg-accent-soft' : 'border-transparent hover:bg-surface-hover')}
       >
         <span className="flex items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{title}</span>
@@ -124,7 +124,7 @@ function BranchRow({ chat, active, nested, busy, onSelectChat, onCreateBranch }:
       <div className="flex items-center gap-2 px-1">
         <label className="flex items-center gap-1 text-[0.6875rem] text-fg-faint">
           #
-          <input type="number" aria-label={`${title} 分支楼层`} min={0} max={maxFloor} value={floorText} onChange={(event) => setFloorText(event.target.value)} className="h-8 w-14 rounded-lg border border-line bg-black/30 px-2 text-xs text-fg outline-none focus:border-accent" />
+          <input type="number" aria-label={`${title} 分支楼层`} min={0} max={maxFloor} value={floorText} onChange={(event) => setFloorText(event.target.value)} className="h-8 w-14 rounded-lg border border-line bg-input px-2 text-xs text-fg outline-none focus:border-accent" />
         </label>
         <Button size="sm" variant="secondary" aria-label={`从 ${title} 第 ${floor} 层创建分支`} disabled={busy || count === 0} onClick={() => void onCreateBranch(fileName, floor)} className="h-8 px-3 text-xs">
           从 #{floor} 层分支

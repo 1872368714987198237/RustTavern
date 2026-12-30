@@ -95,7 +95,7 @@ export function CherryImportPreview({
               </span>
             </span>
             <span className="shrink-0 text-fg-muted">{item.message_count} 条</span>
-            <span className="shrink-0 rounded-full bg-white/8 px-1.5 py-0.5 text-[10px] text-fg-muted">
+            <span className="shrink-0 rounded-full bg-surface-active px-1.5 py-0.5 text-[10px] text-fg-muted">
               {cherryItemActionLabel(item.action)}
             </span>
           </div>

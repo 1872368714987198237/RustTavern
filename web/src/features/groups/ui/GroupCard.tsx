@@ -68,7 +68,7 @@ export function GroupCard({
             return (
               <li
                 key={member}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/5 py-0.5 pr-2.5 pl-0.5 text-xs text-fg"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-0.5 pr-2.5 pl-0.5 text-xs text-fg"
               >
                 <Avatar name={name} src={characterAvatarUrl(member) ?? undefined} size="sm" />
                 <span>{name}</span>

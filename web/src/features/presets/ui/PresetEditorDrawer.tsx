@@ -84,7 +84,7 @@ export function PresetEditorDrawer({ open, presetType, name, isNew = false, onCl
             value={jsonText}
             onChange={(event) => setJsonText(event.target.value)}
             spellCheck={false}
-            className="w-full rounded-xl border border-line bg-white/5 px-3 py-2 font-mono text-xs leading-relaxed text-fg outline-none transition-colors focus:border-accent/60 focus:bg-white/8"
+            className="w-full rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs leading-relaxed text-fg outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover"
           />
           <p className="text-xs text-fg-faint">该类型预设没有提示词列表，直接编辑其 JSON 数据对象。</p>
         </div>

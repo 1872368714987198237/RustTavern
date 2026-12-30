@@ -68,7 +68,7 @@ export function QuickRepliesBar({
           aria-label="快捷回复集"
           value={currentSet?.name ?? ''}
           onChange={(event) => handleSetChange(event.target.value)}
-          className="h-8 max-w-28 shrink-0 rounded-full border border-line bg-black/30 px-2 text-xs text-fg outline-none focus:border-accent"
+          className="h-8 max-w-28 shrink-0 rounded-full border border-line bg-input px-2 text-xs text-fg outline-none focus:border-accent"
         >
           {sets.map((set) => (
             <option key={set.name} value={set.name}>
@@ -86,7 +86,7 @@ export function QuickRepliesBar({
             type="button"
             title={item.title || item.message}
             onClick={() => onRunQuickReply(item.message)}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line bg-white/5 px-3 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:bg-accent-soft"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:bg-accent-soft"
           >
             {icon ? <span aria-hidden="true">{icon}</span> : null}
             <span className="max-w-40 truncate">{label}</span>

@@ -15,7 +15,7 @@ import { ConnectionModelsField } from './ConnectionModelsField';
 import { ConnectionSecretFields } from './ConnectionSecretFields';
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none';
 const LABEL = 'mb-1 block text-xs font-medium text-fg-muted';
 
 export interface ConnectionEditDrawerProps {
@@ -86,7 +86,7 @@ export function ConnectionEditDrawer({
       }
     >
       <div className="space-y-4 px-2 pb-4">
-        <div className="flex items-start gap-2 rounded-xl border border-line bg-white/4 p-3 text-xs text-fg-muted">
+        <div className="flex items-start gap-2 rounded-xl border border-line bg-surface p-3 text-xs text-fg-muted">
           <KeyRound size={16} className="mt-0.5 shrink-0 text-accent-hover" aria-hidden="true" />
           <p>
             API 密钥只保存在后端 secrets（如 <code className="font-mono">api_key_custom</code>），

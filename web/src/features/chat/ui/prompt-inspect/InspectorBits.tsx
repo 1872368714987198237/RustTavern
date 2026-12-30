@@ -22,7 +22,7 @@ export function StateBadge({ active, reason }: { active: boolean; reason: string
 }
 
 export const MONO =
-  'overflow-y-auto rounded-xl bg-black/20 p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-fg';
+  'overflow-y-auto rounded-xl bg-input p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-fg';
 
 export function SnippetBlock({ label, value }: { label: string; value: string }) {
   return (
@@ -50,7 +50,7 @@ export function InspectorCard({
   onToggle?: () => void;
 }) {
   return (
-    <li className="rounded-2xl border border-line bg-white/3 p-3">
+    <li className="rounded-2xl border border-line bg-surface p-3">
       <div className="flex flex-wrap items-center gap-1.5">
         {onToggle ? (
           <button

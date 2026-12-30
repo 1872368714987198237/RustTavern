@@ -4,7 +4,7 @@ import { Pill } from '@/shared/ui/Pill';
 import { SaveStatusPill, type SaveStatusPillProps } from './SaveStatusPill';
 
 const FIELD =
-  'h-9 min-w-0 max-w-full rounded-full border border-line bg-white/5 px-3 text-sm text-fg outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'h-9 min-w-0 max-w-full rounded-full border border-line bg-surface px-3 text-sm text-fg outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 export interface PresetStudioTopBarProps {
   name: string;

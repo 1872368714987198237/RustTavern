@@ -130,13 +130,13 @@ export function ChatSearchModal({
             placeholder="输入关键词搜索聊天记录…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="h-11 w-full rounded-2xl border border-line bg-black/30 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+            className="h-11 w-full rounded-2xl border border-line bg-input pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent"
           />
         </div>
         <div
           role="group"
           aria-label="搜索范围"
-          className="inline-flex w-fit rounded-full border border-line bg-black/25 p-0.5"
+          className="inline-flex w-fit rounded-full border border-line bg-input p-0.5"
         >
           {SCOPES.map((option) => (
             <button
@@ -172,7 +172,7 @@ export function ChatSearchModal({
                     onSelectHit(hit);
                     onClose();
                   }}
-                  className="flex w-full flex-col gap-1 rounded-2xl border border-line bg-white/4 px-3 py-2.5 text-left transition-colors hover:border-accent/50 hover:bg-white/8"
+                  className="flex w-full flex-col gap-1 rounded-2xl border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-accent/50 hover:bg-surface-hover"
                 >
                   <span className="flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="font-medium text-fg">{hit.characterName}</span>

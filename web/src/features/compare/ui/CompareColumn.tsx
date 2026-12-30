@@ -38,7 +38,7 @@ export const CompareColumn = memo(function CompareColumn({ column, onAdopt }: Co
   return (
     <article
       aria-label={`对比回复 ${column.profileName}`}
-      className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-line bg-white/4 p-3"
+      className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-line bg-surface p-3"
     >
       <header className="space-y-2">
         <div className="flex items-start justify-between gap-2">
@@ -53,8 +53,8 @@ export const CompareColumn = memo(function CompareColumn({ column, onAdopt }: Co
           </Pill>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem] text-fg-muted">
-          <span className="rounded-full bg-white/5 px-2 py-0.5 tabular-nums">{ttft}</span>
-          <span className="rounded-full bg-white/5 px-2 py-0.5 tabular-nums">{speed}</span>
+          <span className="rounded-full bg-surface px-2 py-0.5 tabular-nums">{ttft}</span>
+          <span className="rounded-full bg-surface px-2 py-0.5 tabular-nums">{speed}</span>
           <Pill size="xs">{column.tokens} tokens</Pill>
         </div>
       </header>
@@ -75,7 +75,7 @@ export const CompareColumn = memo(function CompareColumn({ column, onAdopt }: Co
             {reasoningOpen ? '收起思考过程' : '展开思考过程'}
           </button>
           {reasoningOpen ? (
-            <pre className="mt-1 max-h-32 overflow-y-auto rounded-xl bg-black/20 p-2 text-xs whitespace-pre-wrap text-fg-muted break-words">
+            <pre className="mt-1 max-h-32 overflow-y-auto rounded-xl bg-input p-2 text-xs whitespace-pre-wrap text-fg-muted break-words">
               {column.reasoning}
             </pre>
           ) : null}

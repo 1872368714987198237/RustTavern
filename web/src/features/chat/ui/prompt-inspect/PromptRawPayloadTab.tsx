@@ -34,7 +34,7 @@ export function PromptRawPayloadTab({ payload, absent }: PromptRawPayloadTabProp
           {copied ? '已复制' : '复制完整 JSON'}
         </Button>
       </div>
-      <pre className="max-h-[60vh] overflow-auto rounded-2xl bg-black/25 p-3 font-mono text-xs leading-relaxed text-fg">{json}</pre>
+      <pre className="max-h-[60vh] overflow-auto rounded-2xl bg-input p-3 font-mono text-xs leading-relaxed text-fg">{json}</pre>
     </div>
   );
 }

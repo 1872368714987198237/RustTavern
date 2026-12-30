@@ -102,7 +102,7 @@ export function ChatPromptOverridesSection({
                   }
                   className={cn(
                     'relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:opacity-50',
-                    effective ? 'border-accent bg-accent/70' : 'border-line bg-black/30',
+                    effective ? 'border-accent bg-accent/70' : 'border-line bg-input',
                   )}
                 >
                   <span
@@ -129,7 +129,7 @@ export function ChatPromptOverridesSection({
                           '已恢复全局预设',
                         )
                       }
-                      className="grid size-5 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-white/8 hover:text-fg"
+                      className="grid size-5 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
                     >
                       <RotateCcw size={12} aria-hidden="true" />
                     </button>

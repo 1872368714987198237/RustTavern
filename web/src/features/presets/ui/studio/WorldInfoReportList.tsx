@@ -24,7 +24,7 @@ const CHIP = 'rounded-full px-2 py-0.5';
 
 function EntryRow({ report }: { report: WorldInfoEntryReport }) {
   return (
-    <li className={cn('rounded-2xl border border-line bg-white/3 p-3', !report.activated && 'border-dashed')}>
+    <li className={cn('rounded-2xl border border-line bg-surface p-3', !report.activated && 'border-dashed')}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 truncate text-sm font-medium text-fg">{report.comment === '' ? report.world : report.comment}</span>
         <span className="truncate text-xs text-fg-faint">{report.world}</span>

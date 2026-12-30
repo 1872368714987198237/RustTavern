@@ -28,7 +28,7 @@ function BackupPreviewPanel({ backupId }: { backupId: string }) {
 
   if (query.isPending) {
     return (
-      <div className="flex items-center gap-2 bg-white/3 px-3 py-2 text-xs text-fg-muted">
+      <div className="flex items-center gap-2 bg-surface px-3 py-2 text-xs text-fg-muted">
         <Spinner className="size-3.5" />
         正在读取预览…
       </div>
@@ -38,17 +38,17 @@ function BackupPreviewPanel({ backupId }: { backupId: string }) {
     const missing =
       isApiError(query.error) && (query.error.status === 404 || query.error.code === 'not_found');
     return (
-      <p role="alert" className="bg-white/3 px-3 py-2 text-xs text-fg-muted">
+      <p role="alert" className="bg-surface px-3 py-2 text-xs text-fg-muted">
         {missing ? '当前后端尚未提供备份预览接口。' : `预览失败：${errorMessage(query.error)}`}
       </p>
     );
   }
   const preview = query.data;
   if (preview.messages.length === 0) {
-    return <p className="bg-white/3 px-3 py-2 text-xs text-fg-muted">此备份没有可显示的消息</p>;
+    return <p className="bg-surface px-3 py-2 text-xs text-fg-muted">此备份没有可显示的消息</p>;
   }
   return (
-    <div className="space-y-1.5 bg-white/3 px-3 py-2">
+    <div className="space-y-1.5 bg-surface px-3 py-2">
       <p className="text-[0.6875rem] text-fg-faint">
         共 {preview.messageCount} 条消息 · 最近 {preview.messages.length} 条
       </p>
@@ -85,7 +85,7 @@ export function BackupRow({
   onRestore,
 }: BackupRowProps) {
   return (
-    <li className="overflow-hidden rounded-2xl border border-line bg-white/3">
+    <li className="overflow-hidden rounded-2xl border border-line bg-surface">
       <div className="flex flex-col gap-2 p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">

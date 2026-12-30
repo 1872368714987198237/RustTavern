@@ -37,7 +37,7 @@ export function ChatConflictBanner({
             type="button"
             aria-label="关闭冲突提示"
             onClick={onDismiss}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-white/8 hover:text-fg"
+            className="grid size-7 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
           >
             <X size={14} aria-hidden="true" />
           </button>

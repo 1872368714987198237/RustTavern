@@ -103,11 +103,11 @@ function GenericRunCard({
           <section>
             <h4 className="mb-1 text-[0.6875rem] font-medium text-fg-faint">参数</h4>
             {args ? (
-              <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-black/25 p-2">
+              <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-input p-2">
                 <JsonTree value={args} defaultOpen />
               </div>
             ) : (
-              <pre className="max-h-40 overflow-auto rounded-xl border border-line bg-black/25 p-2 font-mono text-[0.6875rem] text-fg-muted">
+              <pre className="max-h-40 overflow-auto rounded-xl border border-line bg-input p-2 font-mono text-[0.6875rem] text-fg-muted">
                 {run.arguments || '{}'}
               </pre>
             )}
@@ -115,7 +115,7 @@ function GenericRunCard({
           {run.data !== null && run.data !== undefined ? (
             <section>
               <h4 className="mb-1 text-[0.6875rem] font-medium text-fg-faint">返回数据</h4>
-              <div className="max-h-48 overflow-y-auto rounded-xl border border-line bg-black/25 p-2">
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-line bg-input p-2">
                 <JsonTree value={run.data} defaultOpen />
               </div>
             </section>

@@ -42,7 +42,7 @@ export function InspectorHeader({
           aria-valuemin={0}
           aria-valuemax={maxContext}
           aria-valuenow={totalTokens}
-          className="h-2 w-full overflow-hidden rounded-full bg-white/8"
+          className="h-2 w-full overflow-hidden rounded-full bg-surface-active"
         >
           <div
             className={progress > 0.9 ? 'h-full bg-danger' : progress > 0.7 ? 'h-full bg-warning' : 'h-full bg-success'}
@@ -63,7 +63,7 @@ export function InspectorHeader({
           placeholder="搜索消息、条目、世界书、宏或正则…"
           value={query}
           onChange={(event) => onQuery(event.target.value)}
-          className="h-9 w-full rounded-full border border-line bg-white/5 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
+          className="h-9 w-full rounded-full border border-line bg-surface pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
         />
       </label>
     </div>

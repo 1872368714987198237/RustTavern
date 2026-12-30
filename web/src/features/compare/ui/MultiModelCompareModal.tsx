@@ -144,7 +144,7 @@ export function MultiModelCompareModal({
                       'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors',
                       selected
                         ? 'border-accent/60 bg-accent-soft text-fg'
-                        : 'border-line bg-white/4 text-fg-muted hover:bg-white/8 hover:text-fg',
+                        : 'border-line bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg',
                       blocked && 'cursor-not-allowed opacity-40',
                     )}
                   >
@@ -166,7 +166,7 @@ export function MultiModelCompareModal({
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             placeholder="输入要并排对比的提示词（留空则沿用当前聊天上下文）"
-            className="w-full resize-y rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none focus:border-accent/60 focus:bg-white/8"
+            className="w-full resize-y rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none focus:border-accent/60 focus:bg-surface-hover"
           />
         </label>
 

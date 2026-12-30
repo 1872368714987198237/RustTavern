@@ -48,7 +48,7 @@ export function PromptOrderPane({ prompts, visible, selectedId, query, filter, s
   return (
     <section
       aria-label="提示词顺序"
-      className={cn('flex min-h-0 flex-col gap-2 rounded-3xl border border-line bg-white/3 p-3', !shown && 'hidden md:flex')}
+      className={cn('flex min-h-0 flex-col gap-2 rounded-3xl border border-line bg-surface p-3', !shown && 'hidden md:flex')}
     >
       <label className="relative block">
         <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-faint" aria-hidden="true" />
@@ -58,7 +58,7 @@ export function PromptOrderPane({ prompts, visible, selectedId, query, filter, s
           placeholder="搜索条目名或内容…"
           value={query}
           onChange={(event) => view({ type: 'search', value: event.target.value })}
-          className="h-9 w-full rounded-full border border-line bg-white/5 pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
+          className="h-9 w-full rounded-full border border-line bg-surface pr-3 pl-9 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent/60"
         />
       </label>
       <div className="flex items-center gap-1.5" role="group" aria-label="筛选条目">

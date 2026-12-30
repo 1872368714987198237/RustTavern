@@ -35,7 +35,7 @@ export function RetryNoticeBanner({ notice, onCancel }: RetryNoticeBannerProps) 
       <span className="min-w-0 flex-1 truncate text-warning">{retryNoticeMessage(notice)}</span>
       <button
         type="button"
-        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-warning/30 px-2.5 text-xs font-medium text-fg transition-colors hover:bg-white/10"
+        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-warning/30 px-2.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover"
         onClick={onCancel}
       >
         <X size={13} aria-hidden="true" />

@@ -67,7 +67,7 @@ export function CharactersWorkspace({ onStartChat }: CharactersWorkspaceProps) {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="搜索角色名、标签或备注…"
-              className="h-11 w-full rounded-full border border-line bg-white/5 pr-10 pl-9 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+              className="h-11 w-full rounded-full border border-line bg-surface pr-10 pl-9 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
             />
             {search ? (
               <IconButton

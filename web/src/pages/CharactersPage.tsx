@@ -1,57 +1,27 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { CharacterSummary } from '@/entities/character';
 import { CharactersWorkspace, useCharacters } from '@/features/characters';
 import { useChatStore } from '@/features/chat';
 import { GroupsPanel, type GroupCharacterOption, type GroupWithDescription } from '@/features/groups';
-import { cn } from '@/shared/lib/cn';
-import { PageFrame } from '@/shared/ui';
+import { PageFrame, SegmentedNav, type SegmentedItem } from '@/shared/ui';
 import { toast, useUiStore } from '@/shared/model/uiStore';
 
 type CharactersTab = 'cards' | 'groups';
 
-const TABS: readonly { id: CharactersTab; label: string }[] = [
-  { id: 'cards', label: '角色卡' },
-  { id: 'groups', label: '群聊' },
+const TABS: readonly { id: CharactersTab; label: string; href: string }[] = [
+  { id: 'cards', label: '角色卡', href: '#/characters/cards' },
+  { id: 'groups', label: '群聊', href: '#/characters/groups' },
 ];
 
-function TabSwitcher({
-  active,
-  onChange,
-}: {
-  active: CharactersTab;
-  onChange: (tab: CharactersTab) => void;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="角色分区"
-      className="glass inline-flex gap-1 rounded-full p-1"
-    >
-      {TABS.map((tab) => {
-        const selected = active === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              'inline-flex min-h-9 items-center rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors duration-150',
-              selected ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:text-fg',
-            )}
-          >
-            {tab.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+function tabFromRoute(route: string): CharactersTab {
+  const raw = route.split('/').filter(Boolean)[1];
+  return raw === 'groups' ? 'groups' : 'cards';
 }
 
-/** Character library page: character cards and group chats. */
+/** Character library page: character cards and group chats synced with URL hash. */
 export default function CharactersPage() {
-  const [tab, setTab] = useState<CharactersTab>('cards');
+  const route = useUiStore((state) => state.route);
+  const tab = tabFromRoute(route);
   const charactersQuery = useCharacters();
   const availableCharacters = useMemo<GroupCharacterOption[]>(
     () =>
@@ -61,6 +31,11 @@ export default function CharactersPage() {
       })),
     [charactersQuery.data],
   );
+  const navItems: SegmentedItem[] = TABS.map((item) => ({
+    href: item.href,
+    label: item.label,
+    active: item.id === tab,
+  }));
 
   function handleStartChat(character: CharacterSummary): void {
     useChatStore.getState().selectChat(character.name, null);
@@ -81,7 +56,7 @@ export default function CharactersPage() {
     <PageFrame
       title="角色"
       description={tab === 'groups' ? '管理群聊，与多位角色同场互动' : '选择一位角色开始聊天'}
-      bar={<TabSwitcher active={tab} onChange={setTab} />}
+      bar={<SegmentedNav items={navItems} label="角色分区" />}
     >
       {tab === 'cards' ? (
         <CharactersWorkspace onStartChat={handleStartChat} />

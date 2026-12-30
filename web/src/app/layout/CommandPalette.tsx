@@ -125,7 +125,7 @@ export function CommandPalette({ open: controlledOpen, onClose }: CommandPalette
       className="fixed inset-0 z-(--z-modal) flex items-start justify-center p-4 pt-[12vh]"
       onKeyDown={onKeyDown}
     >
-      <div aria-hidden="true" className="absolute inset-0 bg-black/60" onClick={close} />
+      <div aria-hidden="true" className="absolute inset-0 bg-scrim" onClick={close} />
       <div
         role="dialog"
         aria-modal="true"
@@ -187,14 +187,14 @@ export function CommandPalette({ open: controlledOpen, onClose }: CommandPalette
                     onClick={() => runItem(item)}
                     className={cn(
                       'flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm transition-colors',
-                      selected ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:bg-white/6 hover:text-fg',
+                      selected ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
                     )}
                   >
                     <span
                       aria-hidden="true"
                       className={cn(
                         'grid size-7 shrink-0 place-items-center rounded-lg border border-line',
-                        selected ? 'bg-accent/20 text-accent-hover' : 'bg-white/5',
+                        selected ? 'bg-accent/20 text-accent-hover' : 'bg-surface',
                       )}
                     >
                       <item.Icon size={15} strokeWidth={1.8} />

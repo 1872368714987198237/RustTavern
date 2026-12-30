@@ -26,7 +26,7 @@ function KeyValueGrid({ state }: { state: Record<string, unknown> }) {
   return (
     <dl className="grid gap-2 sm:grid-cols-2">
       {entries.map(([key, value]) => (
-        <div key={key} className="min-w-0 rounded-xl border border-line bg-white/4 px-3 py-2">
+        <div key={key} className="min-w-0 rounded-xl border border-line bg-surface px-3 py-2">
           <dt className="truncate font-mono text-[0.6875rem] text-accent-hover">{key}</dt>
           <dd className="mt-1 font-mono text-xs break-words text-fg">{formatValue(value)}</dd>
         </div>
@@ -77,7 +77,7 @@ function PatchEditor({ onApplyPatch }: Pick<StateInspectorTabProps, 'onApplyPatc
         onChange={(event) => setDraft(event.target.value)}
         rows={5}
         spellCheck={false}
-        className="w-full resize-y rounded-xl border border-line bg-black/30 p-2.5 font-mono text-xs leading-relaxed text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+        className="w-full resize-y rounded-xl border border-line bg-input p-2.5 font-mono text-xs leading-relaxed text-fg outline-none placeholder:text-fg-faint focus:border-accent"
       />
       {error ? (
         <p role="alert" className="text-xs text-danger">
@@ -137,7 +137,7 @@ function HistoryList({
             return (
               <li
                 key={`${snapshot.version}-${snapshot.timestamp}`}
-                className="flex min-w-0 items-center gap-2 rounded-xl border border-line bg-white/4 px-2.5 py-2"
+                className="flex min-w-0 items-center gap-2 rounded-xl border border-line bg-surface px-2.5 py-2"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">

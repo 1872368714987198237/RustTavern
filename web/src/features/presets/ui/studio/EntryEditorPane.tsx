@@ -6,7 +6,7 @@ import type { StudioEdit } from '../../model/presetStudio';
 import { MacroToolbar } from './MacroToolbar';
 
 export const STUDIO_FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 const ROLES: readonly { id: 'system' | 'user' | 'assistant'; label: string }[] = [
   { id: 'system', label: 'system' },
@@ -45,7 +45,7 @@ export function EntryEditorPane({ entry, shown, edit }: EntryEditorPaneProps) {
   return (
     <section
       aria-label="条目编辑器"
-      className={`flex min-h-0 flex-col gap-3 rounded-3xl border border-line bg-white/3 p-4 ${shown ? 'flex' : 'hidden md:flex'}`}
+      className={`flex min-h-0 flex-col gap-3 rounded-3xl border border-line bg-surface p-4 ${shown ? 'flex' : 'hidden md:flex'}`}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
@@ -59,7 +59,7 @@ export function EntryEditorPane({ entry, shown, edit }: EntryEditorPaneProps) {
         </div>
         <div className="space-y-1">
           <span className="block text-xs font-medium text-fg-muted">标识符</span>
-          <code className="block truncate rounded-xl border border-line bg-white/5 px-3 py-2 font-mono text-xs text-fg-faint" title={entry.identifier}>
+          <code className="block truncate rounded-xl border border-line bg-surface px-3 py-2 font-mono text-xs text-fg-faint" title={entry.identifier}>
             {entry.identifier}
           </code>
         </div>
@@ -99,7 +99,7 @@ export function EntryEditorPane({ entry, shown, edit }: EntryEditorPaneProps) {
       </div>
 
       {entry.marker ? (
-        <p className="rounded-xl bg-white/4 px-3 py-2 text-xs text-fg-muted">
+        <p className="rounded-xl bg-surface px-3 py-2 text-xs text-fg-muted">
           内置 Marker：不发送内容，只标记其它内容（如聊天历史）出现的位置。
         </p>
       ) : (

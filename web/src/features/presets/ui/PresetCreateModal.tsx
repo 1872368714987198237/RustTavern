@@ -11,7 +11,7 @@ export interface PresetCreateModalProps {
 }
 
 const FIELD =
-  'w-full rounded-xl border border-line bg-white/5 px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-white/8';
+  'w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-faint outline-none transition-colors focus:border-accent/60 focus:bg-surface-hover';
 
 /** Asks for a preset name; refuses empty names and duplicates in the current kind. */
 export function PresetCreateModal({ open, description, presets, onClose, onCreate }: PresetCreateModalProps) {

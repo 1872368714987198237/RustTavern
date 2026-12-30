@@ -158,7 +158,7 @@ export function AuthorNotePopover({ metadata, onSave, onClear, disabled = false,
         aria-expanded={open}
         disabled={disabled}
         onClick={() => (open ? setOpen(false) : openPopover())}
-        className="glass flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-white/10 disabled:opacity-40"
+        className="glass flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-3 text-xs font-medium text-fg transition-colors hover:bg-surface-hover disabled:opacity-40"
       >
         <NotebookPen size={14} aria-hidden="true" />
         <span>作者注</span>
@@ -168,22 +168,22 @@ export function AuthorNotePopover({ metadata, onSave, onClear, disabled = false,
         <form role="dialog" aria-label="作者注" noValidate onSubmit={(event) => void save(event)} className="glass-strong shadow-float absolute top-full right-0 z-50 mt-2 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-3 rounded-2xl p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-fg">作者注</h2>
-            <button type="button" aria-label="关闭作者注" onClick={() => setOpen(false)} className="grid size-8 place-items-center rounded-full text-fg-muted hover:bg-white/8 hover:text-fg">
+            <button type="button" aria-label="关闭作者注" onClick={() => setOpen(false)} className="grid size-8 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg">
               <X size={15} aria-hidden="true" />
             </button>
           </div>
           <label className="flex flex-col gap-1 text-xs text-fg-muted">
             作者注内容
-            <textarea aria-label="作者注内容" rows={4} value={prompt} placeholder="留空则不注入作者注" onChange={(event) => setPrompt(event.target.value)} className="resize-y rounded-xl border border-line bg-black/30 px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent" />
+            <textarea aria-label="作者注内容" rows={4} value={prompt} placeholder="留空则不注入作者注" onChange={(event) => setPrompt(event.target.value)} className="resize-y rounded-xl border border-line bg-input px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-accent" />
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
               深度（距末尾消息数）
-              <input aria-label="作者注深度" type="number" min={0} step={1} value={depthText} onChange={(event) => setDepthText(event.target.value)} className="h-10 rounded-xl border border-line bg-black/30 px-3 text-sm text-fg outline-none focus:border-accent" />
+              <input aria-label="作者注深度" type="number" min={0} step={1} value={depthText} onChange={(event) => setDepthText(event.target.value)} className="h-10 rounded-xl border border-line bg-input px-3 text-sm text-fg outline-none focus:border-accent" />
             </label>
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
               间隔（每 N 条用户消息）
-              <input aria-label="作者注间隔" type="number" min={1} step={1} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} className="h-10 rounded-xl border border-line bg-black/30 px-3 text-sm text-fg outline-none focus:border-accent" />
+              <input aria-label="作者注间隔" type="number" min={1} step={1} value={intervalText} onChange={(event) => setIntervalText(event.target.value)} className="h-10 rounded-xl border border-line bg-input px-3 text-sm text-fg outline-none focus:border-accent" />
             </label>
           </div>
           {error ? <p role="alert" className="text-xs text-danger">{error}</p> : null}

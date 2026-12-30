@@ -238,12 +238,7 @@ export function useChatHostContext(): ChatHostContext {
   const chatFileName = useChatStore((state) => state.activeChatFile);
   const userName = useChatStore((state) => state.activeChat?.user_name ?? null);
   const messages = useChatStore((state) => state.activeChat?.messages ?? EMPTY_MESSAGES);
-  if (
-    character === null &&
-    chatFileName === null &&
-    userName === null &&
-    messages === EMPTY_MESSAGES
-  ) {
+  if (character === null && chatFileName === null && userName === null && messages === EMPTY_MESSAGES) {
     return EMPTY_HOST_CONTEXT;
   }
   return { character, chatFileName, userName, messages };

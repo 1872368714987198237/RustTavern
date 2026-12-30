@@ -55,7 +55,7 @@ export function RegexPanel() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:items-start">
       <section aria-labelledby="regex-rules-heading" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -75,8 +75,7 @@ export function RegexPanel() {
           </Button>
         </div>
         <p className="text-xs text-fg-muted">
-          读取自 <code className="font-mono">settings.json → extension_settings.regex</code>；只展示规则元数据，规则内容仅在服务端。
-          启用状态通过 <code className="font-mono">PATCH /api/v1/settings</code> 保存。
+          出于隐私保护，这里仅展示全局正则规则的名称、作用范围与开关状态；规则正文保留在本地服务端执行。
         </p>
         {loading && !settings ? (
           <GlassCard className="flex items-center gap-2 p-4 text-sm text-fg-muted">
