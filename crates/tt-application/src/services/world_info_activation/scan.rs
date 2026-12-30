@@ -25,14 +25,24 @@ use ts_rs::TS;
 use tt_domain::models::world_info_entry::{EntryPosition, EntryRole, SelectiveLogic, WorldInfoEntry, WorldInfoSettings};
 
 use crate::services::native_regex_service::RegexCache;
-use crate::services::regex_service::js_regex;
+
+mod buffer;
+mod decorators;
+mod groups;
+mod matcher;
+mod timed;
+
+use self::buffer::Buffer;
+use self::decorators::{ACTIVATE, DONT_ACTIVATE};
+use self::groups::GroupContext;
+use self::matcher::{character_filter_allows, key_matches, triggers_allow};
+pub(super) use self::decorators::prepare;
+pub use self::timed::{TimedEffect, TimedEffectsState};
 
 /// No entry scans further back than this, whatever its `scanDepth` says.
-const MAX_SCAN_DEPTH: usize = 1000;
+pub(super) const MAX_SCAN_DEPTH: usize = 1000;
 /// Separates the scanned messages, so a key cannot match across two of them.
-const MATCHER: char = '\u{1}';
-const ACTIVATE: &str = "@@activate";
-const DONT_ACTIVATE: &str = "@@dont_activate";
+pub(super) const MATCHER: char = '\u{1}';
 
 /// What the card and the persona say, for entries that ask to be matched
 /// against them.
@@ -46,69 +56,6 @@ pub struct GlobalScanData {
     pub creator_notes: String,
     /// One of the generation types; `normal` for an ordinary reply.
     pub trigger: String,
-}
-
-/// A stored sticky or cooldown interval. The clock is the chat's length.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-pub struct TimedEffect {
-    /// What the legacy frontend stored to recognise the entry; kept, not read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hash: Option<serde_json::Value>,
-    pub start: f64,
-    pub end: f64,
-    /// An interval the engine set itself (a cooldown after a sticky) stays
-    /// when the chat did not advance.
-    #[serde(default)]
-    pub protected: bool,
-}
-
-/// `chat_metadata.timedWorldInfo`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
-pub struct TimedEffectsState {
-    #[serde(default)]
-    pub sticky: BTreeMap<String, TimedEffect>,
-    #[serde(default)]
-    pub cooldown: BTreeMap<String, TimedEffect>,
-}
-
-impl TimedEffectsState {
-    /// Reads the stored object. Entries that are not objects are dropped,
-    /// as the legacy engine did when it loaded them.
-    pub fn from_metadata(value: &serde_json::Value) -> Self {
-        let read = |name: &str| {
-            value
-                .get(name)
-                .and_then(serde_json::Value::as_object)
-                .map(|map| {
-                    map.iter()
-                        .filter(|(_, effect)| effect.is_object())
-                        .map(|(key, effect)| (key.clone(), effect_from(effect)))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        Self {
-            sticky: read("sticky"),
-            cooldown: read("cooldown"),
-        }
-    }
-}
-
-fn effect_from(effect: &serde_json::Value) -> TimedEffect {
-    TimedEffect {
-        hash: effect.get("hash").cloned(),
-        start: number(effect, "start"),
-        end: number(effect, "end"),
-        protected: effect.get("protected").and_then(serde_json::Value::as_bool).unwrap_or(false),
-    }
-}
-
-fn number(effect: &serde_json::Value, key: &str) -> f64 {
-    match effect.get(key) {
-        Some(serde_json::Value::Number(number)) => number.as_f64().unwrap_or(0.0),
-        Some(serde_json::Value::String(text)) => text.trim().parse().unwrap_or(0.0),
-        _ => 0.0,
-    }
 }
 
 /// What the scan may read.
@@ -210,40 +157,11 @@ pub struct EntryReport {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScanState {
+pub(super) enum ScanState {
     Initial,
     MinActivations,
     Recursion,
     Done,
-}
-
-/// The decorators of an entry's content, and the content without them.
-pub(super) fn prepare(content: &str) -> (Vec<String>, String) {
-    if !content.starts_with("@@") {
-        return (Vec::new(), content.to_string());
-    }
-    let known = |line: &str| line.starts_with(ACTIVATE) || line.starts_with(DONT_ACTIVATE);
-    let lines: Vec<&str> = content.split('\n').collect();
-    let mut decorators = Vec::new();
-    // A `@@@` line is skipped; an unknown `@@` line is kept and ends the
-    // run of decorators from there on.
-    let mut fallback = false;
-    for (index, line) in lines.iter().enumerate() {
-        if !line.starts_with("@@") {
-            return (decorators, lines[index..].join("\n"));
-        }
-        if line.starts_with("@@@") && !fallback {
-            continue;
-        }
-        if known(line) {
-            decorators.push(line.to_string());
-            fallback = false;
-        } else {
-            fallback = true;
-        }
-    }
-    // Nothing but decorator lines: the content is left as it was.
-    (decorators, content.to_string())
 }
 
 /// Runs the scan.
@@ -668,292 +586,4 @@ pub fn activate(request: &ScanRequest<'_>, hooks: &mut Hooks<'_>) -> Activation 
     }
     activation.entry_reports = entry_reports;
     activation
-}
-
-/// The text entries are matched against.
-struct Buffer<'a> {
-    messages: &'a [String],
-    injects: &'a [String],
-    recurse: Vec<String>,
-    scan: &'a GlobalScanData,
-    /// How much deeper than the setting the minimum-activations pass looks.
-    skew: f64,
-}
-
-impl Buffer<'_> {
-    fn depth(&self, settings: &WorldInfoSettings) -> f64 {
-        settings.depth + self.skew
-    }
-
-    fn has_recurse(&self) -> bool {
-        !self.recurse.is_empty()
-    }
-
-    fn text_for(&self, entry: &WorldInfoEntry, settings: &WorldInfoSettings, state: ScanState) -> String {
-        let depth = entry.scan_depth.unwrap_or(self.depth(settings));
-        if depth <= 0.0 {
-            return String::new();
-        }
-        let depth = (depth as usize).min(MAX_SCAN_DEPTH).min(self.messages.len());
-        let mut pieces: Vec<String> = self.messages[..depth]
-            .iter()
-            .map(|message| format!("{MATCHER}{}", message.trim()))
-            .collect();
-        let extras = [
-            (entry.match_persona_description, &self.scan.persona_description),
-            (entry.match_character_description, &self.scan.character_description),
-            (entry.match_character_personality, &self.scan.character_personality),
-            (entry.match_character_depth_prompt, &self.scan.character_depth_prompt),
-            (entry.match_scenario, &self.scan.scenario),
-            (entry.match_creator_notes, &self.scan.creator_notes),
-        ];
-        for (wanted, text) in extras {
-            if wanted && !text.is_empty() {
-                pieces.push(format!("{MATCHER}{text}"));
-            }
-        }
-        for inject in self.injects {
-            pieces.push(format!("{MATCHER}{inject}"));
-        }
-        if state != ScanState::MinActivations {
-            for text in &self.recurse {
-                pieces.push(format!("{MATCHER}{text}"));
-            }
-        }
-        pieces.join(&format!("\n{MATCHER}"))
-    }
-
-    /// How well an entry's keys match: the number of primary keys that
-    /// occur, plus the secondary ones when the logic rewards them.
-    fn score(&self, entry: &WorldInfoEntry, settings: &WorldInfoSettings, state: ScanState, cache: &mut RegexCache) -> usize {
-        let text = self.text_for(entry, settings, state);
-        let mut count = |keys: &[String]| {
-            keys.iter().filter(|key| key_matches(cache, &text, key.trim(), entry, settings)).count()
-        };
-        let primary = count(&entry.key);
-        if primary == 0 {
-            return 0;
-        }
-        let secondary = count(&entry.keysecondary);
-        if !entry.keysecondary.is_empty() {
-            match entry.selective_logic {
-                SelectiveLogic::AndAny => return primary + secondary,
-                SelectiveLogic::AndAll if secondary == entry.keysecondary.len() => return primary + secondary,
-                _ => {}
-            }
-        }
-        primary
-    }
-}
-
-/// A key in `/pattern/flags` form (flags `g i m s u y`), with no unescaped
-/// slash inside the pattern — the legacy `parseRegexFromString`.
-fn regex_key(needle: &str) -> Option<(String, String)> {
-    let rest = needle.strip_prefix('/')?;
-    let close = rest.rfind('/')?;
-    let pattern = &rest[..close];
-    let flags = &rest[close + 1..];
-    if pattern.is_empty() || !flags.chars().all(|flag| "gimsuy".contains(flag)) {
-        return None;
-    }
-    // `\/` stands for a slash; a bare one cannot occur in the pattern.
-    let mut out = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if chars.peek() == Some(&'/') {
-                out.push('/');
-                chars.next();
-            } else {
-                out.push('\\');
-            }
-        } else if ch == '/' {
-            return None;
-        } else {
-            out.push(ch);
-        }
-    }
-    Some((out, flags.to_string()))
-}
-
-/// Whether `needle` occurs in `haystack`: as a regex when written as one,
-/// else as text, honouring the entry's case and whole-word settings.
-fn key_matches(cache: &mut RegexCache, haystack: &str, needle: &str, entry: &WorldInfoEntry, settings: &WorldInfoSettings) -> bool {
-    if let Some((pattern, flags)) = regex_key(needle) {
-        let Ok(flags) = js_regex::regress_flags(&flags) else {
-            return false;
-        };
-        return cache
-            .get_or_compile(&pattern, &flags)
-            .map(|regex| regex.find(haystack).is_some())
-            .unwrap_or(false);
-    }
-    let case_sensitive = entry.case_sensitive.unwrap_or(settings.case_sensitive);
-    let whole_words = entry.match_whole_words.unwrap_or(settings.match_whole_words);
-    let lower_haystack;
-    let lower_needle;
-    let (haystack, needle) = if case_sensitive {
-        (haystack, needle)
-    } else {
-        lower_haystack = haystack.to_lowercase();
-        lower_needle = needle.to_lowercase();
-        (lower_haystack.as_str(), lower_needle.as_str())
-    };
-    if whole_words && needle.split_whitespace().count() == 1 {
-        return contains_whole_word(haystack, needle);
-    }
-    haystack.contains(needle)
-}
-
-/// The needle with no word character touching it on either side.
-fn contains_whole_word(haystack: &str, needle: &str) -> bool {
-    let is_word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
-    haystack.match_indices(needle).any(|(start, _)| {
-        let end = start + needle.len();
-        let before = haystack[..start].chars().next_back().is_some_and(is_word);
-        let after = haystack[end..].chars().next().is_some_and(is_word);
-        !before && !after
-    })
-}
-
-fn triggers_allow(entry: &WorldInfoEntry, trigger: &str) -> bool {
-    entry.triggers.is_empty() || entry.triggers.iter().any(|allowed| allowed == trigger)
-}
-
-fn character_filter_allows(entry: &WorldInfoEntry, request: &ScanRequest<'_>) -> bool {
-    let Some(filter) = &entry.character_filter else {
-        return true;
-    };
-    if !filter.names.is_empty() {
-        let included = request.character_file_name.is_some_and(|name| filter.names.iter().any(|allowed| allowed == name));
-        if if filter.is_exclude { included } else { !included } {
-            return false;
-        }
-    }
-    if !filter.tags.is_empty() {
-        let included = request.character_tags.iter().any(|tag| filter.tags.contains(tag));
-        if if filter.is_exclude { included } else { !included } {
-            return false;
-        }
-    }
-    true
-}
-
-/// What the group filter needs to see.
-struct GroupContext<'a> {
-    entries: &'a [WorldInfoEntry],
-    settings: &'a WorldInfoSettings,
-    sticky: &'a BTreeSet<usize>,
-    cooldown: &'a BTreeSet<usize>,
-    delay: &'a BTreeSet<usize>,
-    buffer: &'a Buffer<'a>,
-    state: ScanState,
-    cache: &'a mut RegexCache,
-}
-
-impl GroupContext<'_> {
-    /// Entries that share a group compete: a sticky one wins outright, then
-    /// scoring, then priority or weight pick one of the rest.
-    fn filter(&mut self, fired: &mut Vec<usize>, all_activated: &[usize], random: &mut dyn FnMut() -> f64) {
-        let mut grouped: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for &index in fired.iter() {
-            for group in self.entries[index].groups() {
-                grouped.entry(group.to_string()).or_default().push(index);
-            }
-        }
-        if grouped.is_empty() {
-            return;
-        }
-
-        let mut has_sticky: BTreeMap<&str, bool> = BTreeMap::new();
-        for (name, group) in &grouped {
-            let stickies: Vec<usize> = group.iter().copied().filter(|index| self.sticky.contains(index)).collect();
-            has_sticky.insert(name.as_str(), !stickies.is_empty());
-            for &index in group {
-                let losing = (!stickies.is_empty() && !stickies.contains(&index))
-                    || self.cooldown.contains(&index)
-                    || self.delay.contains(&index);
-                if losing {
-                    remove(fired, index);
-                }
-            }
-        }
-
-        for (name, group) in &grouped {
-            if !self.settings.use_group_scoring && !group.iter().any(|index| self.entries[*index].use_group_scoring == Some(true)) {
-                continue;
-            }
-            if has_sticky.get(name.as_str()) == Some(&true) {
-                continue;
-            }
-            let (buffer, entries, settings, state) = (self.buffer, self.entries, self.settings, self.state);
-            let scores: Vec<usize> = group
-                .iter()
-                .map(|index| buffer.score(&entries[*index], settings, state, self.cache))
-                .collect();
-            let best = scores.iter().copied().max().unwrap_or(0);
-            for (index, score) in group.iter().zip(&scores) {
-                let scored = self.entries[*index].use_group_scoring.unwrap_or(self.settings.use_group_scoring);
-                if scored && *score < best {
-                    remove(fired, *index);
-                }
-            }
-        }
-
-        for (name, group) in &grouped {
-            if has_sticky.get(name.as_str()) == Some(&true) {
-                continue;
-            }
-            // Something of this group already fired in an earlier loop.
-            if all_activated.iter().any(|index| self.entries[*index].group == *name) {
-                for &index in group {
-                    remove(fired, index);
-                }
-                continue;
-            }
-            if group.len() <= 1 {
-                continue;
-            }
-            let by_order = |left: usize, right: usize| {
-                self.entries[right]
-                    .order
-                    .partial_cmp(&self.entries[left].order)
-                    .unwrap_or(Ordering::Equal)
-            };
-            let mut priorities: Vec<usize> = group.iter().copied().filter(|index| self.entries[*index].group_override).collect();
-            if !priorities.is_empty() {
-                priorities.sort_by(|left, right| by_order(*left, *right));
-                for &index in group {
-                    if index != priorities[0] {
-                        remove(fired, index);
-                    }
-                }
-                continue;
-            }
-            let total: f64 = group.iter().map(|index| self.entries[*index].group_weight).sum();
-            let roll = random() * total;
-            let mut current = 0.0;
-            let mut winner = None;
-            for index in group {
-                current += self.entries[*index].group_weight;
-                if roll <= current {
-                    winner = Some(*index);
-                    break;
-                }
-            }
-            if let Some(winner) = winner {
-                for &index in group {
-                    if index != winner {
-                        remove(fired, index);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn remove(fired: &mut Vec<usize>, index: usize) {
-    if let Some(at) = fired.iter().position(|held| *held == index) {
-        fired.remove(at);
-    }
 }
