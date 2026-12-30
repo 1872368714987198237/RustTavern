@@ -1,8 +1,12 @@
+mod avatar;
 mod cache;
+mod card;
 mod helpers;
 mod importer;
+mod read;
 mod repository;
 mod shallow_index;
+mod write;
 
 #[cfg(test)]
 mod tests;
