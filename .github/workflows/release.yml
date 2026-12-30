@@ -42,7 +42,7 @@ jobs:
           - label: linux-x64
             os: ubuntu-latest
           - label: macos-arm64
-            os: macos-15
+            os: macos-latest
           - label: android-arm64
             os: ubuntu-latest
             android: true
