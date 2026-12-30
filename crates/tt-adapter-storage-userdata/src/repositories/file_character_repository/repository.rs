@@ -836,6 +836,17 @@ impl CharacterRepository for FileCharacterRepository {
         extension: &str,
         bytes: &[u8],
     ) -> Result<Character, DomainError> {
+        if !validate_path_segment(file_stem) {
+            return Err(DomainError::InvalidData(
+                "Character import file stem is invalid".to_string(),
+            ));
+        }
+        let normalized_ext = extension.trim().to_ascii_lowercase();
+        if !matches!(normalized_ext.as_str(), "png" | "json") {
+            return Err(DomainError::InvalidData(format!(
+                "Unsupported character import extension: {extension}"
+            )));
+        }
         static IMPORT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nonce = IMPORT_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = std::time::SystemTime::now()
@@ -850,7 +861,7 @@ impl CharacterRepository for FileCharacterRepository {
                 "Failed to create character import staging directory: {error}"
             ))
         })?;
-        let file_path = directory.join(format!("{file_stem}.{extension}"));
+        let file_path = directory.join(format!("{file_stem}.{normalized_ext}"));
         let result = async {
             tokio::fs::write(&file_path, bytes).await.map_err(|error| {
                 DomainError::InternalError(format!("Failed to stage character import: {error}"))

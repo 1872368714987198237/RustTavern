@@ -179,7 +179,10 @@ impl BackupStore for FileBackupStore {
                 .map(|kind| kind.is_file())
                 .unwrap_or(false)
             {
-                names.insert(entry.file_name().to_string_lossy().to_string());
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.starts_with('.') && !name.ends_with(".meta.json") {
+                    names.insert(name);
+                }
             }
         }
         Ok(names)
@@ -234,9 +237,7 @@ impl BackupStore for FileBackupStore {
             DomainError::InternalError(format!("Failed to create backup directory: {error}"))
         })?;
         let destination = dir.join(&valid_id);
-        tokio::fs::write(&destination, bytes).await.map_err(|error| {
-            DomainError::InternalError(format!("Failed to write backup {valid_id}: {error}"))
-        })
+        atomic_write_file(&destination, bytes, "backup file").await
     }
 
     async fn write_meta(&self, meta: &BackupMetaRecord) -> Result<(), DomainError> {
@@ -248,11 +249,7 @@ impl BackupStore for FileBackupStore {
         tokio::fs::create_dir_all(&dir).await.map_err(|error| {
             DomainError::InternalError(format!("Failed to create backup directory: {error}"))
         })?;
-        tokio::fs::write(self.meta_path(&valid_id), bytes)
-            .await
-            .map_err(|error| {
-                DomainError::InternalError(format!("Failed to write backup metadata: {error}"))
-            })
+        atomic_write_file(&self.meta_path(&valid_id), &bytes, "backup metadata").await
     }
 
     async fn delete_backup(&self, id: &str) -> Result<bool, DomainError> {

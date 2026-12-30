@@ -1,12 +1,15 @@
 //! Remote model discovery for connection profiles.
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use serde_json::Value;
+use url::{Origin, Url};
 
 use super::{
-    ConnectionModelsRequest, ConnectionModelsResponse, ConnectionProfileService, PROFILES_KEY,
-    normalize_optional, profiles_value, read_active_summary, read_profiles, validate_format,
+    ActiveConnectionSummary, ConnectionModelsRequest, ConnectionModelsResponse, ConnectionProfile,
+    ConnectionProfileService, PROFILES_KEY, normalize_optional, profiles_value,
+    read_active_summary, read_profiles, validate_format,
 };
 use crate::dto::chat_completion_dto::ChatCompletionStatusRequestDto;
 use crate::dto::settings_dto::UserSettingsPatchOpDto;
@@ -22,8 +25,9 @@ impl ConnectionProfileService {
         let profile = match request.profile_id.as_deref().and_then(normalize_optional) {
             Some(profile_id) => Some(
                 profiles
-                    .into_iter()
+                    .iter()
                     .find(|profile| profile.id == profile_id)
+                    .cloned()
                     .ok_or_else(|| {
                         ApplicationError::NotFound(format!("Connection profile {profile_id}"))
                     })?,
@@ -34,11 +38,11 @@ impl ConnectionProfileService {
         let base_format = profile
             .as_ref()
             .map(|profile| profile.format.clone())
-            .unwrap_or(active.format);
+            .unwrap_or_else(|| active.format.clone());
         let base_url = profile
             .as_ref()
             .map(|profile| profile.url.trim().to_string())
-            .unwrap_or(active.url);
+            .unwrap_or_else(|| active.url.clone());
         let base_reverse_proxy = profile
             .as_ref()
             .map(|profile| profile.reverse_proxy.clone())
@@ -46,7 +50,7 @@ impl ConnectionProfileService {
         let base_secret_id = profile
             .as_ref()
             .map(|profile| profile.secret_id.clone())
-            .unwrap_or(active.secret_id);
+            .unwrap_or_else(|| active.secret_id.clone());
 
         let format = match request.format.as_deref() {
             Some(raw) => validate_format(raw)?,
@@ -65,6 +69,18 @@ impl ConnectionProfileService {
             None => base_secret_id,
         };
         let api_key = request.api_key.as_deref().and_then(normalize_optional);
+
+        if api_key.is_none()
+            && let Some(bound_secret_id) = secret_id.as_deref()
+        {
+            validate_secret_probe_origins(
+                bound_secret_id,
+                &url,
+                reverse_proxy.as_deref(),
+                &profiles,
+                &active,
+            )?;
+        }
 
         let dto = ChatCompletionStatusRequestDto {
             chat_completion_source: "custom".to_string(),
@@ -173,4 +189,69 @@ fn push_model_id(raw: &str, out: &mut Vec<String>) {
 
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn http_tuple_origin(raw: &str) -> Option<Origin> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let origin = parsed.origin();
+    origin.is_tuple().then_some(origin)
+}
+
+pub(super) fn validate_secret_probe_origins(
+    secret_id: &str,
+    url: &str,
+    reverse_proxy: Option<&str>,
+    profiles: &[ConnectionProfile],
+    active: &ActiveConnectionSummary,
+) -> Result<(), ApplicationError> {
+    let target_url = url.trim();
+    let target_proxy = reverse_proxy.map(str::trim).filter(|value| !value.is_empty());
+    if target_url.is_empty() && target_proxy.is_none() {
+        return Ok(());
+    }
+
+    let mut allowed_origins = HashSet::new();
+    for profile in profiles {
+        if profile.secret_id.as_deref() == Some(secret_id) {
+            if let Some(origin) = http_tuple_origin(&profile.url) {
+                allowed_origins.insert(origin);
+            }
+            if let Some(proxy) = profile.reverse_proxy.as_deref()
+                && let Some(origin) = http_tuple_origin(proxy)
+            {
+                allowed_origins.insert(origin);
+            }
+        }
+    }
+    if active.secret_id.as_deref() == Some(secret_id) {
+        if let Some(origin) = http_tuple_origin(&active.url) {
+            allowed_origins.insert(origin);
+        }
+        if let Some(origin) = http_tuple_origin(&active.reverse_proxy) {
+            allowed_origins.insert(origin);
+        }
+    }
+
+    for candidate in [(!target_url.is_empty()).then_some(target_url), target_proxy]
+        .into_iter()
+        .flatten()
+    {
+        let allowed = http_tuple_origin(candidate)
+            .is_some_and(|origin| allowed_origins.contains(&origin));
+        if !allowed {
+            return Err(ApplicationError::ValidationError(
+                "Stored secret_id can only be used with its saved endpoint origin; provide an inline api_key to probe a different origin"
+                    .to_string(),
+            ));
+        }
+    }
+
+    Ok(())
 }

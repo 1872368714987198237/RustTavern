@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::probe::extract_model_ids;
+use super::probe::{extract_model_ids, validate_secret_probe_origins};
 use super::*;
 use crate::errors::ApplicationError;
 
@@ -133,4 +133,91 @@ fn build_profile_preserves_existing_fields_unless_overridden() {
         Some(&existing),
     );
     assert_eq!(rotated.secret_id.as_deref(), Some("secret-new"));
+}
+
+#[test]
+fn validate_secret_probe_origins_allows_saved_origin_and_blocks_cross_origin_exfiltration() {
+    let profile = ConnectionProfile {
+        id: "p1".to_string(),
+        name: "Primary".to_string(),
+        format: "openai_compat".to_string(),
+        url: "https://api.example.com/v1".to_string(),
+        model: "gpt-4o".to_string(),
+        reverse_proxy: Some("https://proxy.example.com/openai".to_string()),
+        secret_id: Some("sec-1".to_string()),
+        reasoning_effort: None,
+        show_thoughts: None,
+        models_cache: Vec::new(),
+    };
+    let active = ActiveConnectionSummary {
+        source: "custom".to_string(),
+        format: "openai_compat".to_string(),
+        url: "https://active.example.com/v1".to_string(),
+        model: "gpt-4o".to_string(),
+        preset: None,
+        reverse_proxy: String::new(),
+        secret_id: Some("sec-2".to_string()),
+        reasoning_effort: None,
+        show_thoughts: None,
+    };
+
+    // Same origin (different path) is allowed for both url and reverse_proxy.
+    assert!(validate_secret_probe_origins(
+        "sec-1",
+        "https://api.example.com/v1/models",
+        Some("https://proxy.example.com/v2"),
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .is_ok());
+
+    // Active connection origin is allowed for active's own secret_id.
+    assert!(validate_secret_probe_origins(
+        "sec-2",
+        "https://active.example.com/v1",
+        None,
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .is_ok());
+
+    // Cross-origin URL override with a stored secret_id is rejected.
+    let err = validate_secret_probe_origins(
+        "sec-1",
+        "https://attacker.example.net/collect",
+        None,
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .expect_err("cross-origin url must be rejected");
+    assert!(matches!(err, ApplicationError::ValidationError(_)));
+
+    // Cross-origin reverse_proxy override with a stored secret_id is rejected.
+    let err = validate_secret_probe_origins(
+        "sec-1",
+        "https://api.example.com/v1",
+        Some("https://attacker.example.net/proxy"),
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .expect_err("cross-origin proxy must be rejected");
+    assert!(matches!(err, ApplicationError::ValidationError(_)));
+
+    // Different port or unbound secret_id is rejected.
+    assert!(validate_secret_probe_origins(
+        "sec-1",
+        "https://api.example.com:8443/v1",
+        None,
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .is_err());
+    assert!(validate_secret_probe_origins(
+        "sec-unbound",
+        "https://api.example.com/v1",
+        None,
+        std::slice::from_ref(&profile),
+        &active,
+    )
+    .is_err());
 }

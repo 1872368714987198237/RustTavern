@@ -138,6 +138,7 @@ pub struct BackupService {
     character_service: Arc<CharacterService>,
     settings_service: Arc<SettingsService>,
     chat_payload_commit_service: Arc<ChatPayloadCommitService>,
+    chat_backup_lock: tokio::sync::Mutex<()>,
 }
 
 impl BackupService {
@@ -154,6 +155,7 @@ impl BackupService {
             character_service,
             settings_service,
             chat_payload_commit_service,
+            chat_backup_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -592,6 +594,7 @@ impl BackupService {
         target: String,
         reason: Option<String>,
     ) -> Result<Option<BackupItem>, ApplicationError> {
+        let _guard = self.chat_backup_lock.lock().await;
         self.store.ensure_backups_dir().await?;
         let before = self.store.list_physical_names().await?;
         match self.chat_service.backup_chat(character, chat_file).await {

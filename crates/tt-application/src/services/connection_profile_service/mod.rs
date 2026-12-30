@@ -264,47 +264,59 @@ impl ConnectionProfileService {
         };
         let activate_requested = request.activate.unwrap_or(false);
 
-        self.save_settings_mutation("Failed to save connection profile", |document| {
-            let mut profiles = read_profiles(document)?;
-            let existing_index = profiles.iter().position(|profile| profile.id == profile_id);
-            if require_existing && existing_index.is_none() {
-                return Err(ApplicationError::NotFound(format!(
-                    "Connection profile {profile_id}"
-                )));
+        let save_result = self
+            .save_settings_mutation("Failed to save connection profile", |document| {
+                let mut profiles = read_profiles(document)?;
+                let existing_index = profiles.iter().position(|profile| profile.id == profile_id);
+                if require_existing && existing_index.is_none() {
+                    return Err(ApplicationError::NotFound(format!(
+                        "Connection profile {profile_id}"
+                    )));
+                }
+                let existing = existing_index.map(|index| profiles[index].clone());
+                let profile = build_profile(
+                    &profile_id,
+                    &request,
+                    &format,
+                    new_secret_id.as_deref(),
+                    existing.as_ref(),
+                );
+                match existing_index {
+                    Some(index) => profiles[index] = profile.clone(),
+                    None => profiles.push(profile.clone()),
+                }
+                let is_active =
+                    read_active_profile_id(document).as_deref() == Some(profile_id.as_str());
+                let should_sync = activate_requested || is_active;
+                let mut ops = vec![UserSettingsPatchOpDto::Set {
+                    path: vec![PROFILES_KEY.to_string()],
+                    value: profiles_value(&profiles)?,
+                }];
+                if activate_requested {
+                    ops.push(UserSettingsPatchOpDto::Set {
+                        path: vec![ACTIVE_PROFILE_ID_KEY.to_string()],
+                        value: Value::String(profile.id.clone()),
+                    });
+                }
+                if should_sync {
+                    ops.extend(sync_connection_ops(
+                        document,
+                        &ConnectionSync::from_profile(&profile),
+                    )?);
+                }
+                Ok(ops)
+            })
+            .await;
+
+        if let Err(error) = save_result {
+            if let Some(secret_id) = new_secret_id.as_deref() {
+                let _ = self
+                    .secret_service
+                    .delete_secret(SecretKeys::CUSTOM, Some(secret_id))
+                    .await;
             }
-            let existing = existing_index.map(|index| profiles[index].clone());
-            let profile = build_profile(
-                &profile_id,
-                &request,
-                &format,
-                new_secret_id.as_deref(),
-                existing.as_ref(),
-            );
-            match existing_index {
-                Some(index) => profiles[index] = profile.clone(),
-                None => profiles.push(profile.clone()),
-            }
-            let is_active = read_active_profile_id(document).as_deref() == Some(profile_id.as_str());
-            let should_sync = activate_requested || is_active;
-            let mut ops = vec![UserSettingsPatchOpDto::Set {
-                path: vec![PROFILES_KEY.to_string()],
-                value: profiles_value(&profiles)?,
-            }];
-            if activate_requested {
-                ops.push(UserSettingsPatchOpDto::Set {
-                    path: vec![ACTIVE_PROFILE_ID_KEY.to_string()],
-                    value: Value::String(profile.id.clone()),
-                });
-            }
-            if should_sync {
-                ops.extend(sync_connection_ops(
-                    document,
-                    &ConnectionSync::from_profile(&profile),
-                )?);
-            }
-            Ok(ops)
-        })
-        .await?;
+            return Err(error);
+        }
 
         let document = self.read_document().await?;
         let active_id = read_active_profile_id(&document);

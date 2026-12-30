@@ -5,18 +5,35 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tt_domain::errors::DomainError;
 
+fn has_illegal_filename_chars(value: &str) -> bool {
+    value.chars().any(|ch| {
+        matches!(ch, '/' | '\\' | '\0' | ':' | '<' | '>' | '|' | '?' | '*') || ch.is_control()
+    })
+}
+
+fn is_windows_reserved_stem(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let stem = lower.split('.').next().unwrap_or(lower.as_str());
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || stem
+            .strip_prefix("com")
+            .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+        || stem
+            .strip_prefix("lpt")
+            .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+}
+
 /// Validates a backup id: single path component, no traversal, known prefix.
 pub fn validate_backup_id(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Backup id is required");
     }
-    if trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
-        || trimmed.contains("..")
-    {
-        return Err("Invalid backup id: path traversal is not allowed");
+    if has_illegal_filename_chars(trimmed) || trimmed.contains("..") {
+        return Err("Invalid backup id: path traversal or illegal filename characters are not allowed");
+    }
+    if is_windows_reserved_stem(trimmed) {
+        return Err("Invalid backup id: reserved device name is not allowed");
     }
     let path = Path::new(trimmed);
     if path.components().count() != 1 || path.file_name().and_then(|name| name.to_str()) != Some(trimmed)
@@ -38,12 +55,11 @@ pub fn validate_file_name_component(raw: &str) -> Result<String, &'static str> {
     if trimmed.is_empty() {
         return Err("File name is required");
     }
-    if trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
-        || trimmed.contains("..")
-    {
-        return Err("Invalid file name: path traversal is not allowed");
+    if has_illegal_filename_chars(trimmed) || trimmed.contains("..") {
+        return Err("Invalid file name: path traversal or illegal filename characters are not allowed");
+    }
+    if is_windows_reserved_stem(trimmed) {
+        return Err("Invalid file name: reserved device name is not allowed");
     }
     let path = Path::new(trimmed);
     if path.components().count() != 1 || path.file_name().and_then(|name| name.to_str()) != Some(trimmed)

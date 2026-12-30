@@ -64,9 +64,11 @@ async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), DomainError
     tokio::fs::write(&temp, bytes)
         .await
         .map_err(|error| io_error("Failed to write extension storage file", error))?;
-    tokio::fs::rename(&temp, path)
-        .await
-        .map_err(|error| io_error("Failed to publish extension storage file", error))
+    if let Err(error) = tokio::fs::rename(&temp, path).await {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(io_error("Failed to publish extension storage file", error));
+    }
+    Ok(())
 }
 
 #[async_trait]

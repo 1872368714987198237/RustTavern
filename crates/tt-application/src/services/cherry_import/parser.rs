@@ -807,7 +807,7 @@ fn normalize_send_date(raw: Option<&Value>) -> String {
             let Some(epoch) = number.as_i64() else {
                 return humanized_date(now);
             };
-            let millis = if epoch.abs() < 100_000_000_000 {
+            let millis = if epoch.unsigned_abs() < 100_000_000_000 {
                 epoch.saturating_mul(1000)
             } else {
                 epoch

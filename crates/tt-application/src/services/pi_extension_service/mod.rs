@@ -97,6 +97,16 @@ fn now_timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+fn is_windows_reserved_id(id: &str) -> bool {
+    matches!(id, "con" | "prn" | "aux" | "nul")
+        || id
+            .strip_prefix("com")
+            .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+        || id
+            .strip_prefix("lpt")
+            .is_some_and(|suffix| suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_digit())
+}
+
 pub fn validate_extension_id(id: &str) -> Result<(), ApplicationError> {
     let bytes = id.as_bytes();
     let valid_length = !bytes.is_empty() && bytes.len() <= MAX_EXTENSION_ID_LEN;
@@ -109,11 +119,11 @@ pub fn validate_extension_id(id: &str) -> Result<(), ApplicationError> {
             || *byte == b'_'
             || *byte == b'-'
     });
-    if valid_length && valid_first && valid_rest {
+    if valid_length && valid_first && valid_rest && !is_windows_reserved_id(id) {
         Ok(())
     } else {
         Err(ApplicationError::ValidationError(
-            "Invalid extension id; expected 1-64 characters of [a-z0-9_-] starting with [a-z0-9]"
+            "Invalid extension id; expected 1-64 characters of [a-z0-9_-] starting with [a-z0-9] and not a reserved device name"
                 .to_string(),
         ))
     }
@@ -359,9 +369,9 @@ impl PiExtensionService {
                 "Built-in extension can be disabled instead of deleted".to_string(),
             ));
         }
-        self.store.delete_code(id).await?;
         records.remove(index);
         self.store.write_registry(&records).await?;
+        self.store.delete_code(id).await?;
         Ok(())
     }
 }
