@@ -48,12 +48,12 @@ class ApiException(
  * carries the CSRF header `x-tt-invoke: 1` (see `server::security`).
  */
 class RustTavernApiClient(
-    private val connection: Connection,
+    internal val connection: Connection,
     val clientId: String = PROCESS_CLIENT_ID,
 ) {
-    private val json = "application/json; charset=utf-8".toMediaType()
+    internal val json = "application/json; charset=utf-8".toMediaType()
 
-    private val client = OkHttpClient.Builder()
+    internal val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
