@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, RefreshCw, Server } from 'lucide-react';
+import { RefreshCw, Server } from 'lucide-react';
 import { Button, GlassCard, ListRow, Pill } from '@/shared/ui';
 import { getHealth } from '../api';
 
@@ -23,7 +23,7 @@ export function ServiceStatusSection() {
   return (
     <section aria-labelledby="settings-about-heading" className="space-y-2">
       <h2 id="settings-about-heading" className="text-sm font-semibold text-fg">
-        服务与兼容
+        服务状态
       </h2>
       <GlassCard className="divide-y divide-line overflow-hidden">
         <ListRow
@@ -55,17 +55,6 @@ export function ServiceStatusSection() {
               </Button>
             </div>
           }
-        />
-        <ListRow
-          href="/legacy"
-          leading={
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white/6 text-fg-muted">
-              <ExternalLink size={18} aria-hidden="true" />
-            </span>
-          }
-          title="旧版界面"
-          description="过渡期保留的旧前端；尚未迁移的旧设置可在这里修改。"
-          trailing={<ExternalLink size={16} aria-hidden="true" className="shrink-0 text-fg-faint" />}
         />
       </GlassCard>
     </section>

@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  ExternalLink,
   MessageCircle,
   Moon,
   Plug,
@@ -113,15 +112,6 @@ export function usePaletteItems(open: boolean): PaletteItem[] {
         setAllowStatusBarScripts(!allowStatusBarScripts);
         toast.info(allowStatusBarScripts ? '状态栏脚本已关闭' : '状态栏脚本已开启');
       },
-    },
-    {
-      id: 'action:legacy',
-      group: 'actions',
-      label: '打开旧版界面',
-      hint: '/legacy',
-      Icon: ExternalLink,
-      keywords: 'legacy old 旧版',
-      run: () => window.location.assign('/legacy'),
     },
   ];
 

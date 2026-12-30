@@ -157,13 +157,11 @@ describe('SettingsPanel', () => {
     expect(putGlobalVariablesMock).not.toHaveBeenCalled();
   });
 
-  it('shows the server health badge, refreshes it, and links to /legacy', async () => {
+  it('shows the server health badge and refreshes it', async () => {
     getHealthMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     render(<SettingsPanel />);
 
     expect(await screen.findByText('服务在线')).toBeInTheDocument();
-    const legacy = screen.getByRole('link', { name: /旧版界面/ });
-    expect(legacy).toHaveAttribute('href', '/legacy');
 
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     expect(await screen.findByText('无法连接后端')).toBeInTheDocument();

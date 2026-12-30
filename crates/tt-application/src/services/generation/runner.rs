@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{oneshot, watch};
+use tt_domain::models::chat::Chat;
 use tt_domain::models::regex_script::RegexPlacement;
 
 use crate::dto::chat_completion_dto::ChatCompletionGenerateRequestDto;
@@ -18,7 +19,7 @@ use crate::services::tokenization_service::TokenizationService;
 use super::retry::{is_retryable_error_code, observed_completion_tokens};
 use super::{
     CalibrationReport, GenerationEvent, GenerationRequest, GenerationResult, GenerationService, GenerationSink, HtmlThrottle, InFlight,
-    MAX_TOOL_ROUNDS, PersistedMessage, Phase, RENDER_INTERVAL, RenderCache, RenderContext, StreamError, ToolCallOutcome, ToolRunRecord,
+    MAX_TOOL_ROUNDS, PersistSettings, PersistedMessage, Phase, RENDER_INTERVAL, RenderCache, RenderContext, StreamError, ToolCallOutcome, ToolRunRecord,
     calibration, persist, persist_error, request, stream,
 };
 
