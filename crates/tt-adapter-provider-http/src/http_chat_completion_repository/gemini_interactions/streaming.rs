@@ -13,7 +13,7 @@ struct ActiveStep {
     argument_fragments: String,
 }
 
-pub(super) struct InteractionsStreamState {
+pub(crate) struct InteractionsStreamState {
     created: u64,
     model: String,
     sent_role: bool,

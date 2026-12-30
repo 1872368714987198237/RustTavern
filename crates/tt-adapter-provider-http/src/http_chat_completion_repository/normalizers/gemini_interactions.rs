@@ -10,7 +10,7 @@ use super::{
     to_openai_arguments,
 };
 
-pub(super) fn normalize_gemini_interactions_response(
+pub(crate) fn normalize_gemini_interactions_response(
     response: Value,
 ) -> Result<ChatCompletionRepositoryGenerateResponse, DomainError> {
     let status = response
@@ -222,7 +222,7 @@ pub(super) fn normalize_gemini_interactions_response(
     ))
 }
 
-pub(super) fn map_gemini_interactions_usage(raw_usage: Option<&Value>) -> Option<Value> {
+pub(crate) fn map_gemini_interactions_usage(raw_usage: Option<&Value>) -> Option<Value> {
     let usage = raw_usage?.as_object()?;
 
     let prompt_tokens = usage

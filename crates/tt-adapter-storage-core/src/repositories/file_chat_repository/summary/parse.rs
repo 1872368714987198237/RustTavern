@@ -256,7 +256,7 @@ impl FileChatRepository {
         Ok(())
     }
 
-    fn trim_trailing_carriage_returns(line: &mut Vec<u8>) {
+    pub(super) fn trim_trailing_carriage_returns(line: &mut Vec<u8>) {
         while line.last() == Some(&b'\r') {
             line.pop();
         }

@@ -9,7 +9,7 @@ use super::{
     synthetic_tool_call_id, to_openai_arguments,
 };
 
-pub(super) fn normalize_openai_responses_response(
+pub(crate) fn normalize_openai_responses_response(
     response: Value,
 ) -> ChatCompletionRepositoryGenerateResponse {
     let mut report = ChatCompletionNormalizationReport::default();

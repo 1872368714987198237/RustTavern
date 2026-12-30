@@ -30,7 +30,7 @@ const WS_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_WS_SESSIONS: usize = 8;
 
 #[derive(Default)]
-pub(super) struct ResponsesWsSessionPool {
+pub(crate) struct ResponsesWsSessionPool {
     sessions: Mutex<HashMap<String, Arc<ResponsesWsSessionEntry>>>,
 }
 
@@ -180,7 +180,7 @@ impl ResponsesWsSessionPool {
         Ok(entry)
     }
 
-    pub(super) async fn close(&self, session_id: &str) {
+    pub(crate) async fn close(&self, session_id: &str) {
         let entry = self.sessions.lock().await.remove(session_id);
         if let Some(entry) = entry {
             close_pooled_session(session_id, entry, "closed").await;

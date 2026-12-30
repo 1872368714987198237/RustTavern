@@ -7,7 +7,7 @@ use tt_ports::repositories::chat_completion_repository::ChatCompletionStreamSend
 
 use super::terminal_response_from_event;
 
-pub(super) struct ResponsesStreamState {
+pub(crate) struct ResponsesStreamState {
     created: u64,
     model: String,
     response_id: Option<String>,
