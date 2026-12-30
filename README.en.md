@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> `main` and `dev` are synchronized through **`v2.3.0` (Phase 1–6)**: **Phase 1 (backend slimming) + Phase 2 (full Rust `/api/v1` core engine) + Phase 3 (React 19 TypeScript WebUI and statusbar runtime) + Phase 4 (Waves A–D: daily usability, Pi-style reactive chat core, SillyTavern/Cherry Studio depth, zero-WebView native clients) + Phase 5 (B/S + Thin-Client wrap-up, `v2.2.0`: Cherry Studio import, conflict-free multi-device sync, cold backups with one-click rollback, controllable auto-retry, auto-saving Preset Studio, 5-tab Prompt/Payload Inspector, and GPUI / Compose native clients) + Phase 6 (Power-User upgrades, `v2.3.0`: ring-buffer replay on reconnect and cursor-ahead `resync` after restart, cross-device streaming follow, target-scoped incremental refresh, API gzip, optimistic-lock 409 conflict UI, `tail`/`before` pagination and stable `message_id`, per-message checkpoint branching, character/chat-level prompt overrides, Cherry Studio `topic_id` dedup, native state-card API, GPUI / Android message actions and 5-tab Prompt Inspector, Preset Studio context budget bar and live world-info preview)**. The new WebUI is mounted at `/`; the legacy SillyTavern frontend remains at `/legacy` and `/__tt/invoke` during the transition. Design and evolution records: [`docs/plan/rewrite.md`](docs/plan/rewrite.md), [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md), and [`docs/plan/ledger.json`](docs/plan/ledger.json).
+> `main` and `dev` are synchronized through **`v2.3.0` (Phase 1–6)** and completed the **2026-12-30 repository slimming & Clean Architecture closeout**: the legacy SillyTavern frontend is fully retired, `server/api/` thin-handler extraction and zero direct FS IO are done, and the repo shrank from ~648K lines / 2,854 files to ~220K lines / ~1,350 files (-65%+). The new WebUI is the only frontend, mounted at `/`; SillyTavern on-disk data compatibility (PNG cards, JSONL chats, `settings.json`, presets, world info, QuickReply) and the JS-Slash-Runner statusbar runtime in `web/` remain 100% preserved. Design and evolution records: [`docs/plan/rewrite.md`](docs/plan/rewrite.md), [`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md), and [`docs/plan/ledger.json`](docs/plan/ledger.json).
 
 **RustTavern** is a high-performance local AI chat platform for pure conversation and interactive storytelling (an alternative to SillyTavern / Cherry Studio / RikkaHub):
 **all heavy computation (regex, Markdown rendering and sanitization, macro evaluation, world-info activation, prompt assembly and token budget calibration, multi-turn streaming tool loops, D&D/COC dice and BM25 long-chat retrieval, generation state machine, SSE streaming replay, Slash commands) runs inside a single Rust binary backend**, while **the frontend only handles interaction, visualization, and hosting H5 mini-games / single-file JS extensions** (React 19 + TypeScript strict mode). Zero-WebView native clients ship alongside: Windows pure Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`**, and Android / HarmonyOS 4.2 Jetpack Compose.
@@ -54,9 +54,7 @@ cd web && pnpm install && pnpm run build && cd ..
 cargo run --bin rusttavern -- --web-root ./web/dist
 ```
 
-Open in a browser:
-- `http://127.0.0.1:8000/` — new React 19 WebUI
-- `http://127.0.0.1:8000/legacy` — transitional legacy SillyTavern WebUI
+Open `http://127.0.0.1:8000/` in a browser (React 19 WebUI, the only frontend).
 
 Prebuilt packages from [Releases](https://github.com/1872368714987198237/RustTavern/releases) also ship service management scripts:
 
@@ -80,8 +78,8 @@ rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>
 | `--port` | Listen port, default `8000` |
 | `--data-root` | Data directory; takes precedence over `dataRoot` in `config.yaml` |
 | `--config` | Config file path, default `<exe dir>/config.yaml` |
-| `--resources` | Resources root (contains `default/` and legacy frontend templates) |
-| `--web-root` | New frontend static build directory (auto-detects `web/dist`; falls back to legacy `src/` if missing) |
+| `--resources` | Resources root (contains `default/` and bundled resources) |
+| `--web-root` | Frontend static build directory (auto-detects `resources/web/dist`, `<exe dir>/web/dist`, then repo-root `web/dist`) |
 | `--no-open-browser` | Do not open a browser on startup (services / mobile) |
 
 ## Configuration
@@ -113,12 +111,14 @@ pnpm --dir web install
 cargo clippy --workspace --all-targets --keep-going -- -D warnings
 cargo test --workspace --no-fail-fast
 
-# New React frontend type check, unit tests, and production build
-pnpm --dir web exec tsc --noEmit
-pnpm --dir web exec vitest run
-pnpm --dir web run build
+# React frontend type check, unit tests, and production build (one command: tsc + Vitest + Vite build)
+pnpm --dir web run check
 
-# Full engineering gate (frontend FSD guardrails + types + logging boundary + Rust crate boundaries + contract tests + clippy)
+# Engineering gates: frontend FSD guardrails + frontend check + logging boundary + Rust crate boundaries + contract tests
+pnpm run check:frontend
+pnpm run check:rust-boundaries
+pnpm run check:logging-boundaries
+pnpm run test:contracts
 pnpm run check
 pnpm run check:ts-bindings
 node --test tests/statusbar-blackjack-fixture.test.mjs
@@ -134,11 +134,14 @@ cargo test --manifest-path clients/desktop/Cargo.toml
 cargo run --manifest-path clients/desktop/Cargo.toml
 ```
 
-`v2.3.0` verification metrics: **86 `/api/v1` routes · 208 `ts-rs` generated types · 1,222+ Rust tests · 620 contract tests · 370 Vitest frontend tests · 75 GPUI desktop tests · 115/115 real `/api/v1` smoke checks · 0 browser console/page errors**; cross-device streaming follow and Cherry Studio import verified live with OpenKodo DeepSeek; GLM-5.4 heterogeneous audit passed with P1 fixed (cursor-ahead `resync` after server restart); all 5 platform binaries/APKs (Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK) built in the cloud and published to GitHub Release `v2.3.0`.
+`v2.3.0` verification metrics: **86 `/api/v1` routes · 208 `ts-rs` generated types · 1,222+ Rust tests · 370 Vitest frontend tests · 75 GPUI desktop tests · 115/115 real `/api/v1` smoke checks · 0 browser console/page errors**; cross-device streaming follow and Cherry Studio import verified live with OpenKodo DeepSeek; GLM-5.4 heterogeneous audit passed with P1 fixed (cursor-ahead `resync` after server restart); all 5 platform binaries/APKs (Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK) built in the cloud and published to GitHub Release `v2.3.0`.
 
 ## Data and Compatibility
 
 The compatibility target is **SillyTavern semantics observable by user data and external interfaces**. RustTavern's private state lives under `_tauritavern/` inside the data root.
+
+> [!NOTE]
+> The legacy SillyTavern browser frontend is fully retired. What remains preserved is **SillyTavern on-disk data format compatibility** (PNG character-card metadata, JSONL chats, `settings.json`, presets, world info, QuickReplies) and the **JS-Slash-Runner statusbar runtime** in `web/`.
 
 > [!NOTE]
 > **About the deliberately preserved `tauritavern` naming**: RustTavern descends from upstream SillyTavern and the earlier TauriTavern. For backward compatibility with existing users' on-disk formats, the following contract names are intentionally kept:
@@ -162,12 +165,11 @@ RustTavern/
 ├── clients/
 │   ├── desktop/                  # Windows/Linux zero-WebView pure Rust (Zed GPUI + gpui-kit) client
 │   └── android/                  # Android / HarmonyOS 4.2 zero-WebView Kotlin Jetpack Compose client
-├── src/                          # Transitional legacy SillyTavern frontend (mounted at /legacy)
 ├── default/                      # First-run scaffold (default characters, presets, themes, config template)
 ├── resources/                    # Assets shipped with the binary (Claude tokenizer)
 ├── scripts/                      # Engineering guards, ts-rs export/drift checks, /api/v1 smoke and packaging scripts
 ├── tests/                        # Contract tests and Blackjack statusbar fixture test
-└── docs/                         # Architecture, API v1 spec, React handbook, statusbar runtime, rewrite plan
+└── docs/                         # Architecture, API v1 spec, React handbook (docs/frontend/REACT.md), statusbar runtime, rewrite plan
 ```
 
 The 12 backend crates depend strictly outside-in (enforced by `scripts/check-rust-crate-boundaries.mjs`):
@@ -190,7 +192,7 @@ The 12 backend crates depend strictly outside-in (enforced by `scripts/check-rus
 ## Documentation
 
 - [`docs/api/v1.md`](docs/api/v1.md) — full `/api/v1` REST & SSE interface contract
-- [`docs/frontend/handbook/REACT.md`](docs/frontend/handbook/REACT.md) — React 19 frontend stack and FSD hard boundaries
+- [`docs/frontend/REACT.md`](docs/frontend/REACT.md) — React 19 frontend stack and FSD hard boundaries
 - [`docs/frontend/statusbar-runtime/README.md`](docs/frontend/statusbar-runtime/README.md) — same-origin sandbox-free iframe statusbar runtime spec
 - [`docs/plan/native-clients.md`](docs/plan/native-clients.md) — Windows pure Rust (Zed GPUI) + Android / HarmonyOS 4.2 zero-WebView client architecture
 - [`docs/plan/rewrite.md`](docs/plan/rewrite.md) — rewrite master plan and phase decision records
