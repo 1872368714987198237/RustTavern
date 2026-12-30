@@ -4,8 +4,8 @@ name: Termux dev package
 #
 # The dev machine is a Termux phone that cannot compile; every build happens
 # here. The result is the same layout release.yml ships (`rusttavern` binary,
-# `src/`, `default/`, `config.yaml`, `start.sh`) in a release build, so what is
-# tested on the phone is what a release would behave like.
+# `web/dist/`, `default/`, `config.yaml`, `start.sh`) in a release build, so
+# what is tested on the phone is what a release would behave like.
 #
 # Trigger:
 #   - manual (workflow_dispatch), or
@@ -74,10 +74,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The bundles are gitignored build artifacts; pack-termux.mjs refuses to
-      # package without them because the frontend cannot boot without them.
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      # web/dist is a gitignored build artifact; pack-termux.mjs refuses to
+      # package without it because the frontend cannot boot without it.
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       # A native aarch64-linux-android binary (bionic libc). Release profile:
       # the point is to test what a release behaves like on a phone.

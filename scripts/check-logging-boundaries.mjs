@@ -55,49 +55,45 @@ function collectLineViolations(relPath, line, lineNumber) {
         violations.push('settings_commands -> LlmApiLogStore');
     }
 
-    return violations.map((kind) => ({
-        relPath,
-        lineNumber,
-        kind,
-        snippet: stripped,
-    }));
+    return violations.map((kind) => ({ path: relPath, line: lineNumber, kind }));
 }
 
 async function main() {
-    try {
-        for (const root of SCAN_ROOTS) {
-            await fs.access(root);
-        }
-    } catch {
-        console.error('[logging-boundaries] Rust source roots not found; run from repository root.');
-        process.exit(2);
-    }
-
     const violations = [];
+
     for (const root of SCAN_ROOTS) {
-        for (const filePath of await listRustFiles(root)) {
+        let files;
+        try {
+            files = await listRustFiles(root);
+        } catch (error) {
+            if (error.code === 'ENOENT') {
+                continue;
+            }
+            throw error;
+        }
+
+        for (const filePath of files) {
             const relPath = toPosixPath(path.relative(REPO_ROOT, filePath));
             const text = await fs.readFile(filePath, 'utf8');
             const lines = text.split(/\r?\n/);
-
             lines.forEach((line, index) => {
-                violations.push(...collectLineViolations(relPath, line, index + 1));
+                for (const violation of collectLineViolations(relPath, line, index + 1)) {
+                    violations.push(`${violation.path}:${violation.line}: ${violation.kind}: ${line.trim()}`);
+                }
             });
         }
     }
 
     if (violations.length > 0) {
-        for (const violation of violations) {
-            console.error(`${violation.relPath}:${violation.lineNumber}: ${violation.kind}: ${violation.snippet}`);
-        }
-        console.error(`\n[logging-boundaries] ${violations.length} violation(s) found.`);
-        process.exit(1);
+        console.error(`[logging-boundaries] FAILED\n${violations.join('\n')}`);
+        process.exitCode = 1;
+        return;
     }
 
     console.log('[logging-boundaries] clean');
 }
 
 main().catch((error) => {
-    console.error('[logging-boundaries] failed:', error);
-    process.exit(1);
+    console.error(`[logging-boundaries] ${error?.stack || error}`);
+    process.exitCode = 1;
 });

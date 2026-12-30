@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Assemble a minimal Termux runtime package: the aarch64 binary, the frontend
-// (src/), packaged default content (default/), config.yaml and start.sh.
+// (web/dist/), packaged default content (default/), config.yaml and start.sh.
 // No sources, no workspace files, no build tooling.
 //
 // Usage:
@@ -19,20 +19,9 @@ const repoRoot = path.resolve(scriptDir, '..');
 const DEFAULT_BINARY = path.join(repoRoot, 'target', 'aarch64-linux-android', 'release', 'rusttavern');
 const PACKAGE_NAME = 'rusttavern-termux-arm64';
 
-// The frontend boots from these; a package without them serves a page that
-// cannot start (lib.js imports ./dist/lib.core.bundle.js).
-const REQUIRED_WEB_BUNDLES = [
-    'src/dist/lib.core.bundle.js',
-    'src/dist/lib.optional.bundle.js',
-    'src/scripts/extensions/agent-system/dist/index.bundle.js',
-    'src/scripts/app/setting/dist/settings.bundle.js',
-    'src/scripts/app/setting/dist/sync.bundle.js',
-    'src/scripts/app/setting/dist/dev-logs.bundle.js',
-];
-
-// Everything the server reads at runtime lives under src/ and default/. These
-// subtrees are development-only and would double the transfer for nothing.
-const EXCLUDED_SRC_ENTRIES = new Set(['.gitignore']);
+// The frontend boots from web/dist; a package without it serves a page that
+// cannot start.
+const WEB_DIST_ENTRY = 'web/dist/index.html';
 
 function parseArgs(argv) {
     const options = { binary: DEFAULT_BINARY, out: path.join(repoRoot, 'release') };
@@ -136,9 +125,8 @@ function main() {
         throw new Error(`Android binary not found: ${binaryPath}\nBuild it first: bash scripts/local-android-build.sh`);
     }
 
-    const missingBundles = REQUIRED_WEB_BUNDLES.filter((rel) => !existsSync(path.join(repoRoot, rel)));
-    if (missingBundles.length > 0) {
-        throw new Error(`Missing frontend bundles (run pnpm run web:build):\n  ${missingBundles.join('\n  ')}`);
+    if (!existsSync(path.join(repoRoot, WEB_DIST_ENTRY))) {
+        throw new Error(`Missing frontend build (${WEB_DIST_ENTRY}); run 'pnpm --dir web run build' first`);
     }
 
     const startScript = path.join(repoRoot, 'packaging', 'termux', 'start.sh');
@@ -158,7 +146,7 @@ function main() {
 
     console.log('[pack-termux] staging binary + frontend + default content...');
     copyFileSync(binaryPath, path.join(stagingRoot, 'rusttavern'));
-    copyTree(path.join(repoRoot, 'src'), path.join(stagingRoot, 'src'), { skip: EXCLUDED_SRC_ENTRIES });
+    copyTree(path.join(repoRoot, 'web', 'dist'), path.join(stagingRoot, 'web', 'dist'));
     copyTree(path.join(repoRoot, 'default'), path.join(stagingRoot, 'default'));
 
     // LF endings matter: Termux bash rejects a CRLF shebang line.

@@ -7,11 +7,19 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const RUST_CRATES_ROOT = path.join(REPO_ROOT, 'crates');
 const HOST_CRATE_ROOT = path.join(RUST_CRATES_ROOT, 'rusttavern');
 const HOST_SRC_ROOT = path.join(HOST_CRATE_ROOT, 'src');
+const API_DIR = path.join(HOST_SRC_ROOT, 'server', 'api');
 const WORKSPACE_MANIFEST = path.join(REPO_ROOT, 'Cargo.toml');
 const DEPENDENCY_TREE_CHECKS = [
     ['no-default-features', ['--no-default-features']],
     ['all-features/all-targets', ['--all-features', '--target', 'all', '-e', 'normal,build,dev']],
 ];
+
+// Soft-constraint telemetry thresholds (never fail the build on their own).
+const API_LINES_INFO = 500;
+const API_LINES_STRONG = 800;
+const RUST_LINES_NOTICE = 700;
+const RUST_LINES_STRONG = 1000;
+const DIRECT_FS_IO_PATTERN = /\b(?:std|tokio)::fs::/;
 
 const DOMAIN_FORBIDDEN_PACKAGES = new Set([
     'async-trait',
@@ -22,7 +30,6 @@ const DOMAIN_FORBIDDEN_PACKAGES = new Set([
     'tar',
     'rusttavern',
     'tokio',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -49,7 +56,6 @@ const CONTRACTS_FORBIDDEN_PACKAGES = new Set([
     'rusttavern',
     'tokio',
     'tt-ports',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -61,7 +67,6 @@ const CONTRACTS_FORBIDDEN_SOURCE_PATTERNS = [
     ['reqwest', /\breqwest::/],
     ['tokio', /\btokio::/],
     ['tt-ports', /\btt_ports::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['filesystem IO', /\bstd::fs::/],
     ['network IO', /\bstd::net::/],
 ];
@@ -73,7 +78,6 @@ const PORTS_FORBIDDEN_PACKAGES = new Set([
     'reqwest',
     'tar',
     'rusttavern',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -82,7 +86,6 @@ const PORTS_FORBIDDEN_SOURCE_PATTERNS = [
     ['image', /\bimage::/],
     ['miktik', /\bmiktik::/],
     ['reqwest', /\breqwest::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['filesystem IO', /\bstd::fs::/],
     ['network IO', /\bstd::net::/],
 ];
@@ -97,15 +100,12 @@ const APPLICATION_FORBIDDEN_PACKAGES = new Set([
     'tar',
     'rusttavern',
     'tokio-tungstenite',
-    'tt-adapter-archive',
-    'tt-adapter-extension',
     'tt-adapter-http',
     'tt-adapter-media',
     'tt-adapter-provider-http',
     'tt-adapter-render',
     'tt-adapter-storage-core',
     'tt-adapter-storage-userdata',
-    'tt-adapter-sync',
     'tt-adapter-tokenization',
     'yup-oauth2',
     'zip',
@@ -123,15 +123,12 @@ const APPLICATION_FORBIDDEN_SOURCE_PATTERNS = [
     ['qrcode', /\bqrcode::/],
     ['reqwest', /\breqwest::/],
     ['tar', /\btar::/],
-    ['tt-adapter-archive', /\btt_adapter_archive::/],
-    ['tt-adapter-extension', /\btt_adapter_extension::/],
     ['tt-adapter-http', /\btt_adapter_http::/],
     ['tt-adapter-media', /\btt_adapter_media::/],
     ['tt-adapter-provider-http', /\btt_adapter_provider_http::/],
     ['tt-adapter-render', /\btt_adapter_render::/],
     ['tt-adapter-storage-core', /\btt_adapter_storage_core::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
-    ['tt-adapter-sync', /\btt_adapter_sync::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
     ['main crate', /\brusttavern(_lib)?::/],
     ['provider oauth client', /\byup_oauth2::/],
@@ -151,10 +148,8 @@ const ADAPTER_HTTP_FORBIDDEN_PACKAGES = new Set([
     'miktik',
     'tar',
     'rusttavern',
-    'tt-adapter-extension',
     'tt-adapter-storage-userdata',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -163,7 +158,6 @@ const ADAPTER_FORBIDDEN_SOURCE_PATTERNS = [
     ['app host path', /\bcrate::app::/],
     ['infrastructure path', /\bcrate::infrastructure::/],
     ['presentation path', /\bcrate::presentation::/],
-    ['tt-adapter-extension', /\btt_adapter_extension::/],
     ['tt-application', /\btt_application::/],
     ['main crate', /\brusttavern(_lib)?::/],
 ];
@@ -173,10 +167,8 @@ const ADAPTER_TOKENIZATION_FORBIDDEN_PACKAGES = new Set([
     'image',
     'tar',
     'rusttavern',
-    'tt-adapter-extension',
     'tt-adapter-storage-userdata',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -186,7 +178,6 @@ const ADAPTER_TOKENIZATION_FORBIDDEN_SOURCE_PATTERNS = [
     ['image', /\bimage::/],
     ['reqwest', /\breqwest::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['zip', /\bzip::/],
 ];
 
@@ -197,13 +188,9 @@ const ADAPTER_PROVIDER_HTTP_FORBIDDEN_PACKAGES = new Set([
     'qrcode',
     'tar',
     'rusttavern',
-    'tt-adapter-archive',
-    'tt-adapter-extension',
-    'tt-adapter-sync',
     'tt-adapter-storage-userdata',
     'tt-adapter-tokenization',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -213,11 +200,8 @@ const ADAPTER_PROVIDER_HTTP_FORBIDDEN_SOURCE_PATTERNS = [
     ['image', /\bimage::/],
     ['miktik', /\bmiktik::/],
     ['qrcode', /\bqrcode::/],
-    ['tt-adapter-archive', /\btt_adapter_archive::/],
-    ['tt-adapter-sync', /\btt_adapter_sync::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['zip', /\bzip::/],
 ];
 
@@ -229,7 +213,6 @@ const ADAPTER_RENDER_FORBIDDEN_PACKAGES = new Set([
     'rusttavern',
     'tt-adapter-storage-userdata',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -251,15 +234,11 @@ const ADAPTER_STORAGE_CORE_FORBIDDEN_PACKAGES = new Set([
     'reqwest',
     'tar',
     'rusttavern',
-    'tt-adapter-archive',
-    'tt-adapter-extension',
     'tt-adapter-http',
     'tt-adapter-provider-http',
     'tt-adapter-storage-userdata',
-    'tt-adapter-sync',
     'tt-adapter-tokenization',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -272,13 +251,10 @@ const ADAPTER_STORAGE_CORE_FORBIDDEN_SOURCE_PATTERNS = [
     ['qrcode', /\bqrcode::/],
     ['reqwest', /\breqwest::/],
     ['tar', /\btar::/],
-    ['tt-adapter-archive', /\btt_adapter_archive::/],
     ['tt-adapter-http', /\btt_adapter_http::/],
     ['tt-adapter-provider-http', /\btt_adapter_provider_http::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
-    ['tt-adapter-sync', /\btt_adapter_sync::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['zip', /\bzip::/],
     ['network IO', /\bstd::net::/],
 ];
@@ -290,15 +266,11 @@ const ADAPTER_STORAGE_USERDATA_FORBIDDEN_PACKAGES = new Set([
     'reqwest',
     'tar',
     'rusttavern',
-    'tt-adapter-archive',
-    'tt-adapter-extension',
     'tt-adapter-http',
     'tt-adapter-media',
     'tt-adapter-provider-http',
-    'tt-adapter-sync',
     'tt-adapter-tokenization',
     'tt-application',
-    'ttsync-core',
 ]);
 
 const ADAPTER_STORAGE_USERDATA_FORBIDDEN_SOURCE_PATTERNS = [
@@ -308,13 +280,10 @@ const ADAPTER_STORAGE_USERDATA_FORBIDDEN_SOURCE_PATTERNS = [
     ['qrcode', /\bqrcode::/],
     ['reqwest', /\breqwest::/],
     ['tar', /\btar::/],
-    ['tt-adapter-archive', /\btt_adapter_archive::/],
     ['tt-adapter-http', /\btt_adapter_http::/],
     ['tt-adapter-media', /\btt_adapter_media::/],
     ['tt-adapter-provider-http', /\btt_adapter_provider_http::/],
-    ['tt-adapter-sync', /\btt_adapter_sync::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['network IO', /\bstd::net::/],
 ];
 
@@ -325,15 +294,11 @@ const ADAPTER_MEDIA_FORBIDDEN_PACKAGES = new Set([
     'reqwest',
     'tar',
     'rusttavern',
-    'tt-adapter-archive',
-    'tt-adapter-extension',
     'tt-adapter-http',
     'tt-adapter-provider-http',
-    'tt-adapter-sync',
     'tt-adapter-storage-userdata',
     'tt-adapter-tokenization',
     'tt-application',
-    'ttsync-core',
     'zip',
 ]);
 
@@ -344,13 +309,10 @@ const ADAPTER_MEDIA_FORBIDDEN_SOURCE_PATTERNS = [
     ['qrcode', /\bqrcode::/],
     ['reqwest', /\breqwest::/],
     ['tar', /\btar::/],
-    ['tt-adapter-archive', /\btt_adapter_archive::/],
     ['tt-adapter-http', /\btt_adapter_http::/],
     ['tt-adapter-provider-http', /\btt_adapter_provider_http::/],
-    ['tt-adapter-sync', /\btt_adapter_sync::/],
     ['tt-adapter-storage-userdata', /\btt_adapter_storage_userdata::/],
     ['tt-adapter-tokenization', /\btt_adapter_tokenization::/],
-    ['ttsync-core', /\bttsync_core::/],
     ['zip', /\bzip::/],
     ['network IO', /\bstd::net::/],
 ];
@@ -429,7 +391,7 @@ function loadWorkspaceMetadata() {
     });
 
     if (result.status !== 0) {
-        throw new Error(`cargo metadata failed:\n${result.stderr || result.stdout}`);
+        throw new Error(`cargo metadata failed:\n${result.stderr || result.stdout || result.error?.message}`);
     }
 
     return JSON.parse(result.stdout);
@@ -575,18 +537,188 @@ function checkDirectDependencies(config, metadata) {
         });
 }
 
+function countChar(line, ch) {
+    let count = 0;
+    for (const current of line) {
+        if (current === ch) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+// Split a Rust source into lines that live outside `#[cfg(test)]` blocks.
+function splitNonTestLines(text) {
+    const lines = text.split(/\r?\n/);
+    const nonTest = [];
+    let inTest = false;
+    let pendingTest = false;
+    let depth = 0;
+
+    for (const line of lines) {
+        if (inTest) {
+            depth += countChar(line, '{') - countChar(line, '}');
+            if (depth <= 0) {
+                inTest = false;
+                depth = 0;
+            }
+            continue;
+        }
+
+        if (pendingTest) {
+            const opens = countChar(line, '{');
+            const closes = countChar(line, '}');
+            if (opens > 0) {
+                depth = opens - closes;
+                inTest = depth > 0;
+                pendingTest = false;
+            }
+            continue;
+        }
+
+        if (/#\[cfg\(test\)\]/.test(line)) {
+            const rest = line.replace(/#\[cfg\(test\)\]/g, '');
+            const opens = countChar(rest, '{');
+            const closes = countChar(rest, '}');
+            if (opens > 0) {
+                depth = opens - closes;
+                inTest = depth > 0;
+            } else {
+                pendingTest = true;
+            }
+            continue;
+        }
+
+        nonTest.push(line);
+    }
+
+    return nonTest;
+}
+
+function isExcludedRustTestFile(relPath) {
+    const segments = relPath.split('/');
+    if (segments.includes('tests')) {
+        return true;
+    }
+    return path.posix.basename(relPath) === 'tests.rs';
+}
+
+async function collectSoftTelemetry({ strictApiIo, violations }) {
+    const messages = [];
+
+    // 1. Thin-handler telemetry for server/api/*.rs.
+    let apiFiles = [];
+    try {
+        const entries = await fs.readdir(API_DIR, { withFileTypes: true });
+        apiFiles = entries
+            .filter((entry) => entry.isFile() && entry.name.endsWith('.rs'))
+            .map((entry) => path.join(API_DIR, entry.name));
+    } catch (error) {
+        if (error.code !== 'ENOENT') {
+            throw error;
+        }
+    }
+
+    for (const filePath of apiFiles) {
+        const relPath = toPosixPath(path.relative(REPO_ROOT, filePath));
+        const text = await fs.readFile(filePath, 'utf8');
+        const nonTestLines = splitNonTestLines(text);
+        const lineCount = nonTestLines.length;
+
+        if (lineCount > API_LINES_STRONG) {
+            messages.push(`[soft-warning] ${relPath}: ${lineCount} non-test lines (>${API_LINES_STRONG}L strong warning; thin HTTP handler limit is ${API_LINES_INFO}L)`);
+        } else if (lineCount > API_LINES_INFO) {
+            messages.push(`[soft-warning] ${relPath}: ${lineCount} non-test lines (>${API_LINES_INFO}L info; keep server/api handlers thin)`);
+        }
+
+        let fsIoCount = 0;
+        const fsIoLines = [];
+        nonTestLines.forEach((line, index) => {
+            if (DIRECT_FS_IO_PATTERN.test(line)) {
+                fsIoCount += 1;
+                fsIoLines.push(index + 1);
+            }
+        });
+
+        if (fsIoCount > 0) {
+            const detail = `direct std::fs::/tokio::fs:: usage outside #[cfg(test)]: ${fsIoCount} occurrence(s)`;
+            if (strictApiIo) {
+                violations.push(`${relPath}: ${detail} (--strict-api-io)`);
+            } else {
+                messages.push(`[soft-warning] ${relPath}: ${detail}; move disk IO into tt-application + tt-ports`);
+            }
+        }
+    }
+
+    // 2. General Rust source size telemetry under crates/.
+    let rustFiles = [];
+    try {
+        rustFiles = (await listFiles(RUST_CRATES_ROOT)).filter((file) => file.endsWith('.rs'));
+    } catch (error) {
+        if (error.code !== 'ENOENT') {
+            throw error;
+        }
+    }
+
+    const apiDirPosix = `${toPosixPath(path.relative(REPO_ROOT, API_DIR))}/`;
+
+    for (const filePath of rustFiles) {
+        const relPath = toPosixPath(path.relative(REPO_ROOT, filePath));
+        if (isExcludedRustTestFile(relPath)) {
+            continue;
+        }
+        if (relPath.startsWith(apiDirPosix)) {
+            continue;
+        }
+
+        const text = await fs.readFile(filePath, 'utf8');
+        const lineCount = text.split(/\r?\n/).length;
+        if (lineCount > RUST_LINES_STRONG) {
+            messages.push(`[soft-warning] ${relPath}: ${lineCount} lines (>${RUST_LINES_STRONG}L strong warning; split by domain responsibility)`);
+        } else if (lineCount > RUST_LINES_NOTICE) {
+            messages.push(`[soft-warning] ${relPath}: ${lineCount} lines (>${RUST_LINES_NOTICE}L notice; consider splitting by domain responsibility)`);
+        }
+    }
+
+    return messages;
+}
+
 async function main() {
-    const metadata = loadWorkspaceMetadata();
+    const args = new Set(process.argv.slice(2));
+    const sourceOnly = args.has('--source-only');
+    const strictApiIo = args.has('--strict-api-io');
+
+    let metadata = null;
+    let cargoAvailable = true;
+
+    if (sourceOnly) {
+        try {
+            metadata = loadWorkspaceMetadata();
+        } catch {
+            cargoAvailable = false;
+            console.log('[notice] cargo not installed locally; skipped cargo metadata/tree (run via colab-build)');
+        }
+    } else {
+        metadata = loadWorkspaceMetadata();
+    }
+
     const violations = [];
     for (const config of CRATES) {
-        violations.push(
-            ...checkDirectDependencies(config, metadata),
-            ...(await checkSourceBoundaries(config)),
-            ...checkDependencyTree(config),
-        );
+        if (metadata) {
+            violations.push(...checkDirectDependencies(config, metadata));
+        }
+        violations.push(...(await checkSourceBoundaries(config)));
+        if (cargoAvailable) {
+            violations.push(...checkDependencyTree(config));
+        }
     }
     for (const config of MAIN_CRATE_SOURCE_RULES) {
         violations.push(...await checkMainCrateSourceRule(config));
+    }
+
+    const softMessages = await collectSoftTelemetry({ strictApiIo, violations });
+    if (softMessages.length > 0) {
+        console.log(softMessages.join('\n'));
     }
 
     if (violations.length > 0) {
@@ -599,6 +731,6 @@ async function main() {
 }
 
 main().catch((error) => {
-    console.error('[rust-crate-boundaries] failed:', error);
+    console.error(`[rust-crate-boundaries] ${error?.stack || error}`);
     process.exitCode = 1;
 });

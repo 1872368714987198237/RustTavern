@@ -56,18 +56,17 @@ jobs:
       - name: pnpm install
         run: pnpm install --frozen-lockfile
 
-      # The frontend checks assert on the rspack bundles, which are gitignored
-      # build artifacts; a bare checkout does not carry them.
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      - name: Install web dependencies
+        run: pnpm --dir web install --frozen-lockfile
 
-      # The four architectural guards: host-kernel size/dependency boundaries,
-      # preload hints, logging targets, and Rust crate dependency direction.
+      # Web checks: tsc --noEmit + Vitest + Vite build into web/dist.
+      - name: Web checks (types / unit tests / build)
+        run: pnpm --dir web run check
+
+      # The architectural guards: React FSD frontend boundaries, logging
+      # targets, and Rust crate dependency direction.
       - name: Frontend guardrails
         run: pnpm run check:frontend
-
-      - name: Type-check the host kernel
-        run: pnpm run check:types
 
       - name: Logging boundaries
         run: pnpm run check:logging-boundaries
@@ -136,10 +135,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Debug build + the frontend bundles a checkout does not carry (they are
-      # gitignored build artifacts; the app cannot boot without them).
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      # Build the React frontend into web/dist (gitignored; the app cannot boot
+      # without it).
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo build (debug)
         run: cargo build -p rusttavern
@@ -153,6 +154,7 @@ jobs:
             packaging/windows/start.ps1
             packaging/windows/start.cmd
             default/config.yaml
+            web/dist
 
   build-linux:
     name: build (linux-x64, debug artifact)
@@ -179,8 +181,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo build (debug)
         run: cargo build -p rusttavern
@@ -192,6 +196,7 @@ jobs:
           path: |
             target/debug/rusttavern
             default/config.yaml
+            web/dist
 
   build-termux:
     name: build (android-arm64, debug artifact)
@@ -238,8 +243,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo ndk build (debug, arm64-v8a API 24+)
         env:
@@ -257,3 +264,4 @@ jobs:
           path: |
             target/aarch64-linux-android/debug/rusttavern
             packaging/termux/start.sh
+            web/dist

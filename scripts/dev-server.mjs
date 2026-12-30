@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 
-// Development mode: run the frontend bundle watcher and the Rust server in
-// parallel. The server serves the repository `src/` directly (static web
-// root), so the watcher only rebuilds the rspack sub-bundles (settings apps,
-// agent system) that the page loads from disk.
+// Development mode: run the Vite frontend dev server (`pnpm --dir web run dev`)
+// and the Rust server in parallel.
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -48,7 +46,7 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-spawnChild('pnpm', ['run', 'web:dev'], 'web:dev');
+spawnChild('pnpm', ['--dir', 'web', 'run', 'dev'], 'web:dev');
 spawnChild('cargo', [
     'run',
     '--manifest-path', 'Cargo.toml',

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-// Build the RustTavern server release: frontend bundle -> cargo release
-// binary -> distributable zip (binary + src/ + default/ + templates).
+// Build the RustTavern server release: React frontend (web/dist) -> cargo
+// release binary -> distributable zip (binary + web/dist + default/ + templates).
 //
 // Usage:
 //   node scripts/build-server.mjs [--skip-web-build] [--out-dir <path>]
@@ -22,7 +22,7 @@ function printHelp() {
     console.log(`Usage: node scripts/build-server.mjs [options]
 
 Options:
-  --skip-web-build        Skip the frontend bundle build (web:build)
+  --skip-web-build        Skip the frontend build (pnpm --dir web run build)
   --out-dir <path>        Output directory for the release zip (default: release)
   --help                  Show this help message
 `);
@@ -79,34 +79,29 @@ function resolveReleaseBinary() {
     return binaryPath;
 }
 
-// All rspack bundles are gitignored build artifacts; a fresh checkout (CI,
-// flatpak sandbox) has none of them. A release zip without them serves a
-// frontend that cannot boot (lib.js imports ./dist/lib.core.bundle.js).
-const REQUIRED_WEB_BUNDLES = [
-    'src/dist/lib.core.bundle.js',
-    'src/dist/lib.optional.bundle.js',
-    'src/scripts/extensions/agent-system/dist/index.bundle.js',
-    'src/scripts/app/setting/dist/settings.bundle.js',
-    'src/scripts/app/setting/dist/sync.bundle.js',
-    'src/scripts/app/setting/dist/dev-logs.bundle.js',
-];
+// web/dist is a gitignored build artifact; a fresh checkout (CI, flatpak
+// sandbox) has none of it. A release zip without it serves a frontend that
+// cannot boot.
+const WEB_DIST_ENTRY = 'web/dist/index.html';
 
-function webBundlesMissing() {
-    return REQUIRED_WEB_BUNDLES.filter((rel) => !existsSync(path.join(repoRoot, rel)));
+function webDistMissing() {
+    return !existsSync(path.join(repoRoot, WEB_DIST_ENTRY));
 }
 
-function ensureWebBundles(options) {
-    const missing = options.skipWebBuild ? webBundlesMissing() : [];
-    if (missing.length > 0) {
-        console.warn(`[build-server] --skip-web-build was requested but ${missing.length} bundle(s) are missing; running web:build instead:`);
-        for (const rel of missing) {
-            console.warn(`  - ${rel}`);
-        }
-        run('pnpm', ['run', 'web:build'], repoRoot);
-        const stillMissing = webBundlesMissing();
-        if (stillMissing.length > 0) {
-            throw new Error(`web:build did not produce expected bundles: ${stillMissing.join(', ')}`);
-        }
+function buildWebFrontend() {
+    run('pnpm', ['--dir', 'web', 'run', 'build'], repoRoot);
+    if (webDistMissing()) {
+        throw new Error(`pnpm --dir web run build did not produce ${WEB_DIST_ENTRY}`);
+    }
+}
+
+function ensureWebBuild(options) {
+    if (!options.skipWebBuild) {
+        return;
+    }
+    if (webDistMissing()) {
+        console.warn(`[build-server] --skip-web-build was requested but ${WEB_DIST_ENTRY} is missing; building frontend instead.`);
+        buildWebFrontend();
     }
 }
 
@@ -114,7 +109,7 @@ function ensureWebBundles(options) {
 // archive tool (bsdtar on Windows/macOS; `zip` on Linux).
 function stageReleaseLayout(binaryPath) {
     const stagingRoot = path.join(os.tmpdir(), `rusttavern-release-${process.pid}`);
-    mkdirSync(path.join(stagingRoot, 'src'), { recursive: true });
+    mkdirSync(path.join(stagingRoot, 'web', 'dist'), { recursive: true });
     mkdirSync(path.join(stagingRoot, 'default'), { recursive: true });
 
     const copyTree = (sourceDir, targetDir) => {
@@ -142,9 +137,9 @@ function stageReleaseLayout(binaryPath) {
     };
 
     copyFile(binaryPath, path.join(stagingRoot, SERVER_BINARY_NAME));
-    copyTree(path.join(repoRoot, 'src'), path.join(stagingRoot, 'src'));
+    copyTree(path.join(repoRoot, 'web', 'dist'), path.join(stagingRoot, 'web', 'dist'));
     copyTree(path.join(repoRoot, 'default'), path.join(stagingRoot, 'default'));
-    copyTree(path.join(repoRoot, 'src', 'scripts', 'templates'), path.join(stagingRoot, 'src', 'scripts', 'templates'));
+    copyTree(path.join(repoRoot, 'templates'), path.join(stagingRoot, 'templates'));
 
     // The service-control scripts, platform-appropriate. The README's Quick
     // Start is written around them, so a package without them is a package the
@@ -196,10 +191,10 @@ function archiveStaging(stagingRoot, zipPath) {
 function main() {
     const options = parseArgs(process.argv.slice(2));
 
-    ensureWebBundles(options);
+    ensureWebBuild(options);
     if (!options.skipWebBuild) {
-        console.log('[build-server] Building frontend bundles...');
-        run('pnpm', ['run', 'web:build'], repoRoot);
+        console.log('[build-server] Building web frontend (pnpm --dir web run build)...');
+        buildWebFrontend();
     }
 
     console.log('[build-server] Building release binary (cargo build --release)...');
