@@ -94,14 +94,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Desktop: build-server.mjs runs web:build, the cargo release build, and
-      # stages binary + src/ + default/ + templates into release/*.zip.
+      # Desktop: build-server.mjs builds the React frontend into web/dist, runs
+      # the cargo release build, and stages binary + web/dist + default/ +
+      # templates into release/*.zip.
       - name: Build and package (desktop)
         if: ${{ !matrix.android }}
         run: node scripts/build-server.mjs
 
       # Termux: a native aarch64-linux-android binary (bionic libc) plus the
-      # frontend, config.yaml and start.sh, staged by pack-termux.mjs.
+      # frontend (web/dist), config.yaml and start.sh, staged by pack-termux.mjs.
       - name: Build (android arm64-v8a, API 24+)
         if: matrix.android
         env:
@@ -111,7 +112,8 @@ jobs:
           CXX_aarch64_linux_android: aarch64-linux-android24-clang++
           AR_aarch64_linux_android: llvm-ar
         run: |
-          pnpm run web:build
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
           cargo ndk -t arm64-v8a --platform 24 build --release -p rusttavern
 
       - name: Package (android arm64)

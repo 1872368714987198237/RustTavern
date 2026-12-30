@@ -68,16 +68,10 @@ const EXCLUDED_TRACKED_PREFIXES = [
     'nix/',
 ];
 
-// Untracked build outputs the archive needs. Without the rspack bundles the
-// frontend cannot boot (lib.js imports ./dist/lib.core.bundle.js).
-const REQUIRED_WEB_BUNDLES = [
-    'src/dist/lib.core.bundle.js',
-    'src/dist/lib.optional.bundle.js',
-    'src/scripts/extensions/agent-system/dist/index.bundle.js',
-    'src/scripts/app/setting/dist/settings.bundle.js',
-    'src/scripts/app/setting/dist/sync.bundle.js',
-    'src/scripts/app/setting/dist/dev-logs.bundle.js',
-];
+// Untracked build output the archive needs. Without web/dist the frontend
+// cannot boot.
+const WEB_DIST_DIR = 'web/dist';
+const WEB_DIST_ENTRY = 'web/dist/index.html';
 
 // Patterns that must not appear anywhere in the staged tree. These are the
 // concrete leaks worth guarding: this developer's home directory, the phone
@@ -109,7 +103,6 @@ const SCAN_WAIVERS = [
     // The default proxy-bypass list is RFC1918 ranges by design; these are the
     // private ranges themselves, not this network's address.
     { file: 'crates/tt-domain/src/models/settings.rs', allow: ['private LAN address'] },
-    { file: 'src/scripts/app/setting/settings-app/SettingsApp.js', allow: ['private LAN address'] },
     { file: 'tests/rusttavern-settings-patch.test.mjs', allow: ['private LAN address'] },
 ];
 
@@ -130,11 +123,9 @@ function isScannable(relativePath) {
     // Vendored/minified bundles and tokenizer data: huge, machine-generated,
     // and full of incidental digit runs.
     if (/\.min\.(js|mjs|css)$/i.test(relativePath)) return false;
-    if (relativePath.startsWith('src/lib/')) return false;
-    if (relativePath.startsWith('src/dist/')) return false;
+    if (relativePath.startsWith('web/dist/')) return false;
     if (/\/dist\//.test(relativePath)) return false;
     if (relativePath.startsWith('resources/tokenizers/')) return false;
-    if (relativePath.startsWith('src/scripts/extensions/tts/lib/')) return false;
     return true;
 }
 
@@ -363,7 +354,7 @@ function distReadme(version, hasBinary) {
             '| `tauritavern.exe` | 服务器（release 构建，无需额外运行时） |',
             '| `start.cmd` | 服务控制脚本 |',
             '| `config.yaml` | 配置，首次可直接用 |',
-            '| `src/` | 前端（含预打包 bundle），服务器直接伺服 |',
+            '| `web/dist/` | 前端构建产物，服务器直接伺服 |',
             '| `default/` | 随包默认内容（角色、预设、主题等） |',
             '| `` | Rust 源码（workspace crates） |',
             '| `docs/` | 架构与 API 文档 |',
@@ -372,7 +363,8 @@ function distReadme(version, hasBinary) {
             '',
             '```',
             'pnpm install',
-            'pnpm run web:build',
+            'pnpm --dir web install --frozen-lockfile',
+            'pnpm --dir web run build',
             'cargo build --release --manifest-path Cargo.toml -p rusttavern',
             '```',
             '',
@@ -384,7 +376,8 @@ function distReadme(version, hasBinary) {
             '',
             '```',
             'pnpm install',
-            'pnpm run web:build',
+            'pnpm --dir web install --frozen-lockfile',
+            'pnpm --dir web run build',
             'cargo build --release --manifest-path Cargo.toml -p rusttavern',
             '```',
         );
@@ -408,9 +401,8 @@ function main() {
         }
     }
 
-    const missingBundles = REQUIRED_WEB_BUNDLES.filter((rel) => !existsSync(path.join(repoRoot, rel)));
-    if (missingBundles.length > 0) {
-        throw new Error(`Frontend bundles missing (run 'pnpm run web:build'):\n  ${missingBundles.join('\n  ')}`);
+    if (!existsSync(path.join(repoRoot, WEB_DIST_ENTRY))) {
+        throw new Error(`Frontend build missing (${WEB_DIST_ENTRY}); run 'pnpm --dir web run build' first`);
     }
 
     const baseName = options.name ?? `${PRODUCT}-dist-${version}`;
@@ -431,18 +423,9 @@ function main() {
     }
     console.log(`[pack-dist] ${staged} tracked files (${tracked.length - staged} missing on disk, skipped)`);
 
-    console.log('[pack-dist] staging frontend bundles...');
-    for (const relativePath of REQUIRED_WEB_BUNDLES) {
+    console.log('[pack-dist] staging web/dist...');
+    for (const relativePath of walkFiles(repoRoot, WEB_DIST_DIR)) {
         copyInto(stagingRoot, relativePath);
-    }
-    // The bundle directories hold more than the entry files listed above
-    // (chunks, source maps, css); copy each one wholesale.
-    for (const directory of new Set(REQUIRED_WEB_BUNDLES.map((rel) => path.posix.dirname(rel)))) {
-        const sourceDirectory = path.join(repoRoot, directory);
-        if (!existsSync(sourceDirectory)) continue;
-        for (const relativePath of walkFiles(repoRoot, directory)) {
-            copyInto(stagingRoot, relativePath);
-        }
     }
 
     // Runtime-facing files: the service script at the archive root (its source

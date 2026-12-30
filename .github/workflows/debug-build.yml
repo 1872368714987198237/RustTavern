@@ -38,10 +38,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The frontend bundles are gitignored build artifacts; a package without
-      # them serves a page that cannot boot.
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      # web/dist is a gitignored build artifact; a package without it serves a
+      # page that cannot boot.
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo build (debug)
         run: cargo build -p rusttavern
@@ -79,8 +81,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo build (debug)
         run: cargo build -p rusttavern
@@ -131,8 +135,10 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build frontend bundles
-        run: pnpm run web:build
+      - name: Build web frontend
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run build
 
       - name: cargo ndk build (debug, arm64-v8a API 24+)
         env:

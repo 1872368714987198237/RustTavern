@@ -5,30 +5,27 @@
 ## 构建与开发
 
 - `build-server.mjs`
-  构建服务器发布版：前端 bundle（`web:build`）→ cargo release 二进制 → 打 zip（二进制 + `src/` + `default/` + `templates/`）。
+  构建服务器发布版：React 前端（`pnpm --dir web run build`，产物 `web/dist/`）→ cargo release 二进制 → 打 zip（二进制 + `web/dist/` + `default/` + `templates/`）。
   对应 `pnpm run build`；`--skip-web-build` 跳过前端重建，`--out-dir` 指定输出目录。
 - `dev-server.mjs`
-  开发模式：并行启动 rspack watch（`web:dev`）与 cargo run（`server:dev`）。对应 `pnpm run dev`。
+  开发模式：并行启动 Vite 前端 dev server（`pnpm --dir web run dev`）与 cargo run（`server:dev`）。对应 `pnpm run dev`。
 - `pack-dist.mjs`
-  把已构建的发行产物打包成对外分发的压缩包。
+  把已构建的发行产物（含 `web/dist/`）打包成对外分发的压缩包。
 - `pack-termux.mjs`
-  打包 Android/Termux 的 aarch64 发行包。
+  打包 Android/Termux 的 aarch64 发行包（`web/dist/` + 二进制 + `default/` + `config.yaml` + `start.sh`）。
 - `local-android-build.sh`
   本机 Android 交叉编译辅助脚本（依赖本机 NDK 路径，见 `.cargo/config.toml`）。
 
 ## 工程守护
 
 - `check-frontend-guardrails.mjs`
-  校验前端宿主层的文件规模与依赖边界，避免 Host Kernel 持续膨胀。
-  对应 `pnpm run check:frontend`；`--update-baseline` 刷新基线。
-- `check-preload-hints.mjs`
-  校验样式与模块 preload hint 的完整性。同样属于 `pnpm run check:frontend`。
+  校验 `web/src/` 的 React 19 FSD 依赖方向、跨 feature 引用、禁用后端引擎包与 fetch/API 调用边界；超过 250 行的文件仅输出非阻断的 `[guardrails:soft-warn]`。
+  对应 `pnpm run check:frontend`。
 - `check-logging-boundaries.mjs`
   守 logging target 的使用边界。对应 `pnpm run check:logging-boundaries`。
 - `check-rust-crate-boundaries.mjs`
-  守 Rust workspace 的 crate 依赖方向。对应 `pnpm run check:rust-boundaries`。
-- `guardrails/frontend-lines-baseline.json`
-  `check-frontend-guardrails.mjs` 使用的行数基线数据。
+  守 Rust workspace 的 crate 依赖方向（硬约束），并输出 `server/api/` 薄处理器、直接 FS IO 与 Rust 源文件体积的软约束遥测。对应 `pnpm run check:rust-boundaries`。
+  本地无 cargo 时可用 `--source-only` 跳过 metadata/tree 仅跑静态检查；`--strict-api-io` 可将 `server/api/` 直接 FS IO 升级为硬失败。
 - `ci/verify-release-version.mjs`
   校验发布 tag 与前端、Cargo、Cargo lock 和 Nix 包版本一致。
 
