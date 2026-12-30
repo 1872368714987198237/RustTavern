@@ -100,7 +100,7 @@ function HistoryList({
 }) {
   const [pendingVersion, setPendingVersion] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const ordered = [...history].reverse();
+  const ordered = history.toReversed();
 
   async function rollback(version: number) {
     setPendingVersion(version);

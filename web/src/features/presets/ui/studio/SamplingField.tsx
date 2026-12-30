@@ -22,10 +22,11 @@ export function SamplingField({ label, fieldKey, value, onChange, kind = 'number
         <input
           type="checkbox"
           role="switch"
+          {...({ switch: '' } as Record<string, string>)}
           aria-label={fieldKey}
           checked={value === 'true'}
           onChange={(event) => onChange(String(event.target.checked))}
-          className="size-9 accent-accent"
+          className="size-9 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         />
       </label>
     );

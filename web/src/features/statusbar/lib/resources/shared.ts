@@ -22,13 +22,15 @@ export function requireCurrentCharacter(): string {
 export function characterDisplayNameFromId(id: string): string {
   const host = getHostState();
   const index = host.characterIds.indexOf(id);
-  return index >= 0 ? host.characterNames[index] ?? id.replace(/\.png$/i, '') : id.replace(/\.png$/i, '');
+  const fallback = id.replace(/\.png$/i, '');
+  return index >= 0 ? host.characterNames[index] ?? fallback : fallback;
 }
 
 export function avatarIdForName(name: string): string {
   const host = getHostState();
   const index = host.characterNames.indexOf(name);
-  return index >= 0 ? host.characterIds[index] ?? `${name}.png` : `${name}.png`;
+  const fallback = `${name}.png`;
+  return index >= 0 ? host.characterIds[index] ?? fallback : fallback;
 }
 
 export function cloneJson<T>(value: T): T {

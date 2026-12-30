@@ -165,6 +165,8 @@ export function WorldInfoPanel() {
             }}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
+                // CJK IME confirms candidates with Enter; keyCode 229 covers Safari/WebKit engines.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 handleCreate();
               }

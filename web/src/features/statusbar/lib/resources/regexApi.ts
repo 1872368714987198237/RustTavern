@@ -3,6 +3,7 @@
 import { getRegexScriptsApi, replaceRegexScriptsApi } from '../../api';
 import { getHostState, useHostContextStore } from '../../model/hostContext';
 import { toast } from '@/shared/model/uiStore';
+import { cloneJson } from './shared';
 import type { TavernRegex, TavernRegexOption, TavernRegexUpdater } from '../types';
 
 function resolveRegexScope(option: TavernRegexOption): { type: 'global' | 'character' | 'preset'; name?: string } {
@@ -26,13 +27,13 @@ function resolveRegexScope(option: TavernRegexOption): { type: 'global' | 'chara
 export function getTavernRegexes(option: TavernRegexOption): TavernRegex[] {
   const scope = resolveRegexScope(option);
   const list = getHostState().tavernRegexes[scope.type] ?? [];
-  return JSON.parse(JSON.stringify(list)) as TavernRegex[];
+  return cloneJson(list);
 }
 
 export async function replaceTavernRegexes(regexes: TavernRegex[], option: TavernRegexOption): Promise<void> {
   if (!Array.isArray(regexes)) throw new TypeError('replaceTavernRegexes: regexes 必须是数组');
   const scope = resolveRegexScope(option);
-  const copy = JSON.parse(JSON.stringify(regexes)) as TavernRegex[];
+  const copy = cloneJson(regexes);
   await replaceRegexScriptsApi(scope.type, scope.name, copy);
   useHostContextStore.getState().setTavernRegexes(scope.type, copy);
 }
@@ -63,7 +64,7 @@ export async function loadTavernRegexes(option: TavernRegexOption): Promise<Tave
   try {
     const regexes = await getRegexScriptsApi(scope.type, scope.name);
     useHostContextStore.getState().setTavernRegexes(scope.type, regexes);
-    return JSON.parse(JSON.stringify(regexes)) as TavernRegex[];
+    return cloneJson(regexes);
   } catch (error) {
     toast.warning('正则缓存未加载', { description: error instanceof Error ? error.message : String(error) });
     return getTavernRegexes(option);

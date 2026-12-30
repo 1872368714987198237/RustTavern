@@ -41,6 +41,11 @@ const MAX_HEIGHT_PX = 180;
 
 function applyHeight(input: HTMLTextAreaElement | null): void {
   if (!input) return;
+  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) {
+    input.style.height = '';
+    input.style.minHeight = `${MIN_HEIGHT_PX}px`;
+    return;
+  }
   input.style.height = 'auto';
   const measured = Number.isFinite(input.scrollHeight) ? input.scrollHeight : 0;
   // Never collapse to 0px: an empty textarea keeps the comfortable 44px row.

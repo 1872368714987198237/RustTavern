@@ -54,6 +54,8 @@ export function PresetCreateModal({ open, description, presets, onClose, onCreat
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
+              // A CJK IME confirms its candidate with Enter; `keyCode 229` covers engines that omit `isComposing`.
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
               submit();
             }

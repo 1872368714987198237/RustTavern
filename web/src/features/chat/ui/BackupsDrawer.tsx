@@ -43,7 +43,7 @@ export function BackupsDrawer({ open, onClose, character, fileName }: BackupsDra
     const items = (listQuery.data?.backups ?? []).filter((item) =>
       belongsToChat(item, character, fileName),
     );
-    return [...items].sort((left, right) => {
+    return items.toSorted((left, right) => {
       const delta = Date.parse(right.created_at) - Date.parse(left.created_at);
       return Number.isFinite(delta) && delta !== 0 ? delta : right.id.localeCompare(left.id);
     });
