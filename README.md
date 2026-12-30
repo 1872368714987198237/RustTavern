@@ -11,7 +11,7 @@
 </div>
 
 > [!NOTE]
-> `main` 与 `dev` 分支已同步至 **`v2.3.0`（Phase 1–6）**：**Phase 1（后端瘦身）+ Phase 2（全量 Rust `/api/v1` 核心引擎）+ Phase 3（React 19 TypeScript 新前端与状态栏运行时）+ Phase 4（Wave A–D：日常可用性闭环、Pi 式轻量反应式对话内核、SillyTavern/Cherry Studio 深度功能与零 WebView 原生双端升级）+ Phase 5（B/S + Thin-Client 收官，`v2.2.0`：Cherry Studio 导入、多端无冲突同步、冷备份与一键回滚、可控自动重试、自动保存预设工坊、5 标签 Prompt/Payload 检查器与 GPUI / Compose 原生客户端）+ Phase 6（Power-User 深度升级，`v2.3.0`：断线重连环形重放与重启后游标超前 `resync`、跨设备流式跟随、目标级增量刷新、API gzip、聊天乐观锁 409 冲突 UI、`tail`/`before` 分页与稳定 `message_id`、逐消息检查点分支、角色/聊天级 Prompt 覆盖、Cherry Studio `topic_id` 去重、原生状态卡片 API、GPUI / Android 消息操作与 5 标签 Prompt 检查器、预设工坊上下文预算条与实时世界书预览）**。新 WebUI 默认挂载在 `/`，旧 SillyTavern 前端在过渡期内保留于 `/legacy` 与 `/__tt/invoke`。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
+> `main` 与 `dev` 分支已同步至 **`v2.3.0`（Phase 1–6）**，并于 **2026-12-30** 完成仓库瘦身与 Clean Architecture 收口：旧 SillyTavern 前端已彻底退役，`server/api/` 薄处理器提取与零直接 FS IO 完成，仓库从约 648K 行 / 2,854 文件缩减至约 220K 行 / ~1,350 文件（-65%+）。新 WebUI 是唯一前端，挂载在 `/`；SillyTavern 磁盘数据格式（PNG 角色卡、JSONL 聊天、`settings.json`、预设、世界书、QuickReply）与 `web/` 中的酒馆助手（JS-Slash-Runner）状态栏运行时 100% 保留。设计与演进记录见 [`docs/plan/rewrite.md`](docs/plan/rewrite.md)、[`docs/plan/phase2-worklog.md`](docs/plan/phase2-worklog.md) 与 [`docs/plan/ledger.json`](docs/plan/ledger.json)。
 
 **RustTavern** 是一个面向纯对话与互动叙事体验（替代 SillyTavern / Cherry Studio / RikkaHub）的高性能本地 AI 对话平台：
 **全部重计算（正则、Markdown 渲染与净化、宏求值、世界书激活、Prompt 组装与 Token 预算校准、多轮流式工具环、D&D/COC 骰子与 BM25 长对话检索、生成状态机、SSE 流式重放、Slash 命令）全部下沉至单个 Rust 二进制后端**，**前端仅负责交互、可视化与 H5 小游戏/单文件 JS 扩展宿主**（React 19 + TypeScript 严格模式），并附带零 WebView 原生客户端（Windows 纯 Rust **Zed GPUI (`gpui 0.3.0`) + Longbridge `gpui-kit 1.1.0`** + Android / 鸿蒙 4.2 Jetpack Compose）。
@@ -54,9 +54,7 @@ cd web && pnpm install && pnpm run build && cd ..
 cargo run --bin rusttavern -- --web-root ./web/dist
 ```
 
-浏览器访问：
-- `http://127.0.0.1:8000/` —— 新版 React 19 WebUI
-- `http://127.0.0.1:8000/legacy` —— 过渡期旧版 SillyTavern WebUI
+浏览器访问 `http://127.0.0.1:8000/`（React 19 WebUI，唯一前端）。
 
 从 [Releases](https://github.com/1872368714987198237/RustTavern/releases) 下载的预编译包同样提供服务管理脚本：
 
@@ -80,8 +78,8 @@ rusttavern [--host 127.0.0.1] [--port 8000] [--data-root <dir>] [--config <file>
 | `--port` | 监听端口，默认 `8000` |
 | `--data-root` | 数据目录，优先级高于 `config.yaml` 的 `dataRoot` |
 | `--config` | 配置文件路径，默认 `<可执行文件目录>/config.yaml` |
-| `--resources` | 资源根目录（包含 `default/` 与旧前端模板） |
-| `--web-root` | 新前端静态构建目录（默认自动探测 `web/dist`，缺失时回退旧前端 `src/`） |
+| `--resources` | 资源根目录（包含 `default/` 与随包分发资源） |
+| `--web-root` | 前端静态构建目录（默认自动探测 `resources/web/dist`、`<exe 目录>/web/dist`、仓库根 `web/dist`） |
 | `--no-open-browser` | 启动时不自动打开浏览器（服务化部署/移动端用） |
 
 ## 配置
@@ -113,12 +111,14 @@ pnpm --dir web install
 cargo clippy --workspace --all-targets --keep-going -- -D warnings
 cargo test --workspace --no-fail-fast
 
-# 新 React 前端类型检查、单测与生产构建
-pnpm --dir web exec tsc --noEmit
-pnpm --dir web exec vitest run
-pnpm --dir web run build
+# React 前端类型检查、单测与生产构建（一条命令：tsc + Vitest + Vite build）
+pnpm --dir web run check
 
-# 全量工程门禁（前端 FSD 护栏 + 类型 + 日志边界 + Rust crate 边界 + 契约测试 + clippy）
+# 工程门禁：前端 FSD 护栏 + 前端检查 + 日志边界 + Rust crate 边界 + 契约测试
+pnpm run check:frontend
+pnpm run check:rust-boundaries
+pnpm run check:logging-boundaries
+pnpm run test:contracts
 pnpm run check
 pnpm run check:ts-bindings
 node --test tests/statusbar-blackjack-fixture.test.mjs
@@ -134,11 +134,14 @@ cargo test --manifest-path clients/desktop/Cargo.toml
 cargo run --manifest-path clients/desktop/Cargo.toml
 ```
 
-`v2.3.0` 验证指标：**86 条 `/api/v1` 路由 · 208 个 `ts-rs` 生成类型 · 1,222+ Rust 测试 · 620 契约测试 · 370 Vitest 前端测试 · 75 项 GPUI 桌面端测试 · 115/115 真实 `/api/v1` 冒烟检查 · 0 浏览器控制台/页面错误**；实测 OpenKodo DeepSeek 跨设备流式跟随与 Cherry Studio 导入；GLM-5.4 异构审计通过并修复 P1（服务重启后游标超前触发 `resync`）；全部 5 个平台二进制/APK（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）云端编译并发布于 GitHub Release `v2.3.0`。
+`v2.3.0` 验证指标：**86 条 `/api/v1` 路由 · 208 个 `ts-rs` 生成类型 · 1,222+ Rust 测试 · 370 Vitest 前端测试 · 75 项 GPUI 桌面端测试 · 115/115 真实 `/api/v1` 冒烟检查 · 0 浏览器控制台/页面错误**；实测 OpenKodo DeepSeek 跨设备流式跟随与 Cherry Studio 导入；GLM-5.4 异构审计通过并修复 P1（服务重启后游标超前触发 `resync`）；全部 5 个平台二进制/APK（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）云端编译并发布于 GitHub Release `v2.3.0`。
 
 ## 数据与兼容性
 
 数据兼容的目标是**用户数据与外部接口可观察的 SillyTavern 语义**。RustTavern 私有状态存放在数据根目录下的 `_tauritavern/`。
+
+> [!NOTE]
+> 旧 SillyTavern 浏览器前端已彻底退役；保留的是 **SillyTavern 磁盘数据格式兼容**（PNG 角色卡 metadata、JSONL 聊天、`settings.json`、预设、世界书、QuickReplies）与 `web/` 中的 **JS-Slash-Runner 状态栏运行时**。
 
 > [!NOTE]
 > **关于仓库里刻意保留的 `tauritavern` 命名**：RustTavern 继承自上游 SillyTavern 与早期 TauriTavern。为保证既有用户的磁盘格式向后兼容，以下契约名称刻意保留：
@@ -162,12 +165,11 @@ RustTavern/
 ├── clients/
 │   ├── desktop/                  # Windows/Linux 零 WebView 纯 Rust (Zed GPUI + gpui-kit) 客户端
 │   └── android/                  # Android / 鸿蒙 4.2 零 WebView Kotlin Jetpack Compose 客户端
-├── src/                          # 过渡期旧版 SillyTavern 前端（挂载于 /legacy）
 ├── default/                      # 首次运行脚手架（默认角色、预设、主题、配置模板）
 ├── resources/                    # 随二进制分发资源（Claude tokenizer）
 ├── scripts/                      # 工程守护、ts-rs 导出/漂移校验、/api/v1 冒烟与打包脚本
 ├── tests/                        # 契约测试与黑杰克状态栏夹具测试
-└── docs/                         # 架构、API v1 规范、React 手册、状态栏运行时与重构计划
+└── docs/                         # 架构、API v1 规范、React 手册（docs/frontend/REACT.md）、状态栏运行时与重构计划
 ```
 
 后端 12 个 crate 依赖严格由外向内（`scripts/check-rust-crate-boundaries.mjs` 强制校验）：
@@ -190,7 +192,7 @@ RustTavern/
 ## 文档
 
 - [`docs/api/v1.md`](docs/api/v1.md) —— `/api/v1` REST & SSE 完整接口契约
-- [`docs/frontend/handbook/REACT.md`](docs/frontend/handbook/REACT.md) —— React 19 新前端技术栈与 FSD 硬边界手册
+- [`docs/frontend/REACT.md`](docs/frontend/REACT.md) —— React 19 新前端技术栈与 FSD 硬边界手册
 - [`docs/frontend/statusbar-runtime/README.md`](docs/frontend/statusbar-runtime/README.md) —— 状态栏同源无沙箱 iframe 运行时规范
 - [`docs/plan/native-clients.md`](docs/plan/native-clients.md) —— Windows 纯 Rust (Zed GPUI) + Android / 鸿蒙 4.2 零 WebView 客户端架构方案
 - [`docs/plan/rewrite.md`](docs/plan/rewrite.md) —— 架构重构总计划与各阶段决策记录

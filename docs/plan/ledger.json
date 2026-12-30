@@ -1,8 +1,8 @@
 {
   "schema": "rusttavern.milestone-ledger.v1",
   "project": "RustTavern",
-  "branch": "dev",
-  "updated": "2026-12-26",
+  "branch": "main",
+  "updated": "2026-12-30",
   "target_release": {
     "version": "v2.3.0",
     "status": "release-prep",
@@ -155,6 +155,37 @@
           "status": "done",
           "surfaces": ["rust", "react"],
           "notes": "Preset Studio context budget bar, live worldinfo activation preview, keepalive unload flush; 208 ts-rs bindings exported; API docs and live smoke updated."
+        }
+      ]
+    },
+    "phase7_slim_refactor": {
+      "title": "Codebase Slimming & Clean Architecture Refactoring: legacy-free slim architecture",
+      "status": "done",
+      "branch": "main",
+      "updated": "2026-12-30",
+      "completed": "2026-12-30",
+      "notes": "Repo reduced from ~648K lines / 2,854 files to ~220K lines / ~1,350 files (-65%+). Legacy SillyTavern frontend (src/, legacy routes/invoke, legacy frontend contract tests) and vendored docs removed. server/api/ thin-handler extraction completed with 0 direct std::fs/tokio::fs IO (AppState/ServerState no longer expose data_root or HostHandles). tt-application and storage tests modularized; web/ modernized per modern-web-guidance (CJK IME, field-sizing, native switch, ES2023). Soft-constraint size guardrails and colab-build-first workflow documented in AGENTS.md. SillyTavern on-disk data format compatibility and the web/ JS-Slash-Runner statusbar runtime remain 100% preserved.",
+      "items": [
+        {
+          "id": 1,
+          "title": "Retire legacy SillyTavern frontend and vendored docs",
+          "status": "done",
+          "surfaces": ["rust", "react", "docs"],
+          "notes": "Removed legacy frontend src/, legacy routes/invoke endpoints, legacy bundler config, vendored frontend docs, phone-era local check tooling, and legacy frontend contract tests; preserved SillyTavern on-disk data formats (PNG cards, JSONL chats, settings.json, presets, world info, QuickReplies) and the JS-Slash-Runner statusbar runtime in web/."
+        },
+        {
+          "id": 2,
+          "title": "Restore Clean Architecture boundaries and thin server/api handlers",
+          "status": "done",
+          "surfaces": ["rust"],
+          "notes": "12 workspace crates; server/api/ has 0 direct std::fs/tokio::fs IO in non-test code (enforced by scripts/check-rust-crate-boundaries.mjs); AppState/ServerState expose neither data_root nor HostHandles. Extracted BackupStore/FileBackupStore/BackupService, PiExtensionStore/FilePiExtensionStore/PiExtensionService, ConnectionProfileService, cherry_import, chat_api_helpers, interactive_cards, and prompt_assembly/{inspect,breakdown}."
+        },
+        {
+          "id": 3,
+          "title": "Modularize application and storage tests; modernize web/ and guardrails",
+          "status": "done",
+          "surfaces": ["rust", "react", "docs"],
+          "notes": "tt-application and storage tests split into tests.rs submodules; web/ modernized per modern-web-guidance (CJK IME, field-sizing, native switch, ES2023); soft-constraint size guardrails and colab-build-first workflow documented in AGENTS.md; README, BackendStructure, HANDOFF, and ledger refreshed."
         }
       ]
     }

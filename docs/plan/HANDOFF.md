@@ -1,10 +1,17 @@
-# RustTavern 交接文档（2026-12-18，手机上的工作到此为止）
+# RustTavern 交接文档（2026-12-30 更新）
 
-> **2026-12-26 最新状态：Phase 6（`v2.3.0`）已完成，进入发布准备。** Phase 1–6 全部收口：86 条 `/api/v1` 路由、208 个 `ts-rs` 类型、1,222+ Rust 测试、620 契约测试、370 Vitest、75 项 GPUI 桌面端测试、115/115 实机 `/api/v1` 冒烟、0 浏览器控制台/页面错误；OpenKodo DeepSeek 跨设备流式跟随实测通过；GLM-5.4 异构审计通过并修复 P1（`replay_since` 在服务重启后游标超前于 `current_revision` 时返回 `Err(current_revision)` 触发 `resync`）。里程碑台账见 [`docs/plan/ledger.json`](ledger.json)，Phase 6 详情见 `docs/plan/phase2-worklog.md` 与 `docs/plan/rewrite.md` §8；目标发布 `v2.3.0` 含 5 个平台产物（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）。以下为 12-18 迁移时的历史交接内容。
+> **2026-12-30 最新状态：Codebase Slimming & Clean Architecture 重构（`main`）已完成。**
+> - 仓库从约 648K 行 / 2,854 文件缩减至约 220K 行 / ~1,350 文件（-65%+）。
+> - 旧 SillyTavern 前端（`src/`）、`presentation/` 命令层与 vendored 文档全部移除；旧前端契约测试一并删除，SillyTavern 磁盘数据格式（PNG 角色卡、JSONL 聊天、`settings.json`、预设、世界书、QuickReplies）与 `web/` 内 JS-Slash-Runner 状态栏运行时 100% 保留。
+> - `crates/rusttavern/src/server/api/` 薄 handler 提取与零直接 FS IO 完成，`AppState` / `ServerState` 不再向 handler 暴露 `data_root` 或 `HostHandles`。
+> - `tt-application` 与 storage 测试按模块拆分（`tests.rs` 子模块）；`web/` 按 `modern-web-guidance` 现代化（CJK IME、`field-sizing`、原生 `switch`、ES2023）。
+> - 软约束文件体积护栏与 `colab-build` 优先的编译工作流已写入 `AGENTS.md`。
+>
+> **2026-12-26 前序状态：Phase 6（`v2.3.0`）已完成。** Phase 1–6 全部收口：86 条 `/api/v1` 路由、208 个 `ts-rs` 类型、1,222+ Rust 测试、370 Vitest、75 项 GPUI 桌面端测试、115/115 实机 `/api/v1` 冒烟、0 浏览器控制台/页面错误；OpenKodo DeepSeek 跨设备流式跟随实测通过；GLM-5.4 异构审计通过并修复 P1（`replay_since` 在服务重启后游标超前于 `current_revision` 时返回 `Err(current_revision)` 触发 `resync`）。里程碑台账见 [`docs/plan/ledger.json`](ledger.json)，Phase 6 详情见 `docs/plan/phase2-worklog.md` 与 `docs/plan/rewrite.md` §8；目标发布 `v2.3.0` 含 5 个平台产物（Windows x64 / Linux x64 / macOS arm64 / Termux Android arm64 / Android APK）。以下为 12-18 迁移时的历史交接内容（其中提及的旧前端目录、旧前端契约测试与历史交接目录等已在 2026-12-30 瘦身中删除）。
 
 > 读者：接手这项工作的另一个 agent（在电脑上跑）和用户本人。
 > 原则：**内容不丢**。这份文档是总入口；它指向的每一份文件都在仓库里。凡是仓库外的东西，要么已经搬进仓库（§2.2），要么明确写了为什么不用带（§2.3）。
-> 写法：git 日志 + 文档。带注释的提交历史在 `docs/plan/handoff/git-log-annotated.md`，每一步做了什么、哪个提交范围、CI 哪一轮绿，都在那里；本文档解释"为什么"和"接下来"。
+> 写法：git 日志 + 文档。历史提交与决策记录以 `git log` 与 `docs/plan/rewrite.md` 为准；本文档解释"为什么"和"接下来"。
 
 ---
 
@@ -16,9 +23,8 @@
 2. `AGENTS.md`（仓库规则；已按电脑环境改写）
 3. `docs/plan/rewrite.md`（决定与计划：§0 规则、§1 锁定的决定、§3 正则设计、§4 Prompt 组装范围、§5 目标架构、§6 前端架构、§8 阶段、§10 交接、§11 Phase 2 设计与现场笔记）
 4. `docs/plan/phase2-worklog.md`（Phase 2 的工作日志：每步的文件、端点、首轮编译抓到的 bug、教训）
-5. `docs/plan/handoff/git-log-annotated.md`（带注释的提交历史）
-6. `docs/api/v1.md`（REST 门面的参考）
-7. 要动哪块，再读对应的代码和 §7 的旧前端规范索引
+5. `docs/api/v1.md`（REST 门面的参考）
+6. 要动哪块，再读对应的代码与 `docs/architecture/BackendStructure.md`
 
 读完后第一件事：跑一遍 §2.4 的环境检查，再跑一遍 §8 的本地门，确认电脑上 `cargo clippy` 和 `cargo test` 全绿——这是手机上永远做不到的事，也是接手后最大的红利。
 
@@ -26,7 +32,7 @@
 
 ## 1. 现状一句话
 
-RustTavern 是 SillyTavern 一个 fork 的 **Rust 后端重写**（旧前端暂时保留）。重构分三阶段：**Phase 0**（CI + Termux 包流水线）和 **Phase 1**（后端瘦身，删约 89K 行）**完成**；**Phase 2**（REST `/api/v1` 门面 + 服务端 Prompt 组装：正则、渲染、宏、世界书、Prompt 组装 = A–F 六步）**完成且 CI 全绿**；Phase 2 剩下 **G（生成状态机 + SSE）、H（首批 slash 命令）、I（忽略测试 + ts-rs 导出）**，三者都有 swarm 留下的半成品（§5.4），**没编译过**。**Phase 3（React 前端）未开始**——用户 12-18 决定把原定的 Vue 3 改为 React（§4.4、§6.4）。
+RustTavern 是 SillyTavern 一个 fork 的 **Rust 后端重写**（旧前端已于 2026-12-30 瘦身中彻底退役）。重构分三阶段：**Phase 0**（CI + Termux 包流水线）和 **Phase 1**（后端瘦身，删约 89K 行）**完成**；**Phase 2**（REST `/api/v1` 门面 + 服务端 Prompt 组装：正则、渲染、宏、世界书、Prompt 组装 = A–F 六步）**完成且 CI 全绿**；Phase 2 剩下 **G（生成状态机 + SSE）、H（首批 slash 命令）、I（忽略测试 + ts-rs 导出）**，三者都有 swarm 留下的半成品（§5.4），**没编译过**。**Phase 3（React 前端）未开始**——用户 12-18 决定把原定的 Vue 3 改为 React（§4.4、§6.4）。
 
 所有代码都在 GitHub 私有仓库 `https://github.com/1872368714987198237/RustTavern.git`，分支 `dev`（领先 `main` 86 个提交，`main` 原样未动）。
 
@@ -42,14 +48,12 @@ RustTavern 是 SillyTavern 一个 fork 的 **Rust 后端重写**（旧前端暂�
 | 计划与决定 | `docs/plan/rewrite.md` | 554+ 行；§1 是锁定的决定的表（带日期），§10 交接，§11 Phase 2 设计与现场笔记 |
 | 工作日志 | `docs/plan/phase2-worklog.md` | Phase 2 每一步做了什么、首轮编译的记录与教训、swarm 的经过 |
 | 原始分析报告 | `docs/plan/analysis-report-2026-12-17.md` | 重构开始前对仓库的分析（§5 功能清单按"删减候选"分组、§7 架构诊断） |
-| 带注释的 git 日志 | `docs/plan/handoff/git-log-annotated.md`、`git-log-dev.txt`、`git-log-agent-i.txt` | 本文档 §5 的依据 |
 | REST 参考 | `docs/api/v1.md` | 20 个路由 + 请求/响应形状 + 组装规则 |
 | 后端架构 | `docs/architecture/BackendStructure.md`、`ProjectStructure.md`、`FrontendGuide.md` | crate 边界、目录约定、与前端交互的约定 |
-| 前端资料（Vue 时期） | `docs/frontend/handbook/`（vendored 的 Vue 手册 + `CONVENTIONS.md`） | **Vue 专属**，React 之后只作参考；硬边界（§6.4）仍然有效 |
+| 前端资料 | `docs/frontend/REACT.md`、`docs/frontend/CONVENTIONS.md` | React 19 前端技术栈与 FSD 硬边界 |
 | 状态栏运行时设计 | `docs/frontend/statusbar-runtime/README.md`、`api-catalog.md` | 同源 iframe 跑完整 JS，兼容酒馆助手 166 个函数的 API（目录即规范）；框架无关 |
 | 状态栏验收样例 | `tests/fixtures/characters/黑杰克.json`、`blackjack-table.html`、`build.mjs`、`tests/statusbar-blackjack-fixture.test.mjs` | 首条消息是 ```html 围栏里的 21 点游戏，15 项宿主自检 |
-| 工具 | `scripts/local-rust-check.mjs`、`scripts/local-rust-tools/`（README）、`scripts/api-v1-smoke.mjs`、`scripts/check-*.mjs` | 手机上没有 cargo 时的静态门；电脑上 cargo 是主门，这些仍可当快速预检 |
-| 旧前端（规范来源） | `src/`（`src/script.js`、`src/scripts/*.js`、`src/scripts/macros/`、`src/scripts/extensions/regex/`） | Phase 3 完成前不删；它就是每一步的规格 |
+| 工具 | `scripts/api-v1-smoke.mjs`、`scripts/check-*.mjs`、`scripts/export-ts-bindings.mjs` | 工程守卫、ts-rs 导出校验与 `/api/v1` 冒烟 |
 | CI | `.github/workflows/ci.yml`、`termux-dev.yml`、`release.yml`、`debug-build.yml` | 见 §3.6 |
 
 ### 2.2 这次专门搬进仓库的（以前只在手机上）
@@ -58,11 +62,6 @@ RustTavern 是 SillyTavern 一个 fork 的 **Rust 后端重写**（旧前端暂�
 | --- | --- | --- |
 | UI 参考截图 | `docs/frontend/ui-research/maoxiang_1..5.jpg`、`tavo_1..4.jpg` | 猫箱 5 张（聊天沉浸感的参考）、Tavo 4 张（结构参考）。原在 `~/.ui-research/` |
 | 分析报告 | `docs/plan/analysis-report-2026-12-17.md` | 原在 `~/RustTavern-analysis-report.md` |
-| swarm 的工作流脚本（= G/H/I 最详细的规格） | `docs/plan/handoff/scratch/swarm/*.workflow.js` | `COMMON` 常量是协作协议，`STEP_G/H/I` 是各步的范围、要读的旧代码、设计要求、优先级。读它们比读本文档 §6 更细 |
-| D、E 步的现场笔记 | `docs/plan/handoff/scratch/d-semantics.md`、`e-notes.md` | 宏系统语法事实、世界书算法的笔记（大部分已整理进 rewrite.md §11.2，这里是原始版） |
-| 没有 cargo 时调试逻辑的办法 | `docs/plan/handoff/scratch/sim/eval-sim.mjs`、`tmpl-sim.mjs` | 把 Rust 函数逐行翻成 JS 跑一遍；两次直接定位了 bug |
-| pi-subagents 扩展的原文件 | `docs/plan/handoff/scratch/pi-subagents-runtime.ts.orig` | 手机上打过补丁（见 §8.5）；电脑上用不到 |
-| 本次会话的完整记录 | `docs/plan/handoff/sessions/*.jsonl.gz` | pi 的会话格式（每行一个 JSON：消息、工具调用、工具输出）。`main-session` 是主会话（约 11 MB 原文），`subagent-*` 是 swarm 代理的会话。查"当时为什么这么做"的最终手段。已扫描：不含密钥、不含用户正则规则内容 |
 
 ### 2.3 仓库之外的（不用带，或用户自己带）
 
@@ -132,7 +131,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 ```
 
 - 依赖方向只能向下：domain ← application ← ports ← adapters ← host。`tt-domain` 里没有 IO、没有 tokio。
-- 两个 API 面：新的 `/api/v1/*`（snake_case，`x-tt-invoke` 头，统一错误 `{"error":{"code","message"}}`）和旧的 `POST /__tt/invoke/{command}`（123 个命令，给旧前端用，Phase 3 完成前保留）+ `/api/{*path}` 兜底给旧前端。
+- 单一 API 面：`/api/v1/*`（snake_case，统一错误 `{"error":{"code","message"}}`）；旧 invoke 通道已随旧前端退役删除。
 - 组合根：`crates/rusttavern/src/app/composition/`（`services/mod.rs` 建 `Services` 结构体，`repositories.rs` 建仓储）；`app/state.rs` 是 `AppState`。
 - Rust 行数：179,509（重构前）→ 81,245（Phase 1 后）→ 91,273（现在，Phase 2 加了约 1 万行）。
 
@@ -225,7 +224,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 
 ### 5.2 数字
 
-- Rust：179,509 → 81,245（Phase 1）→ 91,273 行（现在）；14 → 11 → 12 crates；317 → 161 → 123 个 `/__tt/invoke` 命令；148 → 123 个 `tests/*.test.mjs`（旧前端的契约测试，Phase 3 完成前保留）。
+- 历史快照（12-18）：Rust 179,509 → 81,245（Phase 1）→ 91,273 行；14 → 11 → 12 crates；旧前端契约测试已随 2026-12-30 瘦身删除；当前仓库约 220K 行 / ~1,350 文件（-65%+）。
 - `/api/v1`：20 个路由；契约测试 `tests/api-v1-routes-contract.test.mjs` 保证路由表 = `docs/api/v1.md` = 冒烟脚本。
 - 测试：最后一次全绿 run 50227542217（`fbdb7ec`）；此后 dev 只有文档提交。Node 测试基线 603 过，3 个因缺构建产物失败（browser startup ESM graph、chat-surface-bounded、chat-surface-virtual-adapter）——电脑上 `pnpm run web:build` 后应该就过了。
 
@@ -272,7 +271,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 3. **G**（最大，H 依赖它的端口）：在 `agent/g` 的基础上补齐，或者读一遍它的设计后自己写——它的任务书 `STEP_G` 列了要读的旧代码（`openai.js` `sendOpenAIRequest` ~4610、`script.js` `Generate` ~5300–5900、`saveReply`/`StreamingProcessor`、`bookmarks.js`、`variables.js`）、优先级（状态机 + 正常生成 + swipe → continue/impersonate → 变量保存 + 校准 → branch → Function Calling 循环可延后）、要求的测试。把 H 的 `GenerationControl` 端口接上。
 4. **H**：在 `agent/h` 的基础上补端点、白名单、composition、测试；接上 G。
 5. **I**：ts-rs 导出 + CI 导出步骤；`prune-deps`。
-6. Phase 3：先给用户一页 React 设计（§6.4），确认后开工。
+6. Phase 3：React 前端已完成（见 `web/` 与 `docs/frontend/REACT.md`）。
 
 每一步：本地 clippy + test 绿 → 推 `dev` → CI → 更新 `rewrite.md` §11.2 与工作日志。
 
@@ -303,33 +302,31 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 ### 6.4 Phase 3：React 前端（12-18 用户决定：Vue → React）
 
 **不变的**：
-- 硬边界（`rewrite.md` §6、`docs/frontend/handbook/CONVENTIONS.md` 的精神）：依赖只能 `app → pages → features → entities → shared`，features 之间不得互相 import；单文件 ≤ 250 行；状态用细粒度响应式（React 里对应：组件内 `useState`/`useReducer`，跨组件用轻量 store，不要一棵全局大 store）；请求只经 feature 的 `api.ts`；**正则、Markdown、Prompt 组装全在 Rust 后端，浏览器里不跑**。
+- 硬边界（`rewrite.md` §6、`docs/frontend/CONVENTIONS.md` 的精神）：依赖只能 `app → pages → features → entities → shared`，features 之间不得互相 import；单文件 ≤ 250 行（软约束）；状态用细粒度响应式（React 里对应：组件内 `useState`/`useReducer`，跨组件用轻量 store，不要一棵全局大 store）；请求只经 feature 的 `api.ts`；**正则、Markdown、Prompt 组装全在 Rust 后端，浏览器里不跑**。
 - 状态栏运行时设计（`docs/frontend/statusbar-runtime/`）：同源 iframe、不沙箱、自己的 prelude 定义宿主函数、兼容酒馆助手 166 个函数（`api-catalog.md`，由 `scripts/statusbar-api-catalog.mjs` 从酒馆助手的 `@types/` 生成）；`data-render="html"` 标记约定；"允许状态栏脚本"开关默认开；验收样例 `tests/statusbar-blackjack-fixture.test.mjs`。
 - UI 方向：Tavo 的结构 + 猫箱的聊天沉浸感（截图在 `docs/frontend/ui-research/`）。
 - 前端类型由 Rust 导出（ts-rs）。
 
 **要变的**：
-- `docs/frontend/handbook/` 里的 Vue 手册（`vue/`、`pinia/`、`vue-router/`）只作参考；`CONVENTIONS.md` 要改写成 React 版（组件 = 函数组件 + hooks；路由；数据获取；虚拟列表 `tanstack-virtual` 仍适用；`vitest` 仍适用；`vite` 或 rspack——根目录已经用 rspack 构建旧前端）。
-- `scripts/check-frontend-guardrails.mjs` 现在检查的是 Vue 约定（`<script setup lang="ts">`、不用 `reactive()` 等），要改成 React 的对应规则（文件大小、层级边界、不用 `dangerouslySetInnerHTML` 之外的方式注入 HTML 等）。
-- `rewrite.md` §1.4 变更记录加一行（已加）；§5/§6 的架构图文字要改。
+- React 版手册见 `docs/frontend/REACT.md` 与 `docs/frontend/CONVENTIONS.md`（组件 = 函数组件 + hooks；路由；数据获取；虚拟列表 `tanstack-virtual`；`vitest`；Vite 构建）。
+- `scripts/check-frontend-guardrails.mjs` 检查 React 对应规则（层级边界、跨 feature 引用、文件大小软警告、HTML 注入方式等）。
+- `rewrite.md` §1.4 变更记录已补。
 
-**开工前要给用户确认的一页设计（建议稿）**：React 19 + TypeScript + Vite（或继续 rspack）；路由 TanStack Router 或 React Router；服务端状态 TanStack Query；客户端状态 Zustand（细粒度 store，禁止一棵全局 store）；样式 Tailwind + shadcn/ui 或自己的一套 CSS 变量（与 Tavo 截图对齐）；聊天列表用 TanStack Virtual；测试 Vitest + Testing Library；代码质量 eslint + typescript 严格模式；目录按 FSD 五层。把这页写成 `docs/frontend/handbook/REACT.md` 的草案，让用户确认。
+**已落地技术栈**：React 19 + TypeScript + Vite；路由 TanStack Router；服务端状态 TanStack Query；客户端状态 Zustand（细粒度 store）；样式 Tailwind v4 + CSS 变量；聊天列表 TanStack Virtual；测试 Vitest；严格 TypeScript + ESLint；目录按 FSD 五层。详见 `docs/frontend/REACT.md`。
 
 ---
 
-## 7. 旧前端规范索引（每一步的"规格"在哪）
+## 7. 规范与实现索引
+
+旧前端（`src/`）已删除；当前规格以 Rust 实现、契约测试与以下文档为准：
 
 | 要做什么 | 读哪里 |
 | --- | --- |
-| 生成流程（G） | `src/script.js` `Generate`（~5300–5900：coreChat 的构建、`getWorldInfoPrompt` 调用 ~5566、世界书深度条目注入、示例、`oaiMessages`、`prepareOpenAIMessages` 调用）；`src/scripts/openai.js` `sendOpenAIRequest`（~4610）与流式处理、`StreamingProcessor`、`saveReply`、`cleanUpMessage`；`src/scripts/bookmarks.js`（branch） |
-| Prompt 组装（F，已完成） | `openai.js`：`createHeadlessChatCompletionPromptManager` 1177、`populateChatHistory` 1522、`formatWorldInfo` 1391、`populationInjectionPrompts` 1412、`populateDialogueExamples` ~1830、`populateChatCompletion` 2010、`preparePromptsForChatCompletion` 2213、`prepareOpenAIMessages` 2394、`createGenerationParameters` 4183、`TokenHandler` 4952、`Message` 5043、`MessageCollection` 5347、`ChatCompletion` 5458；`src/scripts/PromptManager.js`（`getPromptCollection` 1745、`preparePrompt` 1480、`isPromptDisabledForActiveCharacter` 1024、默认 prompts/order 2320+）；`src/scripts/prompt-injections.js`；`src/scripts/extension-prompts.js`；`src/scripts/authors-note.js`（`setFloatingPrompt` 325） |
-| 世界书（E，已完成） | `src/scripts/world-info.js`（`WorldInfoBuffer` ~297、`WorldInfoTimedEffects` ~578、`getSortedEntries` ~4865、`checkWorldInfoInternal` ~4970–5662、`filterByInclusionGroups` 5663） |
-| 宏（D，已完成） | `src/scripts/macros/engine/`（MacroLexer、MacroParser、MacroEngine、MacroCstWalker、MacroEnvBuilder、MacroFlags、MacroRegistry）、`src/scripts/macros/definitions/`；`src/scripts/variables.js` |
-| 正则（B，已完成） | `src/scripts/extensions/regex/engine.js`（`runRegexScript` ~560、`filterString`） |
-| 渲染（C，已完成） | `src/scripts/...`（showdown 转换器、`messageFormatting`、`regex-refresh-coordinator.js`） |
-| Slash 命令（H） | `src/scripts/slash-commands.js`（200+ 命令，只读首批）、`SlashCommandParser.js`、`SlashCommandClosure.js` |
-| 状态栏运行时 | `docs/frontend/statusbar-runtime/`；酒馆助手 JS-Slash-Runner 4.9.3 的 `@types/` |
-| token 计数 | `openai.js` `countTokensOpenAIAsync`；`resources/tokenizers/claude.json.gz`；`rewrite.md` §11.7 |
+| 后端架构与落点 | `docs/architecture/BackendStructure.md` |
+| REST / SSE 契约 | `docs/api/v1.md` |
+| 状态栏运行时 | `docs/frontend/statusbar-runtime/`；酒馆助手 JS-Slash-Runner 的 API 目录 |
+| 前端技术栈与硬边界 | `docs/frontend/REACT.md`、`docs/frontend/CONVENTIONS.md` |
+| token 计数与校准 | `resources/tokenizers/claude.json.gz`；`rewrite.md` §11.7 |
 
 ---
 
@@ -339,8 +336,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 
 - `cargo clippy --workspace --all-targets --keep-going -- -D warnings`
 - `cargo test --workspace --no-fail-fast`
-- `node scripts/local-rust-check.mjs`（语法、模块树、`use` 路径、registry、工作区清单、clippy 风格的行扫描；启发式基线 73 条是误报）
-- `node scripts/check-logging-boundaries.mjs`、`node scripts/check-frontend-guardrails.mjs`、`node scripts/check-rust-crate-boundaries.mjs`（需要 cargo metadata）
+- `node scripts/check-logging-boundaries.mjs`、`node scripts/check-frontend-guardrails.mjs`、`node scripts/check-rust-crate-boundaries.mjs`（需要 cargo metadata；`--source-only` 可跳过 metadata）
 - `node --test tests/api-v1-routes-contract.test.mjs`（路由表 = 文档 = 冒烟）
 - `node --test --test-concurrency=1 "tests/**/*.test.mjs"`
 
@@ -350,7 +346,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 
 ### 8.3 CI 循环（电脑上仍然需要：手机/CI 的工具链版本、三平台 build、Termux 包）
 
-推 `dev` → `gh run list --branch dev --workflow CI --limit 1` → 轮询 → `node scripts/local-rust-tools/ci-errors.mjs <run-id> "rust"`。注意：一次推送如果最后一个提交只改文档，GitHub 不启动 CI（`paths-ignore`），要手动 `gh workflow run ci.yml --ref dev`。
+本机无本地 `cargo` 时优先使用 `colab-build` 增量编译；推送后可用 `gh run view <run-id> --log --job <job-id>` 查看 CI 错误。注意：一次推送如果最后一个提交只改文档，GitHub 不启动 CI（`paths-ignore`），要手动 `gh workflow run ci.yml --ref dev`。
 
 ### 8.4 测试写法（手机上形成的习惯，值得保留）
 
@@ -360,8 +356,7 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 
 ### 8.5 Swarm 的经验（如果在电脑上再用多代理）
 
-- 协议本身是对的（各自 worktree + 分支、只推自己的分支、`agent/*` 分支跑 CI、本地门后才推、整合代理最后合并）。脚本在 `docs/plan/handoff/scratch/swarm/`。
-- pi-subagents 在 Android 上 `os.cps().length` 为 0 → 并发上限算成 1；已打补丁（`cpus().length || availableParallelism()`，原文件在 `scratch/pi-subagents-runtime.ts.orig`），电脑上不存在这个问题。
+- 协议本身是对的（各自 worktree + 分支、只推自己的分支、`agent/*` 分支跑 CI、本地门后才推、整合代理最后合并）。
 - 工作流内部的代理无法被协调者 `steer`，也没有工具停掉工作流；所以每个工作流只放一个代理，整合单独跑。
 - 三个代理的用量很大（G 读了 40 多分钟才写第一行代码就花了 ~30 万 token）；API 的 5 小时上限把三个一起打断了。电脑上用别的 agent 时注意用量上限。
 - 代理写的模块头注释很好，接手时先读 `agent/g`、`agent/h` 的模块头。
@@ -376,10 +371,8 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 4. 作者注只做了 `note_position` 0/1/2 和人设位置 0/2/3/4 的组合；Summary（`1_memory`）、向量没有（用户没装 Summary 扩展）。
 5. Node 测试基线有 3 个因缺构建产物失败；电脑上 `pnpm run web:build` 后应消失，若仍失败再查。
 6. `Cargo.lock` 里有已删 crate 的旧条目；电脑上 `cargo build` 会自动更新，提交即可。
-7. 根 `README.md` 描述的是 `main`，顶部有重构提示；Phase 3 结束时重写。
-8. 旧 UI（`src/`）里对应已删功能的入口会报错，属预期。
-9. `agent/i` 的 ts-rs 依赖加了未验证；ts-rs 12 的 feature 名要核对。
-10. 分词器只有 Claude 的；校准系数（G）是补救，不是解决。
+7. 旧前端与旧前端契约测试已随 2026-12-30 瘦身删除，历史记录只在 git 与 `rewrite.md`。
+8. 分词器只有 Claude 的；校准系数是补救，不是解决。
 
 ---
 
@@ -390,16 +383,6 @@ rusttavern（宿主：axum 服务器、composition、commands、server/api）
 - **`xTauritavern`**：新模型在 ST 存储里的命名空间（camelCase，默认值省略）。
 - **手机路径**（已废弃，仅会话记录里出现）：仓库 `~/RustTavern`，临时 `~/.tmp-esl`，安装 `~/tauritavern-termux-arm64`，计划副本 `~/RustTavern-plan.md`。
 
-## 附录：本目录（`docs/plan/handoff/`）文件
+## 附录：已删除的历史材料
 
-| 文件 | 内容 |
-| --- | --- |
-| `git-log-annotated.md` | 带注释的提交历史（按阶段分组） |
-| `git-log-dev.txt` | `dev` 领先 `main` 的 86 个提交（hash、时间、作者、标题） |
-| `git-log-agent-i.txt` | `agent/i` 领先 `dev` 的提交 |
-| `scratch/swarm/*.workflow.js` | swarm 的四份工作流脚本；`COMMON` 是协作协议，`STEP_G/H/I` 是任务书 |
-| `scratch/swarm/split-swarm.mjs`、`patch-swarm.mjs`、`fix-ticks.mjs`、`fix-integrate.mjs` | 生成/修补上述脚本的脚本 |
-| `scratch/d-semantics.md`、`e-notes.md` | D、E 步的现场笔记 |
-| `scratch/sim/*.mjs` | 把 Rust 翻成 JS 跑的调试办法 |
-| `scratch/pi-subagents-runtime.ts.orig` | 打补丁前的扩展文件 |
-| `sessions/*.jsonl.gz` | 本次会话与 swarm 代理会话的完整记录（pi 格式；`zcat` 后每行一个 JSON） |
+历史交接日志、swarm 脚本与会话记录已在 2026-12-30 仓库瘦身中删除；需要追溯时使用 git 历史与 `docs/plan/rewrite.md`。

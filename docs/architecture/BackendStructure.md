@@ -58,17 +58,14 @@ workspace 根目录是 `Cargo.toml`，默认 member 是 `crates/rusttavern`。
     ├── tt-adapter-tokenization
     ├── tt-adapter-storage-core
     ├── tt-adapter-storage-userdata
-    ├── tt-adapter-media
-    ├── tt-adapter-extension
-    ├── tt-adapter-sync
-    └── tt-adapter-archive
+    └── tt-adapter-media
 ```
 
 当前 host 不再承载所有后端实现；用例、端口、契约、领域和具体 adapter 已经被拆成独立 Cargo crate。后续维护重点不是继续追求更多 crate，而是避免边界回流，确保每个新增能力都落在正确变化轴上。
 
 | crate | 当前职责 |
 | --- | --- |
-| `rusttavern` | HTTP server host（axum）、presentation command 分发、composition root、host-bound infrastructure |
+| `rusttavern` | HTTP server host（axum）、`/api/v1` 薄 HTTP 适配层（`server/api/`）、composition root、host-bound infrastructure |
 | `tt-domain` | 领域模型、值对象、领域错误、纯规则 |
 | `tt-contracts` | DTO、事件、payload、通用值契约、observability contract |
 | `tt-ports` | repository / gateway / runtime trait、Host Resource opened-source port |
@@ -76,12 +73,9 @@ workspace 根目录是 `Cargo.toml`，默认 member 是 `crates/rusttavern`。
 | `tt-adapter-http` | 共享 HTTP client pool/profile/helper |
 | `tt-adapter-provider-http` | LLM、SD、Translate、TTS、provider metadata 的 HTTP repository |
 | `tt-adapter-tokenization` | tokenizer concrete repository |
-| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统 helper、chat/settings/user/theme/secret/quick reply/prompt cache/asset/llm connection/extension-store |
+| `tt-adapter-storage-core` | `DataDirectory`、基础文件系统 helper、chat/settings/user/theme/secret/quick reply/prompt cache/asset/llm connection/pi-extension store |
 | `tt-adapter-storage-userdata` | character、world info、agent workspace、agent profile、skill local package store、PNG card metadata |
 | `tt-adapter-media` | avatar/background/user media/image metadata、browser-visible host resource file store |
-| `tt-adapter-extension` | third-party extension 发现、安装、版本检查、更新、分支查询/切换、删除与移动；Gitoxide smart HTTP 与 embedded worktree |
-| `tt-adapter-sync` | LAN Sync、TT-Sync v2 runtime、stores、client/server、sync jobs |
-| `tt-adapter-archive` | data archive import/export executor、archive path safety |
 
 ## 4. 依赖方向
 
@@ -113,7 +107,6 @@ flowchart TB
 ```text
 tt-adapter-provider-http    -> tt-adapter-http
 tt-adapter-tokenization     -> tt-adapter-http
-tt-adapter-extension        -> tt-adapter-http + tt-adapter-storage-core
 tt-adapter-storage-userdata -> tt-adapter-storage-core
 tt-adapter-media            -> tt-adapter-storage-core
 ```
@@ -138,25 +131,21 @@ RustTavern 不复刻 SillyTavern 1.18.0 的 Node/Express 实现细节。它复�
 - 聊天 JSONL、角色卡 PNG metadata、世界书、预设、主题、用户目录等文件布局。
 - 上游 `eventSource` 事件语义，例如生成、World Info、stream token、tool call 相关事件。
 
-Rust command、stream/channel、repository/service 分层是内部实现，不能当成上游兼容 API 暴露给扩展作者。
+Rust handler、stream/channel、repository/service 分层是内部实现，不是第三方稳定 API。
 
-兼容流量的真实链路是：
+旧 SillyTavern 浏览器前端已彻底退役（旧前端目录、旧 invoke 通道与旧路由均已删除）。当前唯一前端是 `web/`（React 19），所有流量走 `/api/v1/*` 与 host resource 路由：
 
 ```text
-SillyTavern frontend / extension / script
-  -> same-origin fetch / jQuery.ajax
-  -> src/host/main/interceptors.js
-  -> src/host/main/routes/*
-  -> context.safeInvoke(...)
-  -> src/host-bridge.js（HTTP invoke）
-  -> POST /__tt/invoke/{command}
-  -> rusttavern presentation command
+React web frontend (web/) / native clients (clients/)
+  -> same-origin fetch / SSE
+  -> /api/v1/* 或 host resource 路由
+  -> rusttavern server/api（薄 HTTP 适配层）
   -> tt-application service
   -> tt-ports trait
   -> tt-adapter-* concrete implementation
 ```
 
-新的 RustTavern 能力优先通过 `window.__RUSTTAVERN__.api.*` 暴露。只有行为确实对齐上游 SillyTavern 路由时，才进入 `/api/*` 兼容层。
+保留的上游兼容契约是**磁盘数据格式**（PNG 角色卡、JSONL 聊天、`settings.json`、预设、世界书、QuickReplies）与**状态栏运行时**（`web/` 内 JS-Slash-Runner 兼容层），不是旧前端代码路径。
 
 ## 6. Host 边界
 
@@ -168,10 +157,9 @@ SillyTavern frontend / extension / script
 crates/rusttavern/src/
 ├── lib.rs                 # host lib entry，只转入 server::run()
 ├── main.rs                # server entry（rusttavern_lib::run()）
-├── server/                # axum HTTP 服务器：run/config/router/dispatch/events/stream/security
-├── app/                   # composition root、AppState、EventBus、HostHandles、startup profile
-├── presentation/          # command 注册表、CommandError、web resource adapter
-└── infrastructure/        # host-bound infrastructure（logging/persistence/repositories/apis）
+├── server/                # axum HTTP 服务器：run/config/router/api/events/stream/security/host_resources/web_resources
+├── app/                   # composition root、AppState、EventBus、startup profile
+└── infrastructure/        # host-bound infrastructure（logging/paths/bundled resources）
 ```
 
 ### 6.1 HTTP server shell
@@ -179,12 +167,12 @@ crates/rusttavern/src/
 `server/*` 是 axum HTTP 服务器：
 
 - `server/mod.rs`：`run()` 入口——CLI（clap）→ config 合并 → runtime paths → logging → 初始化 → 路由装配 → `axum::serve`（graceful shutdown，Ctrl-C/SIGTERM）。
-- `server/config.rs`：CLI + `config.yaml` 合并；`--host/--port/--data-root/--config` 等。
-- `server/router.rs`：路由表——`POST /__tt/invoke/{command}`、`GET /__tt/events`（SSE）、`GET /__tt/stream/{stream_id}`（SSE）、`GET /__tt/health`、`GET /__tt/file`、静态文件 + SPA fallback。
-- `server/dispatch.rs`：`CommandRegistry` + `register!`/`register_sync!` 宏（命令分发）。
+- `server/config.rs`：CLI + `config.yaml` 合并；`--host/--port/--data-root/--config/--resources/--web-root` 等。
+- `server/router.rs`：路由表——`/api/v1/*`（REST & SSE）、`/api/{*path}` 统一 JSON 404、host resource 路由、静态 React 前端 + SPA fallback。
+- `server/api/`：`/api/v1/*` 薄 HTTP 适配层（见 §6.4）。
 - `server/events.rs`：broadcast → SSE 事件流；`server/stream.rs`：流式 Channel 替代（StreamRegistry/StreamSink）。
 - `server/security.rs`：认证（basic/session cookie）、IP/CIDR 白名单、CSRF 头强制。
-- `server/fs_resources.rs`：`plugin:fs` rid 语义的资源注册表。
+- `server/host_resources.rs`：浏览器可见资源的 HTTP 适配；`server/web_resources.rs`：静态前端资源服务。
 
 这里可以触碰 `axum`、tokio、HTTP 语义、platform API。这里不写业务用例。
 
@@ -194,7 +182,7 @@ crates/rusttavern/src/
 
 维护规则：
 
-- command 不直接构造 repository。
+- HTTP handler 不直接构造 repository，也不直接触碰磁盘。
 - service 不直接构造 concrete adapter。
 - adapter 不调用 application service。
 - `AppState` 只持有长期运行的 service 包、lifecycle handle 和启动期策略快照，不作为全局 service locator 下沉到 application 或 adapter。
@@ -213,6 +201,15 @@ crates/rusttavern/src/
 
 新的 HTTP-free repository 不应再放回 host infrastructure。
 
+### 6.4 Thin HTTP adapter（`server/api/`）
+
+`crates/rusttavern/src/server/api/` 是严格的薄 HTTP 适配层：
+
+- 只做提取器解析、鉴权、调用 `tt-application` 服务、映射 `ApiError` 与 JSON/SSE 响应。
+- **非测试代码 0 处直接 `std::fs` / `tokio::fs` IO**（`scripts/check-rust-crate-boundaries.mjs` 守卫，`--strict-api-io` 可升级为硬失败）；所有磁盘读写经 `tt-application` service + `tt-ports` + `tt-adapter-*`。
+- `AppState` 与 `ServerState` 均不向 HTTP handler 暴露 `data_root` 或 `HostHandles`。
+- 从 handler 抽出的应用服务与存储端口包括：`BackupStore` / `FileBackupStore` / `BackupService`、`PiExtensionStore` / `FilePiExtensionStore` / `PiExtensionService`、`ConnectionProfileService`、`cherry_import`、`chat_api_helpers`、`interactive_cards`、`prompt_assembly/{inspect,breakdown}`。
+
 ## 7. Adapter 边界
 
 adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 adapter crate 应当对应一个清晰的 bounded context 或一组稳定变化原因。
@@ -221,24 +218,21 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 
 - `tt-adapter-storage-core` 只承载基础 data root 能力和较底层的文件系统 helper。它不是“所有文件仓储”的新大桶。
 - `tt-adapter-storage-userdata` 承载长期用户数据仓储，例如角色卡、世界书、Agent workspace/profile、Skill package。它关心 data root / user data 语义，而不是泛泛的“文件”。
-- `tt-adapter-extension` 承载 third-party extension 发现、安装、版本检查、更新、分支查询/切换、删除与移动，以及 Git transport、repository 与 worktree 物化边界。扩展仓库不是普通 user data JSON。
 - `tt-adapter-media` 承载浏览器可见的 avatar/background/user media 资源契约。
 - `tt-adapter-provider-http` 和 `tt-adapter-tokenization` 可以复用 `tt-adapter-http`，但 provider 规则不能下沉到通用 HTTP helper。
-- `tt-adapter-sync` 与 `tt-adapter-archive` 是独立运行时/执行器边界，host glue 仍留在 host。
 
 如果一个新 adapter 只是为了两个调用点提前抽象，先不要建 crate。等它有明确 bounded context、独立依赖成本或稳定变化原因时再拆。
 
-## 8. Presentation 边界
+## 8. HTTP API 边界（`server/api/`）
 
-`presentation` 是前端可调用的 command 与 HTTP 分发边界。
+`server/api/` 是 `/api/v1` REST & SSE 的唯一 HTTP 分发边界（旧 `presentation` command 层与旧 invoke 通道已删除）。
 
 规则：
 
-- command 注册集中在 `presentation/commands/registry.rs`，由 `register!`/`register_sync!` 宏生成分发表；命令不带 `#[tauri::command]` 属性。
-- command 做参数解析、policy gate、错误映射和 service 调用，不写复杂业务流程。
-- 分发入口是 `POST /__tt/invoke/{command}`；stream/事件走 `GET /__tt/stream/{stream_id}`、`GET /__tt/events`（SSE）。
-- 对上游兼容的 `/api/*` 行为主要由前端 route shim 维持，Rust command 名不是第三方稳定 API。
-- 浏览器子资源必须通过真实可加载的 URL/Response 语义提供（`GET /__tt/file`、host resource 路由），不用 IPC/base64 假装资源加载。
+- 路由表集中在 `server/api/mod.rs` 的 `routes()`，由契约测试与 `docs/api/v1.md` 对齐。
+- handler 只做参数/提取器解析、鉴权、policy gate、错误映射与 service 调用，不写业务流程，不做磁盘 IO。
+- 生成流走 `GET /api/v1/stream/{generation_id}`，跨端事件走 `GET /api/v1/events`（SSE，支持 `Last-Event-ID` / `since_revision` 重放与 `resync`）。
+- 浏览器子资源通过真实可加载的 URL/Response 语义提供（host resource 路由），不用 IPC/base64 假装资源加载。
 
 ## 9. 代码落点决策表
 
@@ -248,17 +242,14 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 | 新跨 crate payload/event/DTO | `tt-contracts` | 只放契约，不放 service |
 | 新 repository/gateway/runtime trait | `tt-ports` | trait 面向 application；具体实现不在这里 |
 | 新用例、业务编排、job coordinator | `tt-application` | 依赖 port，不依赖 adapter |
-| 新 command | `rusttavern/src/presentation/commands`（经 `register!`/`register_sync!` 注册） | 调 service，不直接操作仓储细节 |
+| 新 `/api/v1` handler | `rusttavern/src/server/api` | 薄 HTTP 适配，调 service，不直接操作仓储或磁盘 |
 | 新 service/adapter 装配 | `rusttavern/src/app/composition` | 显式构造，避免 DI 容器或自动注册魔法 |
 | 需要 HTTP server / platform API | `rusttavern/src/server`、`app` 或 `infrastructure` | 不下沉到 adapter |
 | data root/default-user 的基础文件仓储 | `tt-adapter-storage-core` | chat/settings/user/theme/secret 等基础存储 |
 | 角色卡、世界书、Agent workspace/profile、Skill package | `tt-adapter-storage-userdata` | skill 是 local package store，不是普通 JSON repo |
-| 第三方扩展安装、更新、发现 | `tt-adapter-extension` | 不归入 storage-userdata |
 | avatar/background/user media/host resource 文件读取 | `tt-adapter-media` | 保持浏览器资源契约 |
 | LLM/SD/Translate/TTS/provider metadata HTTP | `tt-adapter-provider-http` | 复用 `tt-adapter-http` |
 | 通用 HTTP pool/profile/helper | `tt-adapter-http` | 不放 provider 业务规则 |
-| LAN/TT Sync runtime | `tt-adapter-sync` | 事件适配器留 host composition |
-| Data Archive import/export executor | `tt-adapter-archive` | 浏览器下载兜底在 host composition |
 
 ## 10. 添加后端能力的最小流程
 
@@ -272,9 +263,9 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 6. 在 `tt-application` 写 service/use case。
 7. 在合适的 `tt-adapter-*` 写 concrete implementation。
 8. 在 `rusttavern/src/app/composition` 装配。
-9. 在 `rusttavern/src/presentation` 增加 command（经 `register!`/`register_sync!` 注册）。
-10. 在前端 route 或 Host ABI 层接入。
-11. 更新相关文档和 guard/test。
+9. 在 `rusttavern/src/server/api` 增加薄 HTTP handler，并在 `routes()` 注册。
+10. 在 `web/`（或原生客户端）接入，必要时导出 ts-rs 类型。
+11. 更新 `docs/api/v1.md`、契约测试与 guard。
 
 如果一个新抽象只有一个实现，先不要加。Rust 项目里显式构造通常比通用 DI、factory、inventory/linkme 更容易维护。
 
@@ -291,7 +282,7 @@ adapter 是外层细节，但不是可以任意堆放的 common bucket。一个 
 - `OpenAI Settings`
 - `TextGen Settings`
 
-RustTavern 私有状态放在 `_tauritavern` 下，例如 agent workspace、agent profiles、skills、prompt cache、legacy extension source metadata、LLM connections。
+RustTavern 私有状态放在 `_tauritavern` 下，例如 agent workspace、agent profiles、skills、prompt cache、pi-extensions、LLM connections。
 
 权威代码入口：
 
@@ -309,13 +300,9 @@ RustTavern 私有状态放在 `_tauritavern` 下，例如 agent workspace、agen
 | 前端集成结构 | `docs/architecture/FrontendGuide.md` |
 | 扩展作者 API | `docs/api/README.md` |
 | Chat payload（完整历史、原子提交、只读分页） | `docs/contracts/ChatPayload.md` |
-| Third-party extension 资源和发现 | `docs/state/ThirdPartyExtensions.md` |
 | 媒体 Range / browser resource contract | `docs/contracts/MediaAssetContract.md` |
 | Logging / Dev observability | `docs/state/LoggingObservability.md` |
 | Native provider API formats | `docs/state/NativeApiFormats.md` |
-| Sync | `docs/state/Sync.md` |
-| Agent 总览 | `docs/architecture/agent/AgentArchitecture.md` |
-| Agent 细节 | `docs/architecture/agent/README.md` |
 
 ## 13. 验证
 
@@ -346,10 +333,9 @@ pnpm run test:contracts
 - 不要把 Clean Architecture 理解成“多建几层目录”。真正的边界是依赖方向和变化原因。
 - 不要把 repository trait 放回 `tt-domain`。
 - 不要让 `tt-application` 依赖 concrete adapter。
-- 不要让 adapter 依赖 `rusttavern`、`AppState` 或 presentation command。
+- 不要让 adapter 依赖 `rusttavern` 或 `AppState`。
+- 不要在 `server/api/` handler 里直接写 `std::fs` / `tokio::fs` 或业务流程。
 - 不要把 HTTP-free 文件仓储塞回 host infrastructure。
 - 不要把 `tt-adapter-storage-core` 变成新的 common 大桶。
-- 不要为了两个 ZIP 调用提前抽一个泛化 `common-archive` crate；等第三个真实 bounded context 出现再说。
-- 不要把 Rust command 名当作扩展公共 API。
 - 不要用 IPC/base64 替代浏览器原生子资源语义。
 - 不要静默降级上游契约。字段无法保真、provider metadata 无法表达、目录状态不可恢复时，应显式失败。
