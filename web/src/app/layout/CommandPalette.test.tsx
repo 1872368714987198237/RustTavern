@@ -77,7 +77,8 @@ describe('CommandPalette', () => {
     let dialog = await screen.findByRole('dialog', { name: '命令面板' });
     expect(within(dialog).getByRole('combobox', { name: '搜索命令和操作' })).toHaveFocus();
     expect(within(dialog).getAllByRole('option').length).toBeGreaterThanOrEqual(5);
-    expect(within(dialog).getByRole('option', { name: /打开旧版界面/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole('option', { name: /切换状态栏脚本/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('option', { name: /打开旧版界面/ })).not.toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '命令面板' })).not.toBeInTheDocument();
 
