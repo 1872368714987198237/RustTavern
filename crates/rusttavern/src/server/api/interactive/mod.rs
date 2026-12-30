@@ -42,8 +42,6 @@ pub(crate) use state_ops::{
     persist_error, persist_interactive_state, publish_state_updated, publish_widget_event,
     query_locator,
 };
-#[cfg(test)]
-use state_ops::extensions_from_metadata;
 
 /// `POST /api/v1/dice/roll`
 pub async fn dice_roll(

@@ -43,6 +43,8 @@ use super::interactive;
 #[cfg(test)]
 use host_bridge::{HostPiToolExecutor, pending_widget_event_ids, resolve_enabled_tools};
 #[cfg(test)]
+use tt_application::services::generation::ToolExecutor;
+#[cfg(test)]
 use start::{is_first_reply, user_message_content, validate_request};
 
 fn normal_operation() -> String {
