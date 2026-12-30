@@ -47,6 +47,48 @@ impl FileQuickReplyRepository {
 
 #[async_trait]
 impl QuickReplyRepository for FileQuickReplyRepository {
+    async fn list_quick_reply_sets(&self) -> Result<Vec<(String, String)>, DomainError> {
+        let mut entries = match fs::read_dir(&self.quick_replies_dir).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(DomainError::InternalError(format!(
+                    "Failed to read Quick Replies directory: {error}"
+                )));
+            }
+        };
+        let mut items = Vec::new();
+        while let Some(entry) = entries.next_entry().await.map_err(|error| {
+            DomainError::InternalError(format!("Failed to read Quick Replies directory entry: {error}"))
+        })? {
+            let path = entry.path();
+            let is_json = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
+            if !path.is_file() || !is_json {
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let raw = fs::read_to_string(&path).await.map_err(|error| {
+                DomainError::InternalError(format!("Failed to read Quick Reply set {stem}: {error}"))
+            })?;
+            items.push((stem, raw));
+        }
+        Ok(items)
+    }
+
+    async fn quick_reply_set_exists(&self, name: &str) -> Result<bool, DomainError> {
+        let file_path = self.get_quick_reply_path(name)?;
+        fs::try_exists(&file_path).await.map_err(|error| {
+            DomainError::InternalError(format!("Failed to inspect Quick Reply set {name}: {error}"))
+        })
+    }
+
     async fn save_quick_reply_set(&self, set: &QuickReplySet) -> Result<(), DomainError> {
         self.ensure_directory_exists().await?;
         let file_path = self.get_quick_reply_path(&set.name)?;

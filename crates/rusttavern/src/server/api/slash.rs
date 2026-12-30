@@ -292,7 +292,6 @@ pub(crate) mod tests {
 
     use crate::app::context::AppContext;
     use crate::app::events::EventBus;
-    use crate::app::host_handles::HostHandles;
     use crate::app::StartupProfile;
     use crate::infrastructure::assets::ResourceRoots;
     use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
@@ -324,7 +323,6 @@ pub(crate) mod tests {
             streams: StreamRegistry::new(),
             shutdown: tokio::sync::watch::channel(false).0,
             web_root: PathBuf::new(),
-            data_root: PathBuf::new(),
         })
     }
 
@@ -349,11 +347,8 @@ pub(crate) mod tests {
             resources: Arc::clone(&resources),
         });
         let streams = StreamRegistry::new();
-        let host_handles = HostHandles {
-            data_root: runtime_paths.data_root.clone(),
-        };
         let state = Arc::new(
-            AppState::new(app_context, runtime_paths, startup_profile, host_handles)
+            AppState::new(app_context, runtime_paths, startup_profile)
                 .await
                 .expect("app state"),
         );
@@ -366,7 +361,6 @@ pub(crate) mod tests {
             streams,
             shutdown: tokio::sync::watch::channel(false).0,
             web_root: root.clone(),
-            data_root: root.join("data"),
         });
         (server, state, root)
     }

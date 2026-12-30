@@ -35,8 +35,6 @@ pub struct ServerState {
     /// terminate their connections so `axum::serve` can finish draining.
     pub shutdown: tokio::sync::watch::Sender<bool>,
     pub web_root: PathBuf,
-    /// Canonical data root used by API handlers that store data alongside user files.
-    pub data_root: PathBuf,
 }
 
 /// Holds the AppState once backend initialization completes. Requests arriving
@@ -804,7 +802,6 @@ mod tests {
             streams: crate::server::stream::StreamRegistry::new(),
             shutdown: tokio::sync::watch::channel(false).0,
             web_root,
-            data_root: PathBuf::new(),
         })
     }
 

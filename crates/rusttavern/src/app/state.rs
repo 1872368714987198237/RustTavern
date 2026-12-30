@@ -4,13 +4,11 @@ use std::sync::atomic::AtomicU64;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::context::AppContext;
-use crate::app::host_handles::HostHandles;
 use crate::infrastructure::paths::RuntimePaths;
 use crate::server::api::sync_events::{RESOURCE_EVENT_CAPACITY, ResourceChangeEvent};
 use tt_application::services::avatar_service::AvatarService;
 use tt_application::services::backup_service::BackupService;
 use tt_application::services::character_service::CharacterService;
-use tt_application::services::chat_completion_service::ChatCompletionService;
 use tt_application::services::chat_history_coordinator::ChatHistoryCoordinator;
 use tt_application::services::chat_payload_commit_service::ChatPayloadCommitService;
 use tt_application::services::chat_service::ChatService;
@@ -23,7 +21,6 @@ use tt_application::services::pi_extension_service::PiExtensionService;
 use tt_application::services::preset_service::PresetService;
 use tt_application::services::regex_service::RegexService;
 use tt_application::services::quick_reply_service::QuickReplyService;
-use tt_application::services::secret_service::SecretService;
 use tt_application::services::settings_service::SettingsService;
 use tt_application::services::slash_command::SlashCommandService;
 use tt_application::services::tokenization_service::TokenizationService;
@@ -35,8 +32,6 @@ use super::{StartupProfile, composition};
 pub struct AppState {
     pub(crate) services: AppServices,
     pub(crate) lifecycle: AppLifecycle,
-    /// Host-bound handles used by API routes.
-    pub(crate) host: HostHandles,
     /// Committed resource changes for multi-client invalidation.
     pub(crate) resource_events: tokio::sync::broadcast::Sender<ResourceChangeEvent>,
     /// Ring buffer of the newest resource changes for resumable sync replay.
@@ -59,14 +54,11 @@ impl AppLifecycle {
 
 pub(crate) struct AppServices {
     pub(crate) avatar_service: Arc<AvatarService>,
-    #[allow(dead_code)]
     pub(crate) backup_service: Arc<BackupService>,
     pub(crate) character_service: Arc<CharacterService>,
-    pub(crate) chat_completion_service: Arc<ChatCompletionService>,
     pub(crate) chat_history_coordinator: Arc<ChatHistoryCoordinator>,
     pub(crate) chat_payload_commit_service: Arc<ChatPayloadCommitService>,
     pub(crate) chat_service: Arc<ChatService>,
-    #[allow(dead_code)]
     pub(crate) connection_profile_service: Arc<ConnectionProfileService>,
     pub(crate) content_service: Arc<ContentService>,
     /// The generation state machine behind `/api/v1/generation/*`.
@@ -77,11 +69,9 @@ pub(crate) struct AppServices {
     pub(crate) regex_service: Arc<RegexService>,
     /// Stored message to display HTML: display rules, Markdown, sanitising.
     pub(crate) message_renderer: Arc<MessageRenderer>,
-    #[allow(dead_code)]
     pub(crate) pi_extension_service: Arc<PiExtensionService>,
     pub(crate) preset_service: Arc<PresetService>,
     pub(crate) quick_reply_service: Arc<QuickReplyService>,
-    pub(crate) secret_service: Arc<SecretService>,
     pub(crate) settings_service: Arc<SettingsService>,
     /// Slash commands: `POST /api/v1/slash/execute` and the command catalog.
     pub(crate) slash_command_service: Arc<SlashCommandService>,
@@ -94,7 +84,6 @@ impl AppState {
         app_context: Arc<AppContext>,
         runtime_paths: RuntimePaths,
         startup_profile: StartupProfile,
-        host_handles: HostHandles,
     ) -> Result<Self, DomainError> {
         tracing::info!(
             "Initializing application with data root: {:?}",
@@ -112,7 +101,6 @@ impl AppState {
         Ok(Self {
             services,
             lifecycle: AppLifecycle::new(),
-            host: host_handles,
             resource_events,
             resource_history: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             resource_revision: AtomicU64::new(0),

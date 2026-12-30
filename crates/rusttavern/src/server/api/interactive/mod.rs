@@ -29,8 +29,10 @@ use crate::app::events::EventBus;
 use crate::server::api::{ApiError, app_state, log_api};
 use crate::server::router::ServerState;
 
+pub use tt_application::services::interactive_cards::WidgetCardsResponse;
+#[cfg(test)]
 pub use tt_application::services::interactive_cards::{
-    WidgetCardAction, WidgetCardBadge, WidgetCardRow, WidgetCardsResponse, WidgetStateCard,
+    WidgetCardAction, WidgetCardBadge, WidgetCardRow, WidgetStateCard,
 };
 
 /// Namespace inside `chat_metadata.extensions` holding RustTavern state.

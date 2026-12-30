@@ -830,6 +830,38 @@ impl CharacterRepository for FileCharacterRepository {
         Ok(character)
     }
 
+    async fn import_character_bytes(
+        &self,
+        file_stem: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<Character, DomainError> {
+        static IMPORT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nonce = IMPORT_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let directory = std::env::temp_dir()
+            .join("rusttavern-character-import")
+            .join(format!("{}-{nanos}-{nonce}", std::process::id()));
+        tokio::fs::create_dir_all(&directory).await.map_err(|error| {
+            DomainError::InternalError(format!(
+                "Failed to create character import staging directory: {error}"
+            ))
+        })?;
+        let file_path = directory.join(format!("{file_stem}.{extension}"));
+        let result = async {
+            tokio::fs::write(&file_path, bytes).await.map_err(|error| {
+                DomainError::InternalError(format!("Failed to stage character import: {error}"))
+            })?;
+            self.import_character(&file_path, None).await
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        result
+    }
+
     async fn replace_character(
         &self,
         file_path: &Path,

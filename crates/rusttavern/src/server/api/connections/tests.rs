@@ -9,7 +9,6 @@ use tt_application::errors::ApplicationError;
 use crate::app::AppState;
 use crate::app::StartupProfile;
 use crate::app::context::AppContext;
-use crate::app::host_handles::HostHandles;
 use crate::infrastructure::assets::ResourceRoots;
 use crate::infrastructure::logging::llm_api_logs::LlmApiLogStore;
 use crate::infrastructure::paths::RuntimePaths;
@@ -35,11 +34,8 @@ async fn test_state(label: &str) -> (Arc<AppState>, PathBuf) {
         llm_api_log_store: Arc::clone(&llm_api_log_store),
         resources: Arc::clone(&resources),
     });
-    let host_handles = HostHandles {
-        data_root: runtime_paths.data_root.clone(),
-    };
     let state = Arc::new(
-        AppState::new(app_context, runtime_paths, startup_profile, host_handles)
+        AppState::new(app_context, runtime_paths, startup_profile)
             .await
             .expect("app state"),
     );

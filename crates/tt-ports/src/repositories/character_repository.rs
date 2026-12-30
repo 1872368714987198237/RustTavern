@@ -50,6 +50,14 @@ pub trait CharacterRepository: Send + Sync {
         preserve_file_name: Option<String>,
     ) -> Result<Character, DomainError>;
 
+    /// Import a character from raw PNG/JSON bytes without exposing staging IO to HTTP layers.
+    async fn import_character_bytes(
+        &self,
+        file_stem: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<Character, DomainError>;
+
     /// Replace an existing character while optionally preserving its local primary lorebook.
     async fn replace_character(
         &self,

@@ -207,7 +207,8 @@ impl PiExtensionService {
             };
             self.store.write_code(&record.id, code).await?;
         }
-        self.store.write_registry(&records).await
+        self.store.write_registry(&records).await?;
+        Ok(())
     }
 
     async fn read_registry_locked(&self) -> Result<Vec<PiExtensionRecord>, ApplicationError> {
@@ -360,6 +361,7 @@ impl PiExtensionService {
         }
         self.store.delete_code(id).await?;
         records.remove(index);
-        self.store.write_registry(&records).await
+        self.store.write_registry(&records).await?;
+        Ok(())
     }
 }

@@ -87,6 +87,37 @@ impl CharacterService {
         Ok(CharacterDto::from(character))
     }
 
+    /// Import a character from raw PNG or JSON bytes
+    pub async fn import_character_bytes(
+        &self,
+        file_stem: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<CharacterDto, ApplicationError> {
+        tracing::debug!("Importing character bytes: {file_stem}.{extension}");
+        let mut character = self
+            .repository
+            .import_character_bytes(file_stem, extension, bytes)
+            .await?;
+
+        if let Err(error) = self
+            .try_auto_import_embedded_world_info(&mut character)
+            .await
+        {
+            let rollback_name = character.get_file_name();
+            if let Err(rollback_error) = self.repository.delete(&rollback_name, false).await {
+                return Err(ApplicationError::InternalError(format!(
+                    "Failed to rollback imported character {} after embedded world info import error ({}): {}",
+                    rollback_name, error, rollback_error
+                )));
+            }
+
+            return Err(error.into());
+        }
+
+        Ok(CharacterDto::from(character))
+    }
+
     /// Replace a stored character while preserving its local primary lorebook binding.
     pub async fn replace_character(
         &self,

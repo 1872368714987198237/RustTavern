@@ -13,10 +13,14 @@ use axum::http::HeaderMap;
 use serde_json::Value;
 
 pub use tt_application::services::connection_profile_service::{
-    ActiveConnectionSummary, ConnectionModelsRequest, ConnectionModelsResponse, ConnectionProfile,
+    ConnectionModelsRequest, ConnectionModelsResponse, ConnectionProfile,
     ConnectionProfileResponse, ConnectionProfileUpsertRequest, ConnectionsOverviewResponse,
     QuickSwitchRequest, SecretCreateRequest, SecretCreateResponse, SecretDeleteResponse,
-    SecretSummary, SecretsListQuery, SecretsListResponse,
+    SecretsListQuery, SecretsListResponse,
+};
+#[cfg(test)]
+pub use tt_application::services::connection_profile_service::{
+    ActiveConnectionSummary, SecretSummary,
 };
 
 use super::regex::body_error;

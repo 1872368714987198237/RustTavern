@@ -26,13 +26,17 @@ use tt_domain::models::regex_script::{RegexPlacement, RegexTarget};
 use tt_domain::models::world_info_entry::EntryRole;
 
 pub use tt_application::services::prompt_assembly::breakdown::{
-    MessageKey, PromptTokenBreakdown, TokenBucket, compute_breakdown, message_key, token_bucket,
+    MessageKey, PromptTokenBreakdown, compute_breakdown, message_key,
 };
+#[cfg(test)]
+pub use tt_application::services::prompt_assembly::breakdown::{TokenBucket, token_bucket};
 pub use tt_application::services::prompt_assembly::inspect::{
-    MacroEffectInspect, PresetEntryInspector, PromptOverride, RecordingMacroExpander, RegexEffectInspect, WorldInfoEntryInspector,
-    build_wire_payload_preview, effective_prompt_overrides, inspect_preset_entries, inspect_world_info, regex_placement_label,
-    truncate_preview,
+    MacroEffectInspect, PresetEntryInspector, RecordingMacroExpander, RegexEffectInspect,
+    WorldInfoEntryInspector, build_wire_payload_preview, effective_prompt_overrides,
+    inspect_preset_entries, inspect_world_info, regex_placement_label, truncate_preview,
 };
+#[cfg(test)]
+pub use tt_application::services::prompt_assembly::inspect::PromptOverride;
 
 use super::regex::{ChatScope, Resolved, body_error, resolve};
 use super::worldinfo_activation::activation;

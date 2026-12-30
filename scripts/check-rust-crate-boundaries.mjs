@@ -606,13 +606,15 @@ function isExcludedRustTestFile(relPath) {
 async function collectSoftTelemetry({ strictApiIo, violations }) {
     const messages = [];
 
-    // 1. Thin-handler telemetry for server/api/*.rs.
+    // 1. Thin-handler telemetry & direct FS IO guardrail for server/api/**/*.rs (excluding tests & bindings.rs).
     let apiFiles = [];
     try {
-        const entries = await fs.readdir(API_DIR, { withFileTypes: true });
-        apiFiles = entries
-            .filter((entry) => entry.isFile() && entry.name.endsWith('.rs'))
-            .map((entry) => path.join(API_DIR, entry.name));
+        apiFiles = (await listFiles(API_DIR)).filter((file) => {
+            if (!file.endsWith('.rs')) return false;
+            const rel = toPosixPath(path.relative(REPO_ROOT, file));
+            if (isExcludedRustTestFile(rel)) return false;
+            return path.posix.basename(rel) !== 'bindings.rs';
+        });
     } catch (error) {
         if (error.code !== 'ENOENT') {
             throw error;
@@ -643,7 +645,7 @@ async function collectSoftTelemetry({ strictApiIo, violations }) {
         if (fsIoCount > 0) {
             const detail = `direct std::fs::/tokio::fs:: usage outside #[cfg(test)]: ${fsIoCount} occurrence(s)`;
             if (strictApiIo) {
-                violations.push(`${relPath}: ${detail} (--strict-api-io)`);
+                violations.push(`${relPath}: ${detail}`);
             } else {
                 messages.push(`[soft-warning] ${relPath}: ${detail}; move disk IO into tt-application + tt-ports`);
             }
@@ -686,7 +688,7 @@ async function collectSoftTelemetry({ strictApiIo, violations }) {
 async function main() {
     const args = new Set(process.argv.slice(2));
     const sourceOnly = args.has('--source-only');
-    const strictApiIo = args.has('--strict-api-io');
+    const strictApiIo = !args.has('--allow-api-io');
 
     let metadata = null;
     let cargoAvailable = true;

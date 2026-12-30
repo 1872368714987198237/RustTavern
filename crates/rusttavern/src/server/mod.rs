@@ -18,7 +18,6 @@ use clap::Parser;
 
 use crate::app::context::AppContext;
 use crate::app::events::EventBus;
-use crate::app::host_handles::HostHandles;
 use crate::app::{StartupProfile, spawn_initialization};
 use crate::infrastructure::logging::{devtools, llm_api_logs, tracing_runtime};
 use crate::server::config::{CliOverrides, ServerConfig};
@@ -182,7 +181,6 @@ async fn run_server(
 
     // 5. Managed handles shared with API routes and composition.
     let streams = crate::server::stream::StreamRegistry::new();
-    let canonical_data_root = canonical_data_root(&runtime_paths.data_root);
 
     let app_context = Arc::new(AppContext {
         http_client_pool,
@@ -190,15 +188,10 @@ async fn run_server(
         resources: web_resources.resources.clone(),
     });
 
-    let host_handles = HostHandles {
-        data_root: canonical_data_root.clone(),
-    };
-
     // 6. AppState initialization (async; API routes wait on the slot).
     let app_state_slot = AppStateSlot::new();
     spawn_initialization(
         app_context,
-        host_handles,
         app_state_slot.clone(),
         runtime_paths,
         startup_profile,
@@ -220,7 +213,6 @@ async fn run_server(
         streams,
         shutdown: shutdown_tx.clone(),
         web_root: config.web_root.clone(),
-        data_root: canonical_data_root,
     });
 
     let listener = tokio::net::TcpListener::bind((config.host.as_str(), config.port))
@@ -313,12 +305,6 @@ async fn announce_graceful_exit(
     events.publish(crate::app::events::GRACEFUL_EXIT_EVENT, ());
     tokio::time::sleep(grace).await;
     let _ = shutdown_tx.send(true);
-}
-
-/// Canonicalize the data root for path validation; falls back to the raw path
-/// when canonicalization fails (the directory is created later at startup).
-fn canonical_data_root(data_root: &std::path::Path) -> std::path::PathBuf {
-    std::fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_path_buf())
 }
 
 fn open_browser(config: &ServerConfig) {

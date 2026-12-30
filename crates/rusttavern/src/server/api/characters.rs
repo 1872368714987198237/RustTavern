@@ -18,7 +18,7 @@ use serde_json::Value;
 use ts_rs::TS;
 use tt_application::dto::character_dto::{
     CharacterDto, CreateCharacterDto, DeleteCharacterDto, ExportCharacterContentDto,
-    ImportCharacterDto, UpdateCharacterDto,
+    UpdateCharacterDto,
 };
 use tt_application::dto::chat_dto::ChatSearchResultDto;
 use tt_domain::models::filename::sanitize_filename;
@@ -186,39 +186,13 @@ pub async fn import(
     let Json(request) = payload.map_err(body_error)?;
     let state = app_state(&server).await?;
     let (extension, bytes) = resolve_import_payload(&request)?;
-
-    let directory = std::env::temp_dir()
-        .join("rusttavern-character-import")
-        .join(uuid::Uuid::new_v4().simple().to_string());
-    tokio::fs::create_dir_all(&directory).await.map_err(|error| {
-        ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            format!("Failed to create character import staging directory: {error}"),
-        )
-    })?;
-    let file_path = directory.join(format!("{}.{extension}", import_file_stem(request.file_name.as_deref())));
-    let result = async {
-        tokio::fs::write(&file_path, &bytes).await.map_err(|error| {
-            ApiError::new(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                format!("Failed to stage character import: {error}"),
-            )
-        })?;
-        state
-            .services
-            .character_service
-            .import_character(ImportCharacterDto {
-                file_path: file_path.to_string_lossy().into_owned(),
-                preserve_file_name: None,
-            })
-            .await
-            .map_err(|error| ApiError::from(error).with_context("Failed to import character"))
-    }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&directory).await;
-    let character = result?;
+    let stem = import_file_stem(request.file_name.as_deref());
+    let character = state
+        .services
+        .character_service
+        .import_character_bytes(&stem, extension, &bytes)
+        .await
+        .map_err(|error| ApiError::from(error).with_context("Failed to import character"))?;
     sync_events::publish_resource_changed(&state, &headers, "character", "created", Some(&character.name));
     Ok(Json(character))
 }

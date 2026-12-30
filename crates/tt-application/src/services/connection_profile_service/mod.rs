@@ -547,6 +547,7 @@ impl ConnectionProfileService {
             .read_secret_state()
             .await
             .map_err(|error| with_context(error, "Failed to read secrets"))?;
+        let expose = self.secret_service.read_settings().allow_keys_exposure;
         let items = state_dto
             .states
             .get(key)
@@ -558,7 +559,11 @@ impl ConnectionProfileService {
             .map(|item| SecretSummary {
                 id: item.id,
                 label: item.label,
-                masked_value: mask_secret_value(&item.value),
+                masked_value: if expose {
+                    mask_secret_value(&item.value)
+                } else {
+                    item.value
+                },
                 active: item.active,
             })
             .collect())

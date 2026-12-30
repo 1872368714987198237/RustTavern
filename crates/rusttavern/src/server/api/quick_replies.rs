@@ -14,7 +14,6 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
-use tt_domain::models::filename::sanitize_filename;
 
 use super::regex::body_error;
 use crate::server::api::{app_state, log_api, ApiError};
@@ -71,10 +70,6 @@ struct StoredQuickReplySet {
     qr_list: Vec<QuickReplyItemDto>,
 }
 
-fn quick_replies_directory(data_root: &std::path::Path) -> std::path::PathBuf {
-    data_root.join("default-user").join("QuickReplies")
-}
-
 fn validate_quick_reply_name(name: &str) -> Result<String, ApiError> {
     let trimmed = name.trim();
     if trimmed.is_empty()
@@ -128,49 +123,16 @@ fn save_payload(name: &str, request: &SaveQuickReplySetRequest) -> Result<Value,
 /// `GET /api/v1/quick-replies`
 pub async fn list(State(server): State<Arc<ServerState>>) -> Result<Json<QuickRepliesListResponse>, ApiError> {
     log_api("list_quick_replies");
-    let _state = app_state(&server).await?;
-    let directory = quick_replies_directory(&server.data_root);
-    let mut entries = match tokio::fs::read_dir(&directory).await {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Json(QuickRepliesListResponse { sets: Vec::new() }));
-        }
-        Err(error) => {
-            return Err(ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                format!("Failed to read Quick Replies directory: {error}"),
-            ));
-        }
-    };
-    let mut sets = Vec::new();
-    while let Some(entry) = entries.next_entry().await.map_err(|error| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            format!("Failed to read Quick Replies directory entry: {error}"),
-        )
-    })? {
-        let path = entry.path();
-        let is_json = path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
-        if !path.is_file() || !is_json {
-            continue;
-        }
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default();
-        let raw = tokio::fs::read_to_string(&path).await.map_err(|error| {
-            ApiError::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                format!("Failed to read Quick Reply set {stem}: {error}"),
-            )
-        })?;
-        sets.push(parse_stored_set(stem, &raw)?);
+    let state = app_state(&server).await?;
+    let raw_sets = state
+        .services
+        .quick_reply_service
+        .list_quick_reply_sets()
+        .await
+        .map_err(|error| ApiError::from(error).with_context("Failed to list Quick Reply sets"))?;
+    let mut sets = Vec::with_capacity(raw_sets.len());
+    for (stem, raw) in raw_sets {
+        sets.push(parse_stored_set(&stem, &raw)?);
     }
     sets.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(Json(QuickRepliesListResponse { sets }))
@@ -216,20 +178,12 @@ pub async fn delete(
     log_api("delete_quick_reply_set");
     let name = validate_quick_reply_name(&name)?;
     let state = app_state(&server).await?;
-    let filename = sanitize_filename(&format!("{name}.json"));
-    if filename.is_empty() {
-        return Err(ApiError::bad_request(format!(
-            "Invalid Quick Reply set name: {name:?}"
-        )));
-    }
-    let path = quick_replies_directory(&server.data_root).join(&filename);
-    let existed = tokio::fs::try_exists(&path).await.map_err(|error| {
-        ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
-            format!("Failed to inspect Quick Reply set {name}: {error}"),
-        )
-    })?;
+    let existed = state
+        .services
+        .quick_reply_service
+        .quick_reply_set_exists(&name)
+        .await
+        .map_err(|error| ApiError::from(error).with_context("Failed to inspect Quick Reply set"))?;
     let target = name.clone();
     state
         .services

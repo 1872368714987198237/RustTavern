@@ -404,7 +404,6 @@ mod tests {
             streams: crate::server::stream::StreamRegistry::new(),
             shutdown: tokio::sync::watch::channel(false).0,
             web_root: PathBuf::new(),
-            data_root: PathBuf::new(),
         })
     }
 

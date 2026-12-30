@@ -11,9 +11,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 pub use tt_application::services::pi_extension_service::{
-    ExtensionsListResponse, MAX_EXTENSION_CODE_BYTES, PiExtensionDeleteResponse,
-    PiExtensionDetail, PiExtensionSummary, PiExtensionToggleRequest, PiExtensionUpsertRequest,
+    ExtensionsListResponse, PiExtensionDeleteResponse, PiExtensionDetail, PiExtensionSummary,
+    PiExtensionToggleRequest, PiExtensionUpsertRequest,
 };
+#[cfg(test)]
+pub use tt_application::services::pi_extension_service::MAX_EXTENSION_CODE_BYTES;
 
 use super::regex::body_error;
 use crate::server::api::{ApiError, app_state, log_api};
@@ -66,12 +68,8 @@ pub async fn get(
 ) -> Result<Json<PiExtensionDetail>, ApiError> {
     log_api("get_extension");
     let state = app_state(&server).await?;
-    state
-        .services
-        .pi_extension_service
-        .get(&id)
-        .await
-        .map(Json)
+    let detail = state.services.pi_extension_service.get(&id).await?;
+    Ok(Json(detail))
 }
 
 /// `PUT /api/v1/extensions/{id}` — update an existing extension.

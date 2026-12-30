@@ -16,6 +16,14 @@ impl QuickReplyService {
         }
     }
 
+    pub async fn list_quick_reply_sets(&self) -> Result<Vec<(String, String)>, ApplicationError> {
+        Ok(self.quick_reply_repository.list_quick_reply_sets().await?)
+    }
+
+    pub async fn quick_reply_set_exists(&self, name: &str) -> Result<bool, ApplicationError> {
+        Ok(self.quick_reply_repository.quick_reply_set_exists(name).await?)
+    }
+
     pub async fn save_quick_reply_set(&self, payload: Value) -> Result<(), ApplicationError> {
         let set = Self::parse_set(payload)?;
         set.validate().map_err(ApplicationError::ValidationError)?;

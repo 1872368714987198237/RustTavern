@@ -11,10 +11,12 @@ use axum::extract::{Path as AxumPath, Query, State, rejection::JsonRejection};
 use axum::http::HeaderMap;
 
 pub use tt_application::services::backup_service::{
-    BackupCreateRequest, BackupDeleteResponse, BackupItem, BackupPreviewMessage,
-    BackupPreviewQuery, BackupPreviewResponse, BackupRestoreRequest, BackupRestoreResponse,
-    BackupsListQuery, BackupsListResponse,
+    BackupCreateRequest, BackupDeleteResponse, BackupItem, BackupPreviewQuery,
+    BackupPreviewResponse, BackupRestoreRequest, BackupRestoreResponse, BackupsListQuery,
+    BackupsListResponse,
 };
+#[cfg(test)]
+pub use tt_application::services::backup_service::BackupPreviewMessage;
 
 use super::regex::body_error;
 use super::sync_events;

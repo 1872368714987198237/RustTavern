@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::app::context::AppContext;
-use crate::app::host_handles::HostHandles;
 use crate::infrastructure::paths::RuntimePaths;
 use crate::server::router::AppStateSlot;
 
@@ -11,7 +10,6 @@ pub(crate) mod context;
 #[cfg(test)]
 mod contract_tests;
 pub(crate) mod events;
-pub(crate) mod host_handles;
 mod startup_profile;
 mod state;
 
@@ -21,7 +19,6 @@ pub use state::AppState;
 
 pub fn spawn_initialization(
     app_context: Arc<AppContext>,
-    host_handles: HostHandles,
     app_state_slot: Arc<AppStateSlot>,
     runtime_paths: RuntimePaths,
     startup_profile: StartupProfile,
@@ -31,7 +28,6 @@ pub fn spawn_initialization(
             app_context,
             runtime_paths,
             startup_profile,
-            host_handles,
         )
         .await
         {
