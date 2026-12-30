@@ -1,82 +1,88 @@
 /*
- * RustTavern design tokens.
+ * RustTavern design tokens — Refined Maoxiang x Tavo Obsidian-Glass.
  *
- * Visual language = 猫箱's chat immersion + Tavo's app structure
- * (docs/frontend/ui-research/): a deep obsidian canvas, frosted-glass surfaces
- * with 1px hairlines, and an electric violet-indigo accent that warms into rose.
- *
- * `@theme static` publishes every token as a `:root` custom property, so Tailwind
- * utilities (`bg-canvas`, `text-fg-muted`, `border-line`, `shadow-float`, …) and
- * the hand-written CSS below read the same values. Change a token here, nowhere else.
+ * Restraint-first palette: deep obsidian charcoal surfaces with 1px hairlines,
+ * warm alabaster light theme, single muted indigo accent, and semantic surface
+ * interaction tokens (no hardcoded `bg-white/5` or neon rainbow gradients).
  */
 
 @theme static {
   /* Canvas & surfaces */
-  --color-canvas: #0b0c10;
-  --color-panel: #11131a;
-  --color-card: #181b24;
-  --color-raised: #222633;
-  --color-glass: rgb(18 20 27 / 55%);
-  --color-glass-strong: rgb(11 12 16 / 78%);
-  --color-glass-bubble: rgb(14 15 21 / 52%);
+  --color-canvas: #0c0d12;
+  --color-panel: #12141b;
+  --color-card: #171a23;
+  --color-raised: #202432;
+  --color-surface: rgb(255 255 255 / 4%);
+  --color-surface-hover: rgb(255 255 255 / 7%);
+  --color-surface-active: rgb(255 255 255 / 11%);
+  --color-input: rgb(255 255 255 / 4.5%);
+  --color-glass: rgb(20 22 30 / 68%);
+  --color-glass-strong: rgb(14 16 22 / 86%);
+  --color-glass-bubble: rgb(18 20 28 / 78%);
+  --color-bubble-user: rgb(56 51 114 / 84%);
+  --color-bubble-user-border: rgb(138 124 250 / 28%);
   --color-line: rgb(255 255 255 / 8%);
-  --color-line-strong: rgb(255 255 255 / 16%);
+  --color-line-strong: rgb(255 255 255 / 15%);
+  --color-scrim: rgb(5 6 10 / 62%);
+  --color-handle: rgb(255 255 255 / 22%);
 
   /* Text */
-  --color-fg: #f3f4f8;
-  --color-fg-muted: #a3a9b8;
-  --color-fg-faint: #6c7383;
-  --color-fg-inverse: #0b0c10;
+  --color-fg: #f2f3f7;
+  --color-fg-muted: #9da4b5;
+  --color-fg-faint: #6c7386;
+  --color-fg-inverse: #0c0d12;
 
-  /* Accent: electric violet-indigo, warming into rose */
-  --color-accent: #7c5cff;
-  --color-accent-hover: #9078ff;
-  --color-accent-strong: #6746f2;
-  --color-accent-soft: rgb(124 92 255 / 16%);
-  --color-rose: #ff6b9d;
-  --color-rose-soft: rgb(255 107 157 / 16%);
+  /* Accent: restrained twilight indigo; rose reserved for subtle badges */
+  --color-accent: #7463ee;
+  --color-accent-hover: #8778f5;
+  --color-accent-strong: #5f4ee0;
+  --color-accent-soft: rgb(116 99 238 / 15%);
+  --color-rose: #e36a8d;
+  --color-rose-soft: rgb(227 106 141 / 15%);
 
   /* Semantic */
-  --color-success: #3ddc97;
-  --color-success-soft: rgb(61 220 151 / 14%);
-  --color-warning: #ffb648;
-  --color-warning-soft: rgb(255 182 72 / 14%);
-  --color-danger: #ff5c7a;
-  --color-danger-soft: rgb(255 92 122 / 14%);
+  --color-success: #34c98a;
+  --color-success-soft: rgb(52 201 138 / 14%);
+  --color-warning: #eab349;
+  --color-warning-soft: rgb(234 179 73 / 15%);
+  --color-danger: #ee5d76;
+  --color-danger-soft: rgb(238 93 118 / 14%);
 
-  /* Gradients & elevation */
-  --gradient-brand: linear-gradient(135deg, var(--color-accent) 0%, var(--color-rose) 100%);
-  --gradient-accent: linear-gradient(135deg, var(--color-accent) 0%, var(--color-accent-strong) 100%);
-  --shadow-float: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 30%);
-  --shadow-sheet: 0 -12px 40px rgb(0 0 0 / 55%);
-  --shadow-glow: 0 0 0 1px rgb(124 92 255 / 45%), 0 8px 24px rgb(124 92 255 / 35%);
-  --shadow-text: 0 1px 8px rgb(0 0 0 / 60%);
+  /* Elevation & refined accents (no neon halos) */
+  --gradient-brand: linear-gradient(135deg, #7463ee 0%, #5b7cfa 100%);
+  --gradient-accent: linear-gradient(180deg, #7f6ff3 0%, #6655e5 100%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 24%), 0 6px 20px rgb(0 0 0 / 22%);
+  --shadow-float: 0 14px 36px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 26%);
+  --shadow-sheet: 0 -10px 36px rgb(0 0 0 / 52%);
+  --shadow-glow: 0 1px 2px rgb(0 0 0 / 30%), 0 4px 14px rgb(116 99 238 / 28%);
+  --shadow-text: 0 1px 6px rgb(0 0 0 / 55%);
 
   /* Typography: system fonts only (no network fonts on a phone-hosted server) */
   --font-sans:
     'Inter', ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-  --text-brand: 2.5rem;
-  --text-brand--line-height: 1.1;
-  --text-brand--letter-spacing: -0.02em;
+  --text-brand: 1.75rem;
+  --text-brand--line-height: 1.2;
+  --text-brand--letter-spacing: -0.025em;
 
   /* Motion */
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
-  --animate-ken-burns: ken-burns 40s ease-in-out infinite alternate;
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --animate-ken-burns: ken-burns 42s ease-in-out infinite alternate;
 }
 
 /* Tokens that have no Tailwind namespace */
 :root {
   color-scheme: dark;
-  --blur-glass: 20px;
-  --blur-heavy: 32px;
-  --saturate-glass: 160%;
-  --tabbar-h: 3.5rem;
+  accent-color: var(--color-accent);
+  --blur-glass: 18px;
+  --blur-heavy: 28px;
+  --saturate-glass: 145%;
+  --tabbar-h: 3.75rem;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --scrollbar-thumb: rgb(255 255 255 / 14%);
+  --scrollbar-thumb: rgb(255 255 255 / 16%);
   --scrollbar-thumb-hover: rgb(255 255 255 / 28%);
   --z-sticky: 10;
   --z-drawer: 40;
@@ -84,32 +90,49 @@
   --z-toast: 60;
 }
 
-/* Light theme: toggled by `applyTheme()` in shared/model/uiStore.ts. */
+/* Light theme: warm alabaster paper surfaces with crisp contrast. */
 :root[data-theme='light'] {
   color-scheme: light;
   --color-canvas: #f5f6fa;
   --color-panel: #ffffff;
   --color-card: #ffffff;
-  --color-raised: #eef0f6;
-  --color-glass: rgb(255 255 255 / 68%);
-  --color-glass-strong: rgb(255 255 255 / 88%);
-  --color-glass-bubble: rgb(255 255 255 / 74%);
-  --color-line: rgb(15 20 35 / 10%);
-  --color-line-strong: rgb(15 20 35 / 18%);
-  --color-fg: #161a26;
-  --color-fg-muted: #525a6e;
-  --color-fg-faint: #7c8497;
+  --color-raised: #eceef5;
+  --color-surface: rgb(15 20 38 / 3.5%);
+  --color-surface-hover: rgb(15 20 38 / 6.5%);
+  --color-surface-active: rgb(15 20 38 / 10%);
+  --color-input: #ffffff;
+  --color-glass: rgb(255 255 255 / 82%);
+  --color-glass-strong: rgb(255 255 255 / 94%);
+  --color-glass-bubble: rgb(255 255 255 / 92%);
+  --color-bubble-user: #ebe8ff;
+  --color-bubble-user-border: rgb(104 86 226 / 26%);
+  --color-line: rgb(18 24 44 / 9%);
+  --color-line-strong: rgb(18 24 44 / 17%);
+  --color-scrim: rgb(15 18 30 / 38%);
+  --color-handle: rgb(18 24 44 / 20%);
+  --color-fg: #151823;
+  --color-fg-muted: #4f576b;
+  --color-fg-faint: #788196;
   --color-fg-inverse: #ffffff;
-  --color-accent-soft: rgb(124 92 255 / 12%);
-  --color-rose-soft: rgb(255 107 157 / 12%);
-  --color-success-soft: rgb(61 220 151 / 16%);
-  --color-warning-soft: rgb(255 182 72 / 18%);
-  --color-danger-soft: rgb(255 92 122 / 14%);
-  --shadow-float: 0 12px 32px rgb(20 25 45 / 16%), 0 2px 8px rgb(20 25 45 / 10%);
-  --shadow-sheet: 0 -12px 40px rgb(20 25 45 / 18%);
-  --shadow-text: 0 1px 4px rgb(255 255 255 / 55%);
-  --scrollbar-thumb: rgb(15 20 35 / 18%);
-  --scrollbar-thumb-hover: rgb(15 20 35 / 30%);
+  --color-accent: #6351e0;
+  --color-accent-hover: #5340d4;
+  --color-accent-strong: #4634c2;
+  --color-accent-soft: rgb(99 81 224 / 11%);
+  --color-rose: #cc4c73;
+  --color-rose-soft: rgb(204 76 115 / 11%);
+  --color-success: #149661;
+  --color-success-soft: rgb(20 150 97 / 12%);
+  --color-warning: #b7770d;
+  --color-warning-soft: rgb(183 119 13 / 13%);
+  --color-danger: #d43857;
+  --color-danger-soft: rgb(212 56 87 / 11%);
+  --shadow-card: 0 1px 2px rgb(18 24 44 / 5%), 0 6px 18px rgb(18 24 44 / 6%);
+  --shadow-float: 0 12px 30px rgb(18 24 44 / 13%), 0 2px 8px rgb(18 24 44 / 8%);
+  --shadow-sheet: 0 -10px 32px rgb(18 24 44 / 14%);
+  --shadow-glow: 0 2px 10px rgb(99 81 224 / 24%);
+  --shadow-text: 0 1px 2px rgb(255 255 255 / 70%);
+  --scrollbar-thumb: rgb(18 24 44 / 18%);
+  --scrollbar-thumb-hover: rgb(18 24 44 / 32%);
 }
 
 :root[data-theme='light'] .stage-vignette {

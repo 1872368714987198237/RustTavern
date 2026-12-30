@@ -115,7 +115,7 @@ export const PREFS_STORAGE_KEY = 'rusttavern.prefs';
 
 export type Theme = 'dark' | 'light';
 
-const THEME_BG: Record<Theme, string> = { dark: '#0b0c10', light: '#f5f6fa' };
+const THEME_BG: Record<Theme, string> = { dark: '#0c0d12', light: '#f5f6fa' };
 
 /** Applies theme tokens (`data-theme`) and browser chrome colors to `<html>`. */
 export function applyTheme(theme: Theme): void {

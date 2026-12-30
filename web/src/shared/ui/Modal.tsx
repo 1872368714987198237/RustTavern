@@ -23,7 +23,7 @@ export function Modal({ open, onClose, title, description, children, footer, cla
 
   return (
     <div className="fixed inset-0 z-(--z-modal) grid place-items-center p-4" style={overlayStyle}>
-      <div data-state={state} aria-hidden="true" onClick={onClose} className="overlay-scrim absolute inset-0 bg-black/60" />
+      <div data-state={state} aria-hidden="true" onClick={onClose} className="overlay-scrim absolute inset-0 bg-scrim backdrop-blur-[2px]" />
       <div
         ref={panelRef}
         tabIndex={-1}

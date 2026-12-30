@@ -17,24 +17,26 @@ export interface MessageBubbleProps {
   className?: string;
 }
 
-/** 猫箱-style frosted bubble with one flattened corner on the speaker's side. */
+/** Refined Maoxiang-style frosted bubble with crisp contrast in both dark and light themes. */
 export function MessageBubble({ side, name, avatar, tag, children, className }: MessageBubbleProps) {
   const mine = side === 'right';
   return (
-    <div className={cn('flex w-full items-end gap-2', mine ? 'flex-row-reverse' : 'flex-row', className)}>
-      {!mine ? <Avatar src={avatar} name={name ?? '?'} size="sm" className="mb-0.5 ring-1 ring-white/15" /> : null}
-      <div className={cn('flex min-w-0 max-w-[84%] flex-col sm:max-w-[72%]', mine ? 'items-end' : 'items-start')}>
+    <div className={cn('flex w-full items-end gap-2.5', mine ? 'flex-row-reverse' : 'flex-row', className)}>
+      {!mine ? <Avatar src={avatar} name={name ?? '?'} size="sm" className="mb-0.5 ring-1 ring-line-strong" /> : null}
+      <div className={cn('flex min-w-0 max-w-[88%] flex-col sm:max-w-[74%]', mine ? 'items-end' : 'items-start')}>
         {!mine && name ? (
           <div className="mb-1 flex items-center gap-1.5 px-1">
-            <span className="text-xs font-medium text-white/80 [text-shadow:var(--shadow-text)]">{name}</span>
+            <span className="text-xs font-medium text-fg/85 [text-shadow:var(--shadow-text)]">{name}</span>
             {tag ? <Pill size="xs" tone="rose">{tag}</Pill> : null}
           </div>
         ) : null}
         <div
           className={cn(
-            'rounded-2xl border border-line px-3.5 py-2.5 text-[0.9375rem] text-fg backdrop-blur-xl',
-            'shadow-[0_4px_16px_rgb(0_0_0/18%)]',
-            mine ? 'rounded-tr-lg bg-[rgb(78_66_150/55%)]' : 'rounded-tl-lg bg-glass-bubble',
+            'rounded-2xl border px-4 py-3 text-[0.9375rem] leading-relaxed text-fg backdrop-blur-xl',
+            'shadow-[0_2px_12px_rgb(0_0_0/14%)]',
+            mine
+              ? 'rounded-tr-md border-bubble-user-border bg-bubble-user'
+              : 'rounded-tl-md border-line bg-glass-bubble',
           )}
         >
           <div className="mes_text">{children}</div>

@@ -6,15 +6,15 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary: 'bg-accent text-white hover:bg-accent-hover active:bg-accent-strong shadow-glow',
-  secondary: 'bg-white/6 text-fg border border-line hover:bg-white/10',
-  ghost: 'text-fg-muted hover:bg-white/6 hover:text-fg',
-  danger: 'bg-danger-soft text-danger hover:bg-danger/25',
+  secondary: 'bg-surface text-fg border border-line hover:bg-surface-hover active:bg-surface-active',
+  ghost: 'text-fg-muted hover:bg-surface-hover active:bg-surface-active hover:text-fg',
+  danger: 'bg-danger-soft text-danger hover:bg-danger/22 active:bg-danger/28',
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  sm: 'h-9 gap-1.5 px-3.5 text-sm',
-  md: 'h-11 gap-2 px-5 text-sm',
-  lg: 'h-12 gap-2 px-6 text-base',
+  sm: 'min-h-9 sm:min-h-9 h-9 gap-1.5 px-3.5 text-sm',
+  md: 'min-h-11 h-11 gap-2 px-5 text-sm',
+  lg: 'min-h-12 h-12 gap-2 px-6 text-base',
 };
 
 /** Shared with anchors so a link can look exactly like a button. */

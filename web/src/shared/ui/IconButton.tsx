@@ -5,14 +5,14 @@ export type IconButtonSize = 'sm' | 'md';
 export type IconButtonTone = 'glass' | 'ghost' | 'accent';
 
 const SIZE: Record<IconButtonSize, string> = {
-  sm: 'size-9',
+  sm: 'size-10 sm:size-9',
   md: 'size-11',
 };
 
 const TONE: Record<IconButtonTone, string> = {
-  glass: 'glass text-fg hover:bg-white/10',
-  ghost: 'text-fg-muted hover:bg-white/6 hover:text-fg',
-  accent: 'bg-accent-soft text-accent-hover hover:bg-accent/30',
+  glass: 'glass text-fg hover:bg-surface-hover active:bg-surface-active',
+  ghost: 'text-fg-muted hover:bg-surface-hover active:bg-surface-active hover:text-fg',
+  accent: 'bg-accent-soft text-accent-hover hover:bg-accent/25 active:bg-accent/32',
 };
 
 export interface IconButtonProps extends Omit<ComponentProps<'button'>, 'children'> {

@@ -12,7 +12,7 @@ export interface RowContentProps {
 }
 
 const ROW =
-  'flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-white/5';
+  'flex w-full min-h-11 min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-hover active:bg-surface-active';
 
 export function RowContent({ leading, title, description, trailing, titleId, descriptionId }: RowContentProps) {
   return (

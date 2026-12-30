@@ -17,15 +17,17 @@ export function SegmentedNav({
   className?: string;
 }) {
   return (
-    <nav aria-label={label} className={cn('glass inline-flex max-w-full gap-1 overflow-x-auto rounded-full p-1', className)}>
+    <nav aria-label={label} className={cn('inline-flex max-w-full gap-1 overflow-x-auto rounded-full border border-line bg-surface p-1', className)}>
       {items.map((item) => (
         <a
           key={item.href}
           href={item.href}
           aria-current={item.active ? 'page' : undefined}
           className={cn(
-            'inline-flex min-h-9 items-center rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors duration-150',
-            item.active ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:text-fg',
+            'inline-flex min-h-10 sm:min-h-9 items-center rounded-full px-3.5 text-sm font-medium whitespace-nowrap transition-colors duration-150',
+            item.active
+              ? 'bg-card text-fg shadow-card ring-1 ring-line'
+              : 'text-fg-muted hover:text-fg active:bg-surface-hover',
           )}
         >
           {item.label}

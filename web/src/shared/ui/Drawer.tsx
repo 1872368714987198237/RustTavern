@@ -53,7 +53,7 @@ export function Drawer({
 
   return (
     <div className="fixed inset-0 z-(--z-drawer)" style={overlayStyle}>
-      <div data-state={state} aria-hidden="true" onClick={onClose} className="overlay-scrim absolute inset-0 bg-black/60" />
+      <div data-state={state} aria-hidden="true" onClick={onClose} className="overlay-scrim absolute inset-0 bg-scrim backdrop-blur-[2px]" />
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -67,8 +67,8 @@ export function Drawer({
           className,
         )}
       >
-        <div aria-hidden="true" className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-white/20" />
-        <header className="grid shrink-0 grid-cols-[2.25rem_1fr_auto] items-center gap-2 px-3 pt-1 pb-2">
+        <div aria-hidden="true" className="mx-auto mt-2.5 mb-0.5 h-1 w-10 shrink-0 rounded-full bg-handle md:hidden" />
+        <header className="grid shrink-0 grid-cols-[2.5rem_1fr_auto] items-center gap-2 border-b border-line/70 px-3 pt-1.5 pb-2.5">
           <IconButton label="关闭" size="sm" onClick={onClose}>
             <X size={18} aria-hidden="true" />
           </IconButton>
@@ -81,13 +81,13 @@ export function Drawer({
               {saveLabel}
             </Button>
           ) : (
-            <span className="w-9" />
+            <span className="w-10" />
           )}
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
           {children}
         </div>
-        {footer ? <div className="shrink-0 px-3 pt-2 pb-[calc(0.75rem+var(--safe-bottom))]">{footer}</div> : null}
+        {footer ? <div className="shrink-0 border-t border-line/70 px-3 pt-2.5 pb-[calc(0.875rem+var(--safe-bottom))]">{footer}</div> : null}
       </div>
     </div>
   );

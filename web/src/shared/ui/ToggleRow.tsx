@@ -9,7 +9,7 @@ export function SwitchKnob({ checked, className }: { checked: boolean; className
       aria-hidden="true"
       className={cn(
         'relative inline-flex h-6 w-10.5 shrink-0 rounded-full border border-line-strong transition-colors duration-200',
-        checked ? 'bg-accent' : 'bg-white/10',
+        checked ? 'bg-accent border-accent/40' : 'bg-surface-active',
         className,
       )}
     >
@@ -43,7 +43,7 @@ export function ToggleRow({ checked, onCheckedChange, label, ...content }: Toggl
       aria-labelledby={label ? undefined : titleId}
       aria-describedby={content.description ? descriptionId : undefined}
       onClick={() => onCheckedChange(!checked)}
-      className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-white/5"
+      className="flex w-full min-h-12 min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-surface-hover active:bg-surface-active"
     >
       <RowContent {...content} titleId={titleId} descriptionId={descriptionId} trailing={<SwitchKnob checked={checked} />} />
     </button>

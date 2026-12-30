@@ -5,12 +5,12 @@ export type PillTone = 'neutral' | 'accent' | 'rose' | 'success' | 'warning' | '
 export type PillSize = 'xs' | 'sm';
 
 const TONE: Record<PillTone, string> = {
-  neutral: 'bg-white/8 text-fg-muted border border-line',
-  accent: 'bg-accent-soft text-accent-hover',
-  rose: 'bg-rose-soft text-rose',
-  success: 'bg-success-soft text-success',
-  warning: 'bg-warning-soft text-warning',
-  danger: 'bg-danger-soft text-danger',
+  neutral: 'bg-surface text-fg-muted border border-line',
+  accent: 'bg-accent-soft text-accent-hover border border-accent/20',
+  rose: 'bg-rose-soft text-rose border border-rose/20',
+  success: 'bg-success-soft text-success border border-success/20',
+  warning: 'bg-warning-soft text-warning border border-warning/20',
+  danger: 'bg-danger-soft text-danger border border-danger/20',
 };
 
 const SIZE: Record<PillSize, string> = {
