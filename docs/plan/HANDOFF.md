@@ -1,6 +1,6 @@
 # RustTavern 交接与活文档（Living HANDOFF）
 
-> 更新日期：2026-12-30 · 分支：`main` · 状态：**v2.3.0 瘦身与结构化重构全部落地**
+> 更新日期：2026-12-31 · 分支：`main` · 状态：**v2.4.0 全仓深度瘦身、UI/UX 重塑与原生双端模块化全部落地**
 
 ## 1. 一句话目标与现状
 
@@ -8,7 +8,8 @@ RustTavern 是面向多端客户端的高性能 Rust Clean Architecture 服务�
 
 ## 2. 关键架构与环境事实
 
-- **无本机 `cargo`**：本机 Windows PC 不安装本地 `rustc`/`cargo`，所有 Rust 编译、`clippy -D warnings`、`cargo test` 与 `ts-rs` 导出均通过 **`colab-build`** 在 Google Colab Pro VM 增量执行（阶段结束后执行 `colab-build down`）。
+- **无本机 `cargo`**：本机 Windows PC 不安装本地 `rustc`/`cargo`，所有 Rust 编译、`clippy -D warnings`、`cargo test`、Desktop GPUI 与 Android Compose 单元测试均通过 **`scripts/colab-verify.mjs`**（基于官方 `google-colab-cli` Git-Pull 模式，绕过本机 TUN 上传断流）在 Google Colab Pro VM 增量执行（阶段结束后执行 `pnpm run colab:down` 释放算力）。
+- **生产安全性与契约**：非测试路径 **0 处 `.unwrap()`**、**0 处 `unsafe`**；`/api/v1` 86 条路由与 208 个 `ts-rs` 类型零漂移；实时 API 冒烟（`scripts/run-live-smoke.mjs`）115/115 通过。
 - **硬护栏（阻断）与软预警（非阻断）**：
   - `scripts/check-rust-crate-boundaries.mjs`：单向依赖 `rusttavern → tt-application → tt-ports → tt-contracts → tt-domain` + `server/api/` 零直连 `std::fs`/`tokio::fs` IO（硬护栏）；超长文件分层提醒（软预警）。
   - `scripts/check-frontend-guardrails.mjs`：`web/src/` FSD 五层边界 `app → pages → features → entities → shared → generated`、`features` 间零互导、请求只经 `api.ts`、禁止浏览器端 Markdown/正则引擎（硬护栏）；单文件超 250 行提醒（软预警）。
@@ -19,8 +20,8 @@ RustTavern 是面向多端客户端的高性能 Rust Clean Architecture 服务�
 
 - **D1**：彻底剥离旧 ST 前端与 `presentation/` 123 个 `/__tt/invoke` 命令；保留 ST 磁盘格式原位兼容与 `web/` 状态栏运行时。
 - **D2**：清理所有第三方文档镜像与历史会话日志（均留存于 Git 历史），仅维护活文档。
-- **D3**：重点治理 `crates/`（`server/api/` 薄化、`server/router/` 拆分、`tt-application` 与仓储测试按领域拆分）与 `web/` 现代化；`clients/` 保持不动并保证 `/api/v1` 契约零破坏。
-- **D4**：胶水脚本统一为纯 Node.js ESM（`.mjs`）；删除手机时期 `scripts/local-rust-*`；开发验证内循环使用 `colab-build`，CI 已移除全部旧 `rspack`/`src/` 步骤。
+- **D3**：全仓结构化治理覆盖 `crates/`（清理 20 个零引用文件、0 生产 `.unwrap()`、按领域拆分超长模块与 `tests.rs`）、`web/`（猫箱×Tavo 深浅双主题重塑、聊天减噪与移动端深度触控适配，FSD 软预警清零）、`clients/desktop`（`model/`、`api/`、`ui/` 模块化）与 `clients/android`（`model/`、`data/`、`sync/`、`vm/`、`ui/` 子包化），`/api/v1` 契约与既有功能 100% 兼容。
+- **D4**：胶水脚本统一为纯 Node.js ESM（`.mjs`）；`scripts/api-v1-smoke.mjs` 拆分为 `scripts/smoke/*.mjs`；`scripts/check-rust-crate-boundaries.mjs` 支持本机无 `cargo` 静态校验；云端构建采用 `scripts/colab-verify.mjs`（`pnpm run colab:*`）。
 - **D5**：依赖方向与 `server/api/` 零直连 FS IO 为硬护栏，单文件行数为软预警，避免为凑行数制造无意义碎片文件。
 - **D6**：精简 [AGENTS.md](../../AGENTS.md) 并协同使用 `context7`、`rust-security-audit`、`colab-builder`、`modern-web-guidance`、`frontend-craft`、`omp-orchestrator` 等工具链。
 
@@ -39,16 +40,15 @@ RustTavern 是面向多端客户端的高性能 Rust Clean Architecture 服务�
 ## 5. 标准验证命令
 
 ```powershell
-# Rust（经 colab-build 在云端增量执行）
-colab-build run C:\code\RustTavern -- cargo clippy --workspace --all-targets -- -D warnings
-colab-build run C:\code\RustTavern --no-sync -- cargo test --workspace
-colab-build run C:\code\RustTavern --no-sync -- node scripts/check-rust-crate-boundaries.mjs
+# Rust / Desktop / Android（经 colab-verify 在 Colab Pro 云端增量执行）
+pnpm run colab:verify
+node scripts/colab-verify.mjs --cmd "node scripts/check-rust-crate-boundaries.mjs --require-cargo && node scripts/export-ts-bindings.mjs --check && cargo build -p rusttavern && node scripts/run-live-smoke.mjs"
+node scripts/colab-verify.mjs --cmd "cargo test --manifest-path clients/desktop/Cargo.toml --no-fail-fast"
+pnpm run colab:down
 
-# 前端、护栏与契约（本机）
-pnpm --dir web run check
-pnpm run check:frontend
-pnpm run check:logging-boundaries
-pnpm run test:contracts
+# 全量本机校验（FSD + tsc + 372 Vitest + Vite build + 日志/边界 + 14 契约测试）
+pnpm run check
+node scripts/ci/verify-release-version.mjs v2.4.0
 ```
 
 ## 6. 关键 Gotchas

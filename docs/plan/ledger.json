@@ -2,10 +2,10 @@
   "schema": "rusttavern.milestone-ledger.v1",
   "project": "RustTavern",
   "branch": "main",
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "target_release": {
-    "version": "v2.3.0",
-    "status": "release-prep",
+    "version": "v2.4.0",
+    "status": "released",
     "artifact_count": 5,
     "artifacts": [
       {
@@ -188,18 +188,60 @@
           "notes": "tt-application and storage tests split into tests.rs submodules; web/ modernized per modern-web-guidance (CJK IME, field-sizing, native switch, ES2023); soft-constraint size guardrails and colab-build-first workflow documented in AGENTS.md; README, BackendStructure, HANDOFF, and ledger refreshed."
         }
       ]
+    },
+    "phase8_v24_slim_ui_native": {
+      "title": "Full-Repo Deep Slimming, Maoxiang x Tavo UI/UX Redesign, and Native Client Modularization",
+      "status": "done",
+      "version": "v2.4.0",
+      "branch": "main",
+      "updated": "2026-12-31",
+      "completed": "2026-12-31",
+      "items": [
+        {
+          "id": 1,
+          "title": "Remove 20 dead-code files and eliminate all production .unwrap() calls",
+          "status": "done",
+          "surfaces": ["rust"],
+          "notes": "Deleted 20 verified zero-reference legacy files (-1,978 lines) and replaced all 9 remaining production .unwrap() calls with poison-safe / fallible handling (0 prod .unwrap(), 0 unsafe)."
+        },
+        {
+          "id": 2,
+          "title": "Deep Rust module & test splitting plus smoke/CI/Colab driver upgrades",
+          "status": "done",
+          "surfaces": ["rust", "scripts", "ci"],
+          "notes": "Reduced Rust soft warnings from 37 to 10 (0 production files > 1000L); split scripts/api-v1-smoke.mjs into scripts/smoke/*.mjs; added offline Cargo.toml fallback in check-rust-crate-boundaries.mjs, resilient Git-Pull scripts/colab-verify.mjs, and deterministic scripts/run-live-smoke.mjs; fixed release.yml tag verification."
+        },
+        {
+          "id": 3,
+          "title": "Refined Maoxiang x Tavo dual-theme WebUI redesign & mobile touch adaptation",
+          "status": "done",
+          "surfaces": ["react"],
+          "notes": "Authored obsidian-glass dark + warm-paper light semantic tokens across 69 files; added inline character switcher, tiered 3+1 chat quick actions, hover/focus message actions + keyboard shortcuts, jargon-free grouped Settings, responsive Studio Master-Detail WorldInfo editor, URL-synced Characters tabs, and 0 frontend soft warnings."
+        },
+        {
+          "id": 4,
+          "title": "Modularize Desktop GPUI and Android Compose native clients",
+          "status": "done",
+          "surfaces": ["gpui", "android"],
+          "notes": "Split clients/desktop model/api/ui modules (75/75 tests, 0-warning clippy) and organized clients/android into model/, data/, sync/, vm/, ui/ subpackages with split ViewModel/ApiClient/Sheets (Gradle testDebugUnitTest passed on Colab)."
+        }
+      ]
     }
   },
   "metrics": {
     "api_v1_routes": 86,
     "ts_rs_types": 208,
     "rust_tests": {
-      "display": "1,222+",
-      "minimum": 1222
+      "display": "1,216",
+      "minimum": 1216
     },
-    "contract_tests": 620,
-    "vitest_tests": 370,
+    "rust_prod_unwraps": 0,
+    "rust_soft_warnings": 10,
+    "frontend_soft_warnings": 0,
+    "contract_tests": 14,
+    "vitest_tests": 372,
     "gpui_desktop_tests": 75,
+    "android_unit_tests": "passed",
     "live_api_smoke": {
       "passed": 115,
       "total": 115

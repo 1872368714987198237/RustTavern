@@ -27,7 +27,7 @@ export function Avatar({ name, src, size = 'md', className }: AvatarProps) {
   }, [src]);
 
   return (
-    <span className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-brand font-semibold text-white', box, className)}>
+    <span className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-accent font-semibold text-white', box, className)}>
       <span aria-hidden="true">{Array.from(name)[0] ?? '?'}</span>
       {src && !failed ? (
         <img
