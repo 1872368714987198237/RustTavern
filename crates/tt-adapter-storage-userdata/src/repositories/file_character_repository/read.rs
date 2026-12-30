@@ -8,7 +8,7 @@ use tt_domain::errors::DomainError;
 use tt_domain::models::character::Character;
 use tt_domain::models::chat::parse_message_timestamp_value;
 use tt_ports::repositories::character_repository::CharacterChat;
-use tt_ports::repositories::chat_repository::ChatSearchResult;
+use tt_ports::repositories::chat_repository::{ChatRepository, ChatSearchResult};
 
 use crate::png_card_metadata::{read_character_data_from_png, write_character_data_to_png};
 

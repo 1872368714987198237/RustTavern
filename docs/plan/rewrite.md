@@ -324,7 +324,7 @@ web/src/
 
 保留代码上的必要迁移：背景列表迁到 `BackgroundRepository::get_background_list_entries`；`validate_server_path` 迁到 `crates/rusttavern/src/server/paths.rs`；`get_extensions` 改为只列出随前端打包的内置扩展（旧 UI 启动时需要）；`get_group_chat_summary` 保留（旧 UI 的 `/api/chats/group/info` 在用）；模型列表按 `ChatCompletionApiConfig::model_list_transport`（由 `custom_api_format` 决定）分派；可读日志的流解析改按 endpoint path 选方言。
 
-已删除功能的文档移到 `docs/history/removed-features/`。
+已删除功能的历史文档留存于 Git 历史记录。
 
 **旧 UI（过渡期）已知会报错的入口**：Agent System 扩展、同步设置面板、扩展安装 / 更新、图片文件夹、SD / TTS / 翻译面板——对应的命令已不存在；其余（角色、聊天、生成、世界书、预设、正则、连接）照常。
 
@@ -346,8 +346,8 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 
 ### 10.1 现在的状态
 
-- 分支 `dev`。**Phase 2 写到 G 步之前**：A 到 F 六步**已推送，CI 全绿**（F：run 50227542217，提交 `fbdb7ec`；首轮编译和测试的教训记在 `docs/plan/phase2-worklog.md`）。以 `git log --oneline -60` 和 `git status` 为准；工作区干净。`main` 原样未动。
-- **先读 `docs/plan/phase2-worklog.md`**：每一步的提交、文件、端点、本地怎么查、风险、等用户决定的事，都在那里。
+- 分支 `dev`。**Phase 2 写到 G 步之前**：A 到 F 六步**已推送，CI 全绿**（F：run 50227542217，提交 `fbdb7ec`；历史工作日志留存于 Git 历史）。以 `git log --oneline -60` 和 `git status` 为准；工作区干净。`main` 原样未动。
+- 当前最新进展与决策以 `docs/plan/HANDOFF.md` 与 `docs/plan/ledger.json` 为准。
 - G / H / I：12-18 下午用 swarm 并行做过一轮，三个代理都因为 API 的 5 小时用量上限停掉；半成品在 `agent/g`（3,422 行）、`agent/h`（1,669 行）、`agent/i`（6 个测试解 ignore 且 CI 绿，ts-rs 依赖未验证），**都没编译过**。详见 `docs/plan/HANDOFF.md` §5.4、§6。
 - 接下来：电脑上 `cargo clippy` + `cargo test` 全绿 → 合 `agent/i` → G → H → I → Phase 3（React，先给设计确认）。
 - 手机上的仓库在 `~/RustTavern`；给用户看的计划副本在 `~/RustTavern-plan.md`，分析报告在 `~/RustTavern-analysis-report.md`；UI 参考截图在 `~/.ui-research/`（猫箱 5 张、Tavo 4 张）。
@@ -356,7 +356,7 @@ Phase 2 原先的 4 个技术选择、盘点规则时新发现的 3 件事，都
 ### 10.2 开工前按顺序读
 
 1. `AGENTS.md`（规则）
-2. `docs/plan/phase2-worklog.md`（Phase 2 工作日志）
+2. `docs/plan/ledger.json`（里程碑与指标台账）
 3. 本文件 §0（协作规则）、§1（已锁定决定）、§3（正则设计，含 §3.8 存放位置）、§4（Prompt 组装范围）、§5（目标架构）、§9（应为"无待确认"）、§10、§11（Phase 2 设计；§11.5 是用户规则的形状盘点，做 B 步前必读）
 3. 要动哪块，再读 `docs/architecture/BackendStructure.md` 和对应代码；前端才读 `docs/frontend/REACT.md`
 
