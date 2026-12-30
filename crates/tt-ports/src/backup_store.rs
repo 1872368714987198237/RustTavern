@@ -1,8 +1,57 @@
 use std::collections::HashSet;
+use std::path::Path;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tt_domain::errors::DomainError;
+
+/// Validates a backup id: single path component, no traversal, known prefix.
+pub fn validate_backup_id(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Backup id is required");
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+    {
+        return Err("Invalid backup id: path traversal is not allowed");
+    }
+    let path = Path::new(trimmed);
+    if path.components().count() != 1 || path.file_name().and_then(|name| name.to_str()) != Some(trimmed)
+    {
+        return Err("Invalid backup id");
+    }
+    if !(trimmed.starts_with("chat_")
+        || trimmed.starts_with("character_")
+        || trimmed.starts_with("settings_"))
+    {
+        return Err("Invalid backup id prefix");
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validates a single plain file name (no separators or traversal segments).
+pub fn validate_file_name_component(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("File name is required");
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+        || trimmed.contains("..")
+    {
+        return Err("Invalid file name: path traversal is not allowed");
+    }
+    let path = Path::new(trimmed);
+    if path.components().count() != 1 || path.file_name().and_then(|name| name.to_str()) != Some(trimmed)
+    {
+        return Err("Invalid file name");
+    }
+    Ok(trimmed.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupMetaRecord {
@@ -30,11 +79,14 @@ pub struct BackupFileEntry {
 /// Outbound storage port for cold backup snapshots (chat, character card, settings).
 #[async_trait]
 pub trait BackupStore: Send + Sync {
+    async fn ensure_backups_dir(&self) -> Result<(), DomainError>;
     async fn list_entries(&self) -> Result<Vec<BackupFileEntry>, DomainError>;
     async fn list_physical_names(&self) -> Result<HashSet<String>, DomainError>;
     async fn backup_exists(&self, id: &str) -> bool;
     async fn meta_exists(&self, id: &str) -> bool;
     async fn read_backup_bytes(&self, id: &str) -> Result<Vec<u8>, DomainError>;
+    /// Reads a temporary file materialized outside the backups directory (e.g. decoded `.zst`).
+    async fn read_materialized_file(&self, path: &str) -> Result<Vec<u8>, DomainError>;
     async fn read_meta(&self, id: &str) -> Option<BackupMetaRecord>;
     async fn write_backup_bytes(&self, id: &str, bytes: &[u8]) -> Result<(), DomainError>;
     async fn write_meta(&self, meta: &BackupMetaRecord) -> Result<(), DomainError>;
@@ -48,4 +100,9 @@ pub trait BackupStore: Send + Sync {
     ) -> Result<(), DomainError>;
     async fn read_settings_file(&self) -> Result<Vec<u8>, DomainError>;
     async fn write_settings_file_atomic(&self, bytes: &[u8]) -> Result<(), DomainError>;
+    async fn write_settings_target_atomic(
+        &self,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<(), DomainError>;
 }
