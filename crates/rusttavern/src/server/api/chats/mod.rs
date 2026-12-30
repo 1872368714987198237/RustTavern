@@ -157,7 +157,6 @@ pub struct ChatResponse {
 }
 
 /// Request for rolling a chat back to a message checkpoint.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize, Serialize, TS)]
 pub struct CheckpointRequest {
     pub character: String,
@@ -171,7 +170,6 @@ pub struct CheckpointRequest {
 }
 
 /// Result of a checkpoint rollback.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct CheckpointResponse {
     pub restored: bool,
@@ -184,7 +182,6 @@ pub struct CheckpointResponse {
     pub branch_file: Option<String>,
 }
 
-#[allow(dead_code)]
 fn default_true() -> bool {
     true
 }
@@ -258,7 +255,6 @@ pub async fn save(
 /// `keep_until_index`. When `save_branch` is enabled and messages would be
 /// dropped, the full pre-rollback chat is first committed to a unique sibling
 /// `<stem>#branch-<YYYYMMDD-HHMMSS>.jsonl` file.
-#[allow(dead_code)]
 pub async fn checkpoint(
     State(server): State<Arc<ServerState>>,
     headers: HeaderMap,

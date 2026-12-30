@@ -113,8 +113,6 @@ pub async fn get_state(
 }
 
 /// `GET /api/v1/interactive/cards?character=&chat=`
-// Mounted by the Wave 1 router wiring; kept here for the native card API.
-#[allow(dead_code)]
 pub async fn list_cards(
     State(server): State<Arc<ServerState>>,
     Query(query): Query<InteractiveStateQuery>,

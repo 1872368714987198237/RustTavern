@@ -1,17 +1,12 @@
 // Data Transfer Objects
-pub mod background_dto;
-pub mod bootstrap_dto;
 pub mod character_dto;
 pub mod chat_completion_dto;
 pub mod chat_dto;
 pub mod chat_history_dto;
-pub mod dev_observability_dto;
 pub mod group_dto;
 pub mod native_regex_dto;
 pub mod preset_dto;
 pub mod secret_dto;
 pub mod settings_dto;
-pub mod theme_dto;
 pub mod tokenization_dto;
-pub mod user_directory_dto;
 pub mod world_info_dto;

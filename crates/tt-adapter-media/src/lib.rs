@@ -2,8 +2,6 @@ mod host_resources;
 mod persistence;
 mod repositories;
 mod thumbnails;
-mod user_media_store;
 
 pub use host_resources::FilesystemHostResourceStore;
-pub use {repositories::FileAvatarRepository, repositories::FileBackgroundRepository};
-pub use user_media_store::FilesystemUserMediaStore;
+pub use repositories::FileAvatarRepository;

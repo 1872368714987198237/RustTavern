@@ -23,11 +23,6 @@ impl FileBackupStore {
         Self { default_user_dir }
     }
 
-    #[allow(dead_code)]
-    pub fn default_user_dir(&self) -> &PathBuf {
-        &self.default_user_dir
-    }
-
     fn backups_dir(&self) -> PathBuf {
         self.default_user_dir.join("backups")
     }

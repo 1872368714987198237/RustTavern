@@ -16,6 +16,4 @@ pub use {
     repositories::FileQuickReplyRepository,
     repositories::FileSecretRepository,
     repositories::FileSettingsRepository,
-    repositories::FileThemeRepository,
-    repositories::FileUserDirectoryRepository,
 };

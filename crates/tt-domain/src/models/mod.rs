@@ -1,6 +1,5 @@
 // Domain models
 pub mod avatar;
-pub mod background;
 pub mod character;
 pub mod chat;
 pub mod chat_completion_source;
@@ -11,7 +10,6 @@ pub mod quick_reply;
 pub mod regex_script;
 pub mod secret;
 pub mod settings;
-pub mod theme;
 pub mod upstream_failure;
 pub mod user_directory;
 pub mod world_info;

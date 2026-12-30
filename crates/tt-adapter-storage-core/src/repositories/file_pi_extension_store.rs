@@ -23,11 +23,6 @@ impl FilePiExtensionStore {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn data_root(&self) -> &PathBuf {
-        &self.data_root
-    }
-
     fn extensions_dir(&self) -> PathBuf {
         self.data_root.join(METADATA_DIR_NAME).join(STORAGE_DIR_NAME)
     }
