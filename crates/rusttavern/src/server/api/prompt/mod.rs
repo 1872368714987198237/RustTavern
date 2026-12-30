@@ -13,18 +13,18 @@ use ts_rs::TS;
 use tt_application::services::generation::calibration::Calibration;
 use tt_application::services::prompt_assembly::AssembledPrompt;
 
+pub use tt_application::services::prompt_assembly::breakdown::PromptTokenBreakdown;
+#[cfg(test)]
 pub use tt_application::services::prompt_assembly::breakdown::{
-    MessageKey, PromptTokenBreakdown, compute_breakdown, message_key,
+    MessageKey, TokenBucket, compute_breakdown, message_key, token_bucket,
 };
-#[cfg(test)]
-pub use tt_application::services::prompt_assembly::breakdown::{TokenBucket, token_bucket};
 pub use tt_application::services::prompt_assembly::inspect::{
-    MacroEffectInspect, PresetEntryInspector, RecordingMacroExpander, RegexEffectInspect,
-    WorldInfoEntryInspector, build_wire_payload_preview, effective_prompt_overrides,
-    inspect_preset_entries, inspect_world_info, regex_placement_label, truncate_preview,
+    MacroEffectInspect, PresetEntryInspector, RegexEffectInspect, WorldInfoEntryInspector,
 };
 #[cfg(test)]
-pub use tt_application::services::prompt_assembly::inspect::PromptOverride;
+pub use tt_application::services::prompt_assembly::inspect::{
+    PromptOverride, effective_prompt_overrides,
+};
 
 use super::regex::{ChatScope, body_error};
 use crate::server::api::{app_state, log_api, ApiError};

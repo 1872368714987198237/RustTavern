@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 use tt_application::services::generation::calibration::Calibration;
-use tt_application::services::generation::{GenerationStatus, Operation, ToolCallOutcome};
+use tt_application::services::generation::{
+    AutoRetryConfig, GenerationStatus, Operation, ToolCallOutcome,
+};
 use tt_application::services::prompt_assembly::ChatAttachment;
 
 use super::regex::{ChatScope, body_error};

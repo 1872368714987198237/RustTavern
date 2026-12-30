@@ -38,10 +38,12 @@ pub use state_ops::{
     WidgetEventsResponse,
 };
 pub(crate) use state_ops::{
-    extensions_from_metadata, interactive_state_from_metadata, load_state, new_event_id,
-    non_empty, now_timestamp, persist_error, persist_interactive_state, publish_state_updated,
-    publish_widget_event, query_locator,
+    interactive_state_from_metadata, load_state, new_event_id, non_empty, now_timestamp,
+    persist_error, persist_interactive_state, publish_state_updated, publish_widget_event,
+    query_locator,
 };
+#[cfg(test)]
+use state_ops::extensions_from_metadata;
 
 /// `POST /api/v1/dice/roll`
 pub async fn dice_roll(

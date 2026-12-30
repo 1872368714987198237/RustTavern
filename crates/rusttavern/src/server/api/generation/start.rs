@@ -16,10 +16,10 @@ use tt_domain::models::chat::ChatMessage;
 use super::host_bridge::{
     HostGenerationSink, HostPiToolExecutor, pending_widget_event_ids, resolve_enabled_tools,
 };
-use super::prompt::{self, AssembleBody};
-use super::{GenerationStartRequest, GenerationStartResponse, interactive, sync_events};
+use super::{GenerationStartRequest, GenerationStartResponse};
 use crate::app::AppState;
-use crate::server::api::ApiError;
+use crate::server::api::prompt::{self, AssembleBody};
+use crate::server::api::{ApiError, interactive, sync_events};
 use crate::server::router::ServerState;
 
 /// The checked fields of a start request.

@@ -32,9 +32,9 @@ use crate::server::router::ServerState;
 
 mod ops;
 
-pub(crate) use ops::{commit_chat, default_user_name, normalize_file_name, unique_default_file_name};
+pub(crate) use ops::default_user_name;
 #[cfg(test)]
-pub(crate) use ops::{encode_chat_payload, parse_optional_json};
+use ops::{encode_chat_payload, normalize_file_name, parse_optional_json};
 
 #[derive(Debug, Deserialize, TS)]
 #[ts(optional_fields = nullable)]

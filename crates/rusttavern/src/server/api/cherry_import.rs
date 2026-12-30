@@ -11,9 +11,9 @@ use axum::extract::{State, rejection::JsonRejection};
 use axum::http::HeaderMap;
 use tt_application::services::cherry_import::{BuiltinAssistantSpec, execute_cherry_import};
 
-pub use tt_application::services::cherry_import::{
-    CherryImportItem, CherryImportRequest, CherryImportResponse,
-};
+pub use tt_application::services::cherry_import::{CherryImportRequest, CherryImportResponse};
+#[cfg(test)]
+pub use tt_application::services::cherry_import::CherryImportItem;
 
 use super::assistant::{
     ASSISTANT_AVATAR, ASSISTANT_DESCRIPTION, ASSISTANT_FILE_STEM, ASSISTANT_NAME,

@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 use tt_application::services::generation::calibration;
 use tt_application::services::prompt_assembly::inspect::{
-    MacroEffectInspect, PresetEntryInspector, RecordingMacroExpander, RegexEffectInspect, WorldInfoEntryInspector,
-    build_wire_payload_preview, effective_prompt_overrides, inspect_preset_entries, inspect_world_info, regex_placement_label,
+    RecordingMacroExpander, RegexEffectInspect, build_wire_payload_preview,
+    effective_prompt_overrides, inspect_preset_entries, inspect_world_info, regex_placement_label,
     truncate_preview,
 };
 use tt_application::services::prompt_assembly::{
-    AssembleRequest, ChatCompletionSettings, ExampleLine, ExtensionPrompt, GenerationType, PromptAssembler, PromptInputs,
-    SourceMessage, SourceRole,
+    AssembleRequest, ChatCompletionSettings, ExampleLine, ExtensionPrompt, GenerationType,
+    PromptAssembler, PromptInputs, SourceMessage, SourceRole, TokenCounter, parse_examples,
 };
 use tt_application::services::regex_service::{MacroExpander, RegexRequest, RunState};
 use tt_domain::models::preset::PresetType;

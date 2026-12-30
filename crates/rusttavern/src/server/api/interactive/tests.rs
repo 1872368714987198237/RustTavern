@@ -2,8 +2,9 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request, StatusCode};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use serde_json::json;
+use serde_json::{Value, json};
 use tower::ServiceExt;
+use tt_application::services::chat_state_service::ReactionMode;
 
 use super::*;
 
