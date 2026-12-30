@@ -13,7 +13,6 @@ use axum::extract::{Path, Query, State, rejection::JsonRejection};
 use axum::http::{HeaderMap, header, HeaderValue, StatusCode};
 use axum::response::Response;
 use base64::Engine;
-use serde_json::Value;
 use tt_application::dto::character_dto::{
     CharacterDto, CreateCharacterDto, DeleteCharacterDto, ExportCharacterContentDto,
     UpdateCharacterDto,

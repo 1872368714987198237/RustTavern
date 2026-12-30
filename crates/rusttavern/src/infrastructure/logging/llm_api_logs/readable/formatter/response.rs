@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn format_response_readable(
+pub(crate) fn format_response_readable(
     response: &Value,
 ) -> String {
     if response.get("choices").is_some() {
